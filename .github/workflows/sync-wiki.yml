@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, master]
-    paths: ['docs/wiki/**', 'scripts/sync_wiki.py']
+    paths: ['docs/wiki/**', 'scripts/sync_wiki.py', 'scripts/sync_project_wiki.py', '.github/workflows/sync-wiki.yml']
 permissions:
   contents: read
 concurrency:
@@ -15,12 +15,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Synchronize managed wiki pages
+      - name: Synchronize a configured Wiki remote
+        if: vars.WIKI_GIT_URL != ''
         env:
           WIKI_TOKEN: ${{ secrets.WIKI_TOKEN }}
           WIKI_USERNAME: x-access-token
           WIKI_GIT_URL: ${{ vars.WIKI_GIT_URL || format('{0}/{1}.wiki.git', github.server_url, github.repository) }}
         run: python scripts/sync_wiki.py --publish
+      - name: Publish the project documentation to GitHub Wiki
+        if: vars.WIKI_GIT_URL == '' && github.ref_name == github.event.repository.default_branch
+        env:
+          WIKI_TOKEN: ${{ secrets.WIKI_TOKEN }}
+          WIKI_SOURCE_DIR: docs/wiki
+        run: python scripts/sync_project_wiki.py
