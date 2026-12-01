@@ -6,6 +6,8 @@
 
 Atlas helps you understand an unfamiliar project: locate an operation's entrypoint, follow calls, read source, inspect tests/data and explore dependencies. The same interface opens in a browser or an optional desktop window. Local agents such as Codex and Cursor access facts through MCP.
 
+![Code Atlas symbol graph for a sample project](readme-overview.en.png)
+
 [Install](docs/install.en.md) · [Install with an agent](INSTALL_AGENT.md#english) · [Use the map](#using-atlas) · [Architecture](#how-it-works) · [Documentation](#documentation)
 
 ## What you can do
