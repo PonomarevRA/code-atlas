@@ -1,6 +1,8 @@
 /**
  * Логические группы ресурсов не утверждают выбранный broker, сервер БД или runtime-соединение.
  */
+import { architectureFactIds } from './architecture-guide.js';
+
 const LABELS = {kafka: 'Kafka', rabbit: 'RabbitMQ', database: 'БД'};
 
 /**
@@ -40,8 +42,9 @@ export function architectureBlocks(graph, expanded = new Set(), pinned = new Set
     const key = JSON.stringify([source, target, original.relation]);
     if (!edges.has(key)) edges.set(key, {...original, source, target, weight: 0, evidence: [], factIds: [], evidenceTruncated: false});
     const edge = edges.get(key); edge.weight += original.weight || 1;
-    const factId = original.factId || original.id;
-    if (factId && !edge.factIds.includes(factId)) edge.factIds.push(factId);
+    for (const factId of architectureFactIds(original)) {
+      if (!edge.factIds.includes(factId)) edge.factIds.push(factId);
+    }
     for (const proof of original.evidence || []) {
       if (edge.evidence.length < 12) edge.evidence.push({...proof}); else edge.evidenceTruncated = true;
     }

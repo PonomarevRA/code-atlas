@@ -6,6 +6,7 @@ import { isolateCallChain } from './call-isolation.js';
 import { isSystemMode, systemScale } from './view-modes.js';
 import { solutionArchitecture } from './solution-architecture.js';
 import { $, el } from './dom.js';
+import { architectureEdgeKey, architectureGuidePlan, matchingArchitectureEdges, mountArchitectureGuide } from './architecture-guide.js';
 export const SYSTEM_KIND_LABELS = { project: 'Проект', 'external-project': 'Внешний проект', http: 'HTTP', database: 'БД', kafka: 'Kafka', rabbit: 'RabbitMQ', package: 'Пакет', 'code-scope': 'Область кода' };
 /**
  * Проецирует только проекты и внешние зависимости; фильтры символов здесь не переосмысливаются.
@@ -74,8 +75,11 @@ export class SystemArchitectureView {
   /**
    * Общий GraphView используется только для отображения, переход в код выполняется явно.
    */
-  constructor({ state, view, controls, openProjectCode, getRelatedIds = () => [], onDocumentation = () => {}, onInspect = () => {}, fetcher = (...args) => fetch(...args) }) {
+  constructor({ state, view, controls, openProjectCode, getRelatedIds = () => [], onDocumentation = () => {}, onInspect = () => {},
+    openEvidenceSource = () => {}, canOpenEvidenceSource = () => false, fetcher = (...args) => fetch(...args) }) {
     this.onInspect = onInspect;
+    this.openEvidenceSource = openEvidenceSource;
+    this.canOpenEvidenceSource = canOpenEvidenceSource;
     this.state = state;
     this.view = view;
     this.controls = controls;
@@ -115,6 +119,7 @@ export class SystemArchitectureView {
    * Сохраняет камеру последней архитектурной шкалы до переключения в код.
    */
   suspend() {
+    this.clearGuide();
     const camera = this.view.camera;
     if (this.renderedSession && camera && [camera.x, camera.y, camera.scale].every(Number.isFinite)) {
       this.renderedSession.cameras.set(this.renderedLayout, {...camera});
@@ -195,6 +200,7 @@ export class SystemArchitectureView {
       }, {fetcher: this.fetcher, timeoutMs: 120000});
       if (revision !== this.revision || key !== this.contextKey()) return;
       if (data.snapshotId !== snapshotId || !Array.isArray(data.nodes) || !Array.isArray(data.edges)) throw new Error('Снимок архитектуры изменился. Обновите карту.');
+      this.clearGuide();
       session.accept(data, visitRevision); this.data = session.data; this.status = 'ready';
       this.message = data.architectureVersion === 2 ? data.warning || 'Статические основания; runtime не наблюдался.'
         : 'Сервер не поддерживает накопление посещений. Нужна актуальная версия API; показан базовый индекс.';
@@ -292,6 +298,7 @@ export class SystemArchitectureView {
     this.projection = projection;
     const selectionScope = JSON.stringify([$('view-mode').value, $('system-scale').value, $('solution-kind').value, this.state.codeProjectIds, $('system-systems').checked, $('system-packages').checked, $('system-search').value, this.state.isolatedRoot]);
     const changedScope = this.selectionScope && this.selectionScope !== selectionScope;
+    if (changedScope) this.clearGuide();
     this.selectionScope = selectionScope;
     const nodeHidden = this.selectedNodeId && !projection.allNodes.some(node => node.id === this.selectedNodeId);
     const edgeHidden = this.selectedEdge && !projection.allEdges.some(edge => edge.source === this.selectedEdge.source && edge.target === this.selectedEdge.target && edge.relation === this.selectedEdge.relation);
@@ -303,7 +310,7 @@ export class SystemArchitectureView {
     }
     this.page = projection.page;
     const nodes = projection.nodes.map(node => ({ ...node, system: true, kindLabel: node.solution ? 'Репозиторий' : SYSTEM_KIND_LABELS[node.kind] || node.kind, metricLabel: { project: 'PRJ', 'external-project': 'EXT', package: 'PKG', database: 'DB', http: 'HTTP', kafka: 'Kafka', rabbit: 'AMQP' }[node.kind] || node.kind, architecture: true, architectureLevel: 'projects', displayLabel: node.label }));
-    const edges = projection.edges.slice(0, 1500).map(edge => ({ ...edge, system: true }));
+    const edges = projection.edges.slice(0, 1500).map(edge => ({ ...edge, system: true, guideKey: architectureEdgeKey(edge) }));
     this.view.colorProjects = this.state.graph.codeProjects || [];
     const layoutKey = `${solution ? 'repositories' : 'projects'}:${this.view.displayProvider || 'topology'}`;
     const sameLayout = this.renderedSession === this.session && this.renderedLayout === layoutKey;
@@ -313,6 +320,7 @@ export class SystemArchitectureView {
     const previousPositions = sameLayout ? this.view.positions : null;
     this.view.renderOverview(nodes, edges, null, null, null, {positionHook: geometry => stableArchitectureGeometry(geometry, registry,
       {nodes, pinnedIds: this.session.pinned, previousPositions})});
+    if (this.guideEdge) this.highlightGuideEdge(this.guideEdge);
     if (camera) { this.view.camera = {...camera}; this.view.transform?.(); }
     else this.view.fit();
     this.renderedSession = this.session; this.renderedLayout = layoutKey;
@@ -341,6 +349,7 @@ export class SystemArchitectureView {
    * Очищает выбор raw-символа прежде чем показывать синтетический объект.
    */
   beginSelection() {
+    this.clearGuide();
     this.onInspect?.();
     this.state.selected = null;
     this.state.expandedId = null;
@@ -482,6 +491,60 @@ export class SystemArchitectureView {
     const evidence = this.evidence(edge);
     evidence.open = true;
     panel.replaceChildren(el('h2', 'Архитектурная связь'), evidence);
+    if (this.data?.architectureVersion === 2 && this.projection && (edge.evidence || []).some(item => item.file && item.line)) {
+      const start = el('button', 'Пройти от этой связи');
+      start.type = 'button';
+      start.addEventListener('click', () => this.openGuide(edge, start));
+      panel.append(start);
+    }
     panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  /** Open the route on the same filtered canonical facts used by architecture export. */
+  openGuide(edge, start) {
+    const matches = matchingArchitectureEdges(edge, this.projection?.allEdges || []);
+    if (matches.length !== 1) {
+      start.replaceWith(el('p', 'Состав связи изменился. Выберите её на текущей карте.', 'small muted'));
+      return;
+    }
+    const {graph} = this.exportModel();
+    const plan = architectureGuidePlan(graph, matches[0]);
+    if (!plan.startingEdges.length) {
+      start.replaceWith(el('p', 'Для этой связи нет исходных свидетельств в текущей области.', 'small muted'));
+      return;
+    }
+    this.guide = mountArchitectureGuide(plan, {
+      revealEdge: current => this.highlightGuideEdge(current),
+      canOpenSource: this.canOpenEvidenceSource,
+      openSource: this.openEvidenceSource,
+    });
+    this.guideStarter = start;
+    start.hidden = true;
+    start.after(this.guide);
+    this.guide.tabIndex = -1;
+    this.guide.focus({preventScroll: true});
+  }
+
+  /** Highlight only the single visible renderer edge corresponding to the current fact. */
+  highlightGuideEdge(edge) {
+    this.guideEdge = edge;
+    const visible = edge ? matchingArchitectureEdges(edge, this.projection?.edges || []) : [];
+    const key = visible.length === 1 ? architectureEdgeKey(visible[0]) : null;
+    let highlighted = false;
+    for (const path of this.view.viewport?.querySelectorAll('[data-architecture-edge]') || []) {
+      const current = key !== null && path.getAttribute('data-architecture-edge') === key && !highlighted;
+      path.classList.toggle('architecture-guide-edge', current);
+      highlighted ||= current;
+    }
+    return highlighted;
+  }
+
+  /** Release current facts and graph emphasis whenever the architecture scope changes. */
+  clearGuide() {
+    this.guide?.remove();
+    this.guide = null;
+    if (this.guideStarter) this.guideStarter.hidden = false;
+    this.guideStarter = null;
+    if (this.guideEdge) this.highlightGuideEdge(null);
   }
 }

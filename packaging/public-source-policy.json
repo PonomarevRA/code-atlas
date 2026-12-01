@@ -24,6 +24,8 @@
     ".gitlab-ci.yml",
     "README.md",
     "README.en.md",
+    "readme-overview.en.png",
+    "readme-overview.ru.png",
     "CHANGELOG.md",
     "INSTALL_AGENT.md",
     "AGENTS.md",

@@ -1,3 +1,5 @@
+import { architectureFactIds } from './architecture-guide.js';
+
 /** Сворачивает подпроекты в репозитории, сохраняя внешние зависимости и их основания. */
 export function solutionArchitecture(data, primary) {
   const nodes = new Map();
@@ -23,10 +25,14 @@ export function solutionArchitecture(data, primary) {
     const target = owners.get(edge.target) || edge.target;
     if (source === target || !nodes.has(source) || !nodes.has(target)) continue;
     const key = JSON.stringify([source, target, edge.relation]);
-    if (!edges.has(key)) edges.set(key, { source, target, relation: edge.relation, weight: 0, evidence: [], evidenceTruncated: false, participants: [] });
+    if (!edges.has(key)) edges.set(key, { source, target, relation: edge.relation, weight: 0, evidence: [], evidenceTruncated: false, participants: [], factIds: [] });
     const merged = edges.get(key);
     merged.weight += edge.weight || 1;
     merged.evidenceTruncated ||= Boolean(edge.evidenceTruncated);
+    // Keep canonical identity for guided reading even when owner nodes are grouped.
+    for (const factId of architectureFactIds(edge)) {
+      if (!merged.factIds.includes(factId)) merged.factIds.push(factId);
+    }
     for (const endpoint of [edge.source, edge.target]) {
       const project = projects.get(endpoint);
       if (project && !merged.participants.some(item => item.id === project.id)) merged.participants.push({ id: project.id, label: project.label });

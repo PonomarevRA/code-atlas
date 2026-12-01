@@ -20,6 +20,8 @@
     "resources/lnav/darwin-x86_64/lib/libzstd.1.5.7.dylib": "6d11fb8853cdaa834fb5c014b292db394b4a0937d488322f7fa98005276fd08f",
     "resources/lnav/darwin-x86_64/lnav": "077d9dc360e5e50c1ec579946ff04ad41135d979162face5bed16a8bcbf4cb99",
     "vendor/atlas-browser-auth/confirm": "6cb60170c0a2b6085bc6371a55cb4c160bcef8a871e20315cfed5afd7368bb46",
-    "web/favicon.png": "69939a6cd77b0c68a181c98f693be7528cfd9d2ee23d7bfd0eb2c14daa857f18"
+    "web/favicon.png": "69939a6cd77b0c68a181c98f693be7528cfd9d2ee23d7bfd0eb2c14daa857f18",
+    "readme-overview.en.png": "96b54d6cce7ac7795c19175b3aaed6521b4095d5c0f0e7e7aaaec4bfd3531210",
+    "readme-overview.ru.png": "2fcd79a0f4f7304736fd639beb5afea8c394ea6376b1e3e80f3f4a7300bfa64a"
   }
 }

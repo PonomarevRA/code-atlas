@@ -52,6 +52,15 @@ selected={...selected,line:12};const lined=viewer.sync();
 await reply(5,{text,file:'many.js',line:250,snapshotId:'new'});await lined;
 assert.equal(viewer.data.line,12);
 assert.equal(String(elements.get('code').querySelector('.source-line-selected').children[0].textContent),'12');
+selected={...selected,expectedSourceHash:'captured-hash'};
+const drifted=viewer.sync();
+await reply(6,{text:'edited',file:'many.js',line:12,snapshotId:'new',sourceByteHash:'different-hash'});await drifted;
+assert.equal(viewer.data,null);
+assert.match(elements.get('status').textContent,/Байты файла отличаются/);
+const verified=viewer.open();
+await reply(7,{text,file:'many.js',line:12,snapshotId:'new',sourceByteHash:'captured-hash'});await verified;
+assert.equal(viewer.data.line,12);
+delete selected.expectedSourceHash;
 console.log('Source viewer safety and stale responses PASS');
 
 // Нативный fetch нельзя вызывать как метод SourceViewer: receiver будет неправильным.

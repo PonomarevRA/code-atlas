@@ -65,7 +65,7 @@ export class SourceViewer {
     this.controller?.abort(); this.files?.close(); this.library?.close(); this.revision++; this.key = null; this.anchorKey = null;
   }
   /** Source locations use raw IDs and exact indexed lines, independently of display labels. */
-  contextKey(context) { return JSON.stringify([context.projectId,context.snapshotId,context.nodeId,context.line || 0]); }
+  contextKey(context) { return JSON.stringify([context.projectId,context.snapshotId,context.nodeId,context.line || 0,context.expectedSourceHash || '']); }
   /** Only an actual map selection change replaces local browsing; background redraws do not. */
   async sync() {
     if (!this.opened) return;
@@ -116,6 +116,9 @@ export class SourceViewer {
         body:JSON.stringify({nodeId:context.nodeId,snapshotId:context.snapshotId})}, {fetcher:this.fetcher});
       if (revision !== this.revision || !this.opened) return;
       if (data.snapshotId !== context.snapshotId) throw new Error('Индекс изменился. Перезагрузите карту.');
+      if (context.expectedSourceHash && data.sourceByteHash !== context.expectedSourceHash) {
+        throw new Error('Байты файла отличаются от свидетельства. Обновите карту архитектуры.');
+      }
       this.data = data;
       if (Number.isInteger(context.line) && context.line > 0) this.data.line = context.line;
       this.find('title').textContent = `${data.file}${this.data.line ? ':' + this.data.line : ''}`;

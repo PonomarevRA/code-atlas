@@ -172,6 +172,7 @@ export class GraphView {
       line.append(element('title', {}, `${sourceLabel} → ${targetLabel}\n${edge.weight || 1} направленных связей${edge.system ? ` · ${edge.relation}` : ''}`));
       if (edge.system) {
         line.classList.add('system-edge');
+        if (edge.guideKey) line.setAttribute('data-architecture-edge', edge.guideKey);
         line.setAttribute('tabindex', 0);
         line.setAttribute('role', 'button');
         line.setAttribute('aria-label', `${sourceLabel} → ${targetLabel}: ${edge.relation}, вес ${edge.weight}`);

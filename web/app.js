@@ -136,13 +136,31 @@ let sourceOverride = null;
 const sourceViewer = new SourceViewer($('source-viewer'), () => sourceOverride || ({ projectId: state.project?.id, snapshotId: state.graph.metadata?.snapshotId, nodeId: state.selected, label: state.nodes.get(state.selected)?.label }));
 $('source-open').addEventListener('click', () => { sourceOverride = null; showStudy('source'); sourceViewer.open(); });
 /** Открывает исходник raw-узла независимо от фильтра, сохраняя выбранный контекст карты. */
-function openSourceNode(nodeId, line) {
+function openSourceNode(nodeId, line, expectedSourceHash) {
   const node = state.nodes.get(nodeId);
   if (!node || !node.file) return;
   const focusLine = Number.isInteger(line) && line > 0 ? line : undefined;
   sourceOverride = { projectId: state.project.id, snapshotId: state.graph.metadata.snapshotId, nodeId, label: node.label, selectionId: state.selected, line: focusLine };
+  if (typeof expectedSourceHash === 'string') sourceOverride.expectedSourceHash = expectedSourceHash;
   showStudy('source');
   sourceViewer.open();
+}
+/** Find a raw source anchor by exact file in the pinned primary snapshot. */
+function architectureSourceNode(evidence, snapshotId) {
+  if (snapshotId !== state.graph.metadata?.snapshotId || evidence.repositoryId !== state.project?.id ||
+      !/^[a-f0-9]{64}$/i.test(evidence.sourceHash || '')) return null;
+  const raw = state.nodes.get(evidence.rawNodeId);
+  if (raw && raw.file === evidence.file) return raw.id;
+  // Globally discovered facts have a source hash but may omit the raw declaration ID.
+  for (const node of state.nodes.values()) {
+    if (node.file === evidence.file) return node.id;
+  }
+  return null;
+}
+/** Recheck ownership at activation before asking the existing reader to verify file bytes. */
+function openArchitectureSource(evidence, snapshotId) {
+  const nodeId = architectureSourceNode(evidence, snapshotId);
+  if (nodeId) openSourceNode(nodeId, evidence.line, evidence.sourceHash.toLowerCase());
 }
 /** Описывает текущий выбранный символ без предположений о принадлежности синтетических узлов. */
 function selectedContext() {
@@ -403,7 +421,8 @@ const pathToolbar = new PathToolbar($('path-toolbar'), {
   follow: id => view.followPathNode(id),
 });
 const relatedRepositories = new RelatedRepositories({ state, controls, onChange: () => systemView.invalidate() });
-const systemView = new SystemArchitectureView({ state, view, controls, getRelatedIds: () => relatedRepositories.getSelected(), onInspect: () => activitySidebar.reveal('details'), onDocumentation: node => documentationViewer.select(node), openProjectCode: async (projectId, repositoryId = state.project?.id) => {
+const systemView = new SystemArchitectureView({ state, view, controls, getRelatedIds: () => relatedRepositories.getSelected(), onInspect: () => activitySidebar.reveal('details'), onDocumentation: node => documentationViewer.select(node),
+  openEvidenceSource: openArchitectureSource, canOpenEvidenceSource: architectureSourceNode, openProjectCode: async (projectId, repositoryId = state.project?.id) => {
   if (repositoryId !== state.project?.id) {
     const originalRevision = state.revision;
     await refreshProjects();

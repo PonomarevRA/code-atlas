@@ -31,7 +31,12 @@ export class SourceFileBrowser {
       const host = this.find('files'); host.replaceChildren();
       for (const file of data.files) {
         const button = document.createElement('button'); button.type = 'button'; button.textContent = file.file; button.title = file.file;
-        button.addEventListener('click', () => this.onOpen({...context,nodeId:file.nodeId,label:file.file,line:file.line})); host.append(button);
+        // The architecture evidence hash belongs only to the original file.
+        button.addEventListener('click', () => {
+          const location = {...context,nodeId:file.nodeId,label:file.file,line:file.line};
+          if (context.nodeId !== file.nodeId) delete location.expectedSourceHash;
+          this.onOpen(location);
+        }); host.append(button);
       }
       this.loaded = true; this.offset = offset;
       if (this.find('file-previous')) this.find('file-previous').hidden = offset === 0;

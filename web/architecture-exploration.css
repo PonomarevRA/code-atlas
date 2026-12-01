@@ -8,6 +8,18 @@
 .architecture-export-status { flex-basis:100%; margin:0; overflow-wrap:anywhere; }
 .architecture-pin-label { font-weight:600; }
 
+.architecture-guide { margin-block-start: 1rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.architecture-guide-content { display: grid; gap: .5rem; min-inline-size: 0; }
+.architecture-guide-current { margin: 0; padding-inline-start: .5rem; border-inline-start: .25rem solid var(--accent); }
+.architecture-guide :is(ul, p) { margin-block: .25rem; }
+.architecture-guide button { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
+svg .system-edge.architecture-guide-edge {
+  stroke: var(--atlas-selection, var(--accent, currentColor)); stroke-width: 5px; opacity: 1;
+}
+@media (forced-colors: active) {
+  svg .system-edge.architecture-guide-edge { stroke: Highlight; }
+}
+
 /* Цвет дополняет постоянные подпись типа и line-глиф; имена ресурсов не влияют на палитру. */
 :is([data-architecture-kind="database"], [data-cluster-kind="database"]) { --architecture-resource-accent:#246d9c; }
 :is([data-architecture-kind="kafka"], [data-cluster-kind="kafka"]) { --architecture-resource-accent:#8050a4; }

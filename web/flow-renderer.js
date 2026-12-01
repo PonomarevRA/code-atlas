@@ -92,6 +92,7 @@ export class FlowRenderer {
       if (edge.relation === 'dispatches_to') path.setAttribute('stroke-dasharray', '5 4');
       if (edge.system) {
         path.classList.add('system-edge');
+        if (edge.guideKey) path.setAttribute('data-architecture-edge', edge.guideKey);
         path.setAttribute('tabindex', 0);
         path.setAttribute('role', 'button');
         path.setAttribute('aria-label', `${definitions.get(source.id)?.label} → ${definitions.get(target.id)?.label}: ${edge.relation}, вес ${edge.weight}`);
