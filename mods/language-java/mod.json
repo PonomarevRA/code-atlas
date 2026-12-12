@@ -1,9 +1,9 @@
 {
   "apiVersion": 1,
   "id": "language-java",
-  "name": "java project structure",
-  "version": "1.0.0",
-  "description": "Declarative build-marker discovery. Logical folders are navigation areas, not claimed build modules.",
+  "name": "Java / JPMS",
+  "version": "1.1.0",
+  "description": "Java source roots, JPMS descriptors and source-backed module directives.",
   "analysis": {
     "apiVersion": 1,
     "projectRules": [
@@ -14,14 +14,16 @@
           ".java"
         ],
         "manifestNames": [
-          "pom.xml"
+          "pom.xml",
+          "module-info.java"
         ],
         "manifestSuffixes": [],
         "sourceRootMarkers": [
           "src/main/java",
           "src/test/java"
         ],
-        "logicalFolders": true
+        "logicalFolders": true,
+        "runtimeAnalysis": "jpms-context-v1"
       }
     ]
   },
@@ -30,7 +32,7 @@
     "pages": [
       {
         "id": "overview",
-        "title": "Java: структура проекта",
+        "title": "Java: проекты и модули JPMS",
         "path": "wiki/Overview.md"
       }
     ]

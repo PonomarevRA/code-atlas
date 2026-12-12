@@ -22,14 +22,14 @@ NOTICE_INTERVAL = 3 * 24 * 60 * 60
 MAX_CACHE_AGE = 7 * 24 * 60 * 60
 _MAX_STATE_BYTES = 8192
 _APP_ID = 'code-atlas'
-_PRIVATE_RELEASES_URL = 'https://github.com/PonomarevRA/code-atlas-private/releases'
+_PRIVATE_RELEASES_URL = None
 _STATE_NAME = 'release-update-state.json'
 _LOG = logging.getLogger(__name__)
 
 
 def edition_releases_url():
     """Choose the release listing for this packaged edition."""
-    if (resource_root() / 'PUBLIC_SOURCE_MANIFEST.json').is_file():
+    if _PRIVATE_RELEASES_URL is None or (resource_root() / 'PUBLIC_SOURCE_MANIFEST.json').is_file():
         return releases_url(_APP_ID)
     return _PRIVATE_RELEASES_URL
 

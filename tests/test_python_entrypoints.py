@@ -245,3 +245,76 @@ def test_conflicting_entrypoint_mods_are_rejected(tmp_path):
     with pytest.raises(ModError, match='entrypoint'):
         _validate_providers({'projectRules': [], 'testFrameworks': [], 'entrypointProviders': [
             {'strategy': 'python-fastapi-v1'}, {'strategy': 'python-fastapi-v1'}]})
+
+
+def test_cross_file_receiver_survives_aggregate_ast_boundary(tmp_path, monkeypatch):
+    """Retain chained registration and UTF-8 evidence after the old cumulative cutoff."""
+    from atlas import python_entrypoints as analysis
+    root = tmp_path / 'repo'
+    files = {
+        'a.py': 'from fastapi import FastAPI\nfrom b import attach\ndef boot():\n app=FastAPI()\n attach(1, app)\n',
+        'b.py': 'from c import register\ndef attach(port, server):\n register(api=server)\n',
+        'c.py': 'def register(*, api):\r\n @api.get(\r\n  "/ёж")\r\n def view(): pass\r\n',
+    }
+    graph = _graph(root, files)
+    before = deepcopy(graph)
+    snapshot = _rules(tmp_path)
+    largest = max(sum(1 for _ in ast.walk(ast.parse(source))) for source in files.values())
+    monkeypatch.setattr(analysis, 'MAX_AST_NODES', largest)
+    discovery = capture_python_entrypoints(graph, root, snapshot)['metadata']['entrypointDiscovery']
+    assert graph == before
+    assert discovery['status'] == 'complete'
+    assert discovery['coverage']['readFiles'] == 3
+    assert discovery['coverage']['visitedAstNodes'] > largest
+    [entry] = discovery['entries']
+    assert entry['route'] == '/ёж' and entry['handlerNodeIds'] == ['c.py:4']
+    assert entry['evidence'][0]['declaration'] == 'api.get(\r\n  "/ёж")'
+
+
+def test_python_budget_reasons_and_oversized_file_isolation(tmp_path, monkeypatch):
+    """Skip individual overlarge trees while enforcing each independent total budget."""
+    from atlas import python_entrypoints as analysis
+    root = tmp_path / 'repo'
+    files = {'a.py': 'def large():\n' + ' value=1\n' * 40,
+             'b.py': "from fastapi import FastAPI\napp=FastAPI()\n@app.get('/ok')\ndef read(): pass\n"}
+    graph = _graph(root, files)
+    rules = _rules(tmp_path)
+    for setting, budget, reason in [('MAX_AST_NODES', 60, 'fileAstNodes'),
+                                    ('MAX_TOTAL_AST_NODES', 40, 'totalAstNodes'),
+                                    ('MAX_ENTRIES', 0, 'entries'), ('MAX_BYTES', 2, 'bytes'),
+                                    ('MAX_FILES', 1, 'files')]:
+        with monkeypatch.context() as bounds:
+            bounds.setattr(analysis, setting, budget)
+            discovery = capture_python_entrypoints(graph, root, rules)['metadata']['entrypointDiscovery']
+        assert discovery['status'] == 'partial'
+        assert discovery['coverage']['limitReasons'] == [reason]
+        assert [e['route'] for e in discovery['entries']] == (['/ok'] if reason == 'fileAstNodes' else [])
+
+
+def test_local_http_prefix_requires_preceding_unconditional_literal(tmp_path):
+    """Capture immutable path prefixes, preserving uncertainty across changes and control flow."""
+    source = '''from fastapi import FastAPI
+app=FastAPI()
+def register():
+    prefix = "/api/{project}"
+    @app.get(prefix)
+    def base(): pass
+    @app.post(path=prefix + "/jobs")
+    def submit(): pass
+    @app.get(prefix + suffix)
+    def dynamic(): pass
+    if alternative:
+        prefix = "/other"
+    @app.get(prefix)
+    def ambiguous(): pass
+    @app.get(later)
+    def late(): pass
+    later = "/late"
+'''
+    root = tmp_path / 'repo'
+    graph = _graph(root, {'routes.py': source})
+    result = capture_python_entrypoints(graph, root, _rules(tmp_path))['metadata']['entrypointDiscovery']
+    entries = result['entries']
+    assert [entry['route'] for entry in entries] == ['/api/{project}', '/api/{project}/jobs', None, None, None]
+    assert entries[0]['routeSourceLine'] == entries[1]['routeSourceLine'] == 4
+    assert result['coverage']['unresolvedRegistrations'] == 3

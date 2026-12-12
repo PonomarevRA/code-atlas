@@ -8,6 +8,7 @@
     "docs",
     "extensions",
     "mods",
+    "models",
     "packaging",
     "plugins",
     "resources",
@@ -47,6 +48,11 @@
     "requirements-research.in"
   ],
   "requiredFiles": [
+    "models/integrations/pilot-v1/model.json",
+    "models/integrations/pilot-v1/manifest.json",
+    "models/integrations/pilot-v1/README.md",
+    "models/integrations/pilot-v1/source-provenance.json",
+    "models/integrations/pilot-v1/THIRD_PARTY_NOTICES.md",
     "CHANGELOG.md",
     "docs/install.ru.md",
     "docs/install.en.md",
@@ -65,6 +71,7 @@
   ],
   "excludedPrefixes": [
     "docs/agent-memory",
+    "docs/agent-memory-migrations",
     "docs/research",
     "extensions/atlas-browser",
     "packaging/public-design",

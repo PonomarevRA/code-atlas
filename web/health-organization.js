@@ -18,6 +18,30 @@ export function organizationCoverageText(coverage) {
   return details.join('; ');
 }
 
+/** Keep change-boundary evidence separate from scores and render source names as inert text. */
+function appendBoundaryReview(host, review, element) {
+  if (!review || review.status === 'unavailable') return;
+  const details = element('details');
+  details.className = 'health-boundaries';
+  const partial = review.status === 'partial' ? ' · данные неполные' : '';
+  details.append(element('summary', 'Границы изменений' + partial));
+  details.append(element('p', `Связи внутри папок — ${review.withinFolderEdges ?? '?'}. Между папками — ${review.crossFolderEdges ?? '?'}. Каждая направленная пара файлов учитывается один раз.`));
+  if (review.filesWithMultipleGroups != null) {
+    details.append(element('p', `Файлов с несколькими группами методов — ${review.filesWithMultipleGroups}. Группы определены по вызовам внутри файла.`));
+  }
+  if (review.filesWithoutGroupEvidence) {
+    details.append(element('p', `Файлов без данных для группировки — ${review.filesWithoutGroupEvidence}.`));
+  }
+  for (const file of review.files || []) {
+    details.append(element('strong', file.file));
+    const groups = element('ul');
+    for (const names of file.examples) groups.append(element('li', names.join(', ')));
+    details.append(groups);
+  }
+  details.append(element('p', 'Перед переносом проверьте общее состояние, контракт и тесты. Для оценки риска конфликта сравните правки обеих веток от общей базы. Эти наблюдения не меняют баллы.'));
+  host.append(details);
+}
+
 /** Render bounded organization facts as text; paths/comments cannot supply markup. */
 export function renderOrganization(host, data) {
   const element = (tag, text) => { const item = document.createElement(tag); if (text != null) item.textContent = text; return item; };
@@ -27,6 +51,7 @@ export function renderOrganization(host, data) {
     return;
   }
   host.append(element('p', `${data.fileCount} файлов · ${data.folderCount} папок · измерено ${data.assessedFiles} · неизвестно ${data.unknownFiles}. O ${data.score ?? '?'} / 100 · ${data.status}. Область: выбранные файлы.`));
+  appendBoundaryReview(host, data.decompositionReview, element);
   if (data.coverage) {
     for (const [name, counts] of Object.entries(data.coverage)) host.append(element('p', `${coverageNames[name] || name}: полные данные ${counts.complete} / ${counts.total}; неизвестно ${counts.unknown}.`));
   }

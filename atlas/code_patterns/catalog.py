@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 
+from .guidance import AllocationBasis, task_patterns
 from .schema import (IDENTIFIER, VERSION, SCHEMA_VERSION, MAX_RECORD_BYTES, MAX_RECORDS,
                      MAX_CATALOG_BYTES, STATUSES, PatternCatalogError, require, validate_record)
 
@@ -138,6 +139,42 @@ class PatternCatalog:
                 "offset": offset, "nextOffset": end if end < len(matches) else None,
                 "truncated": end < len(matches), "searchKind": "literal-words",
                 "interpretation": "Candidates only; inspect applicability and counterexample before use."}
+
+    def recommend(self, task: str, allocation_basis: AllocationBasis = "none") -> dict:
+        """Route a short problem description to at most six exact, read-only card references.
+
+        A caller declaration about profiling is never treated as measured by Atlas.
+        No project, history or source code is read and no score changes.
+        """
+        task = _request_text(task, "task").strip()
+        if not task or allocation_basis not in ("none", "user-requested", "measured-hotspot"):
+            raise PatternCatalogError("invalid_request", "Invalid task or allocation basis")
+        identifiers, measure_first = task_patterns(task, allocation_basis)
+        if not identifiers and not measure_first and re.search(r"[^\W_]{2,}", task):
+            identifiers = [row["id"] for row in self.search(task, limit=6)["items"]]
+        items = []
+        for key in identifiers:
+            record = self._records.get(key)
+            if not record or record["status"] == "deprecated":
+                continue
+            if key == "zero-allocation" and allocation_basis == "none":
+                measure_first = True
+                continue
+            reference = {"patternId": key, "version": record["version"],
+                         "catalogVersion": self.catalog_version, "contentHash": record["contentHash"]}
+            items.append({"id": key, "title": record["title"], "status": record["status"],
+                          "wikiPage": record["wikiPage"], "summary": record["summary"],
+                          "whenNotToUse": record["whenNotToUse"][0], "check": record["checks"][0],
+                          "read": {"tool": "get_code_pattern", "arguments": reference}})
+        guidance = "Read the exact card and check alternatives, correctness and readability."
+        if measure_first:
+            guidance = "Keep the readable version. Profile allocations per operation and latency first."
+        elif not items:
+            guidance = "No supported match. Keep the existing design until the problem is clearer."
+        return {"catalogVersion": self.catalog_version, "items": items, "scoreImpact": "none",
+                "consumerQualification": "not-assessed", "allocationBasis": allocation_basis,
+                "measurementVerified": False, "measureAllocationsFirst": measure_first,
+                "guidance": guidance}
 
     def get(self, pattern_id: str, version: str | None = None, content_hash: str | None = None,
             catalog_version: str | None = None) -> dict:

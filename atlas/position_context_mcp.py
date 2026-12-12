@@ -8,6 +8,7 @@ from pydantic import Field
 
 from .mcp_response_budget import json_bytes
 from .position_context import PositionContextInput
+from .position_context.models import PositionView
 
 
 POSITION_CONTEXT_TOOLS = ['get_position_dependencies', 'get_checkout_position_dependencies']
@@ -40,6 +41,7 @@ def register_position_context_tools(server, request, selected_project, project_i
         depth: Depth = 2, direction: Literal['incoming', 'outgoing', 'both'] = 'both',
         maxNodes: NodeBudget = 60, maxEdges: EdgeBudget = 120,
         expectedSourceHash: SourceHash | None = None,
+        view: PositionView = 'full',
     ) -> dict:
         """
         Find nearest callers/callees around a file and a 1-based line in a pinned project.
@@ -51,12 +53,15 @@ def register_position_context_tools(server, request, selected_project, project_i
         repeated condition is evidence for agent review, not a certified defect.
         Use expectedSourceHash to fence saved editor bytes. Unsaved buffers and
         automatic IDE highlighting are not implemented; no file/map is modified.
+        Set view="compact" for bounded static edges with verified source versions.
+        Unknown, ambiguous or stale positions return no current edges in that view.
         """
         if data_map_id is not None:
             raise ValueError('Use a code-project Atlas connection for source dependencies.')
         selected = selected_project(projectId)
         body = PositionContextInput(snapshotId=snapshotId, file=file, line=line, depth=depth,
-            direction=direction, maxNodes=maxNodes, maxEdges=maxEdges, expectedSourceHash=expectedSourceHash)
+            direction=direction, maxNodes=maxNodes, maxEdges=maxEdges,
+            expectedSourceHash=expectedSourceHash, view=view)
         return await read('/api/projects/' + quote(selected, safe='') + '/position-dependencies', body)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
@@ -65,6 +70,7 @@ def register_position_context_tools(server, request, selected_project, project_i
         depth: Depth = 2, direction: Literal['incoming', 'outgoing', 'both'] = 'both',
         maxNodes: NodeBudget = 60, maxEdges: EdgeBudget = 120,
         expectedSourceHash: SourceHash | None = None,
+        view: PositionView = 'full',
     ) -> dict:
         """
         Read file/line dependency context only from this temporary checkout session.
@@ -74,9 +80,11 @@ def register_position_context_tools(server, request, selected_project, project_i
         TTL. Validation, stale snapshot and oversized-response failures do not.
         Results preserve possible bindings and source uncertainty; no nullability
         or redundant-guard proof is implied. Defaults/limits match the project tool.
+        Set view="compact" to omit detailed AST facts and withhold unverified edges.
         """
         if project_id is not None or data_map_id is not None:
             raise ValueError('Use an unbound Atlas MCP connection for a separate checkout session.')
         body = PositionContextInput(snapshotId=snapshotId, file=file, line=line, depth=depth,
-            direction=direction, maxNodes=maxNodes, maxEdges=maxEdges, expectedSourceHash=expectedSourceHash)
+            direction=direction, maxNodes=maxNodes, maxEdges=maxEdges,
+            expectedSourceHash=expectedSourceHash, view=view)
         return await read('/api/checkout-sessions/' + quote(sessionId, safe='') + '/position-dependencies', body)

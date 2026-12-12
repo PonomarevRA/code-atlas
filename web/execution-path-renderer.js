@@ -80,6 +80,13 @@ export function pathEdgeEvidence(edge) {
       for (const [key, label] of Object.entries(fields)) {
         if (typeof proof[key] === 'string' || typeof proof[key] === 'number') lines.push(`${label}: ${String(proof[key]).slice(0, 300)}`);
       }
+      const registrations = proof.diRegistrations?.items || [];
+      for (const registration of registrations) {
+        lines.push(`Регистрация DI: ${registration.registrationMethod} · ${registration.file}:${registration.line}`);
+      }
+      if (proof.diCandidateCount > 1 || proof.diUnresolvedCount) {
+        lines.push(`Объявлений для сервиса: ${proof.diCandidateCount}, без определённой реализации: ${proof.diUnresolvedCount}.`);
+      }
       if (proof.ambiguous) lines.push('Несколько статически совместимых реализаций.');
     }
   }
@@ -388,7 +395,7 @@ export function renderExecutionPath(view, scene, selected) {
     const facts = view.pathScope.stats.get(node.id);
     const role = classifyCodeNode(node);
     const semantic = implementations.has(node.id) ? { ...role, label: 'Возможная реализация' } : role;
-    const group = element('g', { class: `path-card${picked}${flowPath ? ' implementation-flow-card' : ''}`, transform: `translate(${point.x - point.w / 2},${point.y - point.h / 2})`, role: 'button', tabindex: 0, 'data-code-role': semantic.id, 'aria-label': node.label || node.id });
+    const group = element('g', { class: `path-card${picked}${flowPath ? ' implementation-flow-card' : ''}`, transform: `translate(${point.x - point.w / 2},${point.y - point.h / 2})`, role: 'button', tabindex: 0, 'data-code-role': semantic.id, 'aria-label': node.label || node.id, 'aria-pressed': String(node.id === selected) });
     const title = String(node.label || node.id);
     const documentation = cardDocumentation(node, point.w);
     const ownerLabel = entryCard ? 'Точка входа' : pathOwnerLabel(node);

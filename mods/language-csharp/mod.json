@@ -1,9 +1,9 @@
 {
   "apiVersion": 1,
   "id": "language-csharp",
-  "name": "csharp project structure",
-  "version": "1.0.0",
-  "description": "Declarative build-marker discovery. Logical folders are navigation areas, not claimed build modules.",
+  "name": ".NET / C#",
+  "version": "1.1.0",
+  "description": "C# project discovery, declared build context and source-backed dependency injection candidates.",
   "analysis": {
     "apiVersion": 1,
     "projectRules": [
@@ -20,7 +20,8 @@
           ".vbproj"
         ],
         "sourceRootMarkers": [],
-        "logicalFolders": false
+        "logicalFolders": false,
+        "dotnetAnalysis": "project-context-di-v1"
       }
     ]
   },
@@ -29,7 +30,7 @@
     "pages": [
       {
         "id": "overview",
-        "title": "C#: структура проекта",
+        "title": ".NET/C#: проекты и регистрации DI",
         "path": "wiki/Overview.md"
       }
     ]

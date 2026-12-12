@@ -8,7 +8,7 @@ import sys
 
 from atlas.semantic_models import (SemanticAvailability, SemanticCoverage, SemanticFact,
                                    SemanticResult, SemanticSymbol, SourceSpan)
-from atlas.semantic_process import SemanticProcessError, discover_executable, run_bounded
+from atlas.semantic_process import SemanticProcessError, discover_executable, outside_checkout, run_bounded
 from atlas.semantic_runtime import ProbeOutcome
 
 WORKER = Path(__file__).with_name('python_worker.py')
@@ -90,8 +90,7 @@ class JediProvider:
         """Isolated probe imports only trusted installed analyzer packages, outside source sys.path."""
         root = Path(context.workspace_root).resolve()
         explicit = self.python_path or os.environ.get('ATLAS_JEDI_PYTHON')
-        candidates = [root / '.venv/bin/python', root / 'venv/bin/python',
-                      root / '.venv/Scripts/python.exe', root / 'venv/Scripts/python.exe']
+        candidates = []
         if not getattr(sys, 'frozen', False):
             candidates.append(Path(sys.executable))
         system_python = discover_executable('python3') or discover_executable('python')
@@ -106,6 +105,10 @@ class JediProvider:
         if not selected:
             return ProbeOutcome(SemanticAvailability('missing', 'python-not-found'))
         for python in selected:
+            if not outside_checkout(python, root):
+                if explicit:
+                    return ProbeOutcome(SemanticAvailability('incompatible', 'checkout-engine-blocked'))
+                continue
             outcome = self._probe_python(python, root, cancel)
             if outcome.availability.status != 'missing' or explicit:
                 return outcome
@@ -114,7 +117,7 @@ class JediProvider:
     def _probe_python(self, python, root, cancel):
         """Probe a single known interpreter; auto discovery may continue past absent Jedi."""
         try:
-            process = run_bounded([str(python), '-I', str(WORKER), '--probe'], cwd=root,
+            process = run_bounded([str(python), '-I', str(WORKER), '--probe'], cwd=WORKER.parent,
                                   cancel=cancel, timeout=5, max_output_bytes=16384)
             info = json.loads(process.stdout)
             if info.get('status') == 'missing':
@@ -137,7 +140,9 @@ class JediProvider:
             raise ValueError('Jedi engine unavailable')
         if _fingerprint(probe.assets) != probe.availability.engine_fingerprint:
             raise ValueError('Jedi engine changed')
-        process = run_bounded([str(probe.assets[0]), '-I', str(probe.assets[1])], cwd=context.workspace_root,
+        if not outside_checkout(probe.assets[0], context.workspace_root):
+            raise SemanticProcessError('checkout-engine-blocked')
+        process = run_bounded([str(probe.assets[0]), '-I', str(probe.assets[1])], cwd=WORKER.parent,
             cancel=cancel, timeout=20, max_output_bytes=1024 * 1024,
             input_bytes=json.dumps(payload, ensure_ascii=False).encode('utf-8'))
         if process.returncode or _fingerprint(probe.assets) != probe.availability.engine_fingerprint:

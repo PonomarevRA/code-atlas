@@ -25,8 +25,16 @@ def test_real_pattern_and_module_tools(atlas_server):
                 tools = {tool.name: tool for tool in (await session.list_tools()).tools}
                 from atlas.agent_setup import TOOLS
                 assert set(tools) == set(TOOLS)
-                for name in ("search_code_patterns", "get_code_pattern", "analyze_code_modules"):
+                for name in ("search_code_patterns", "get_code_pattern", "recommend_code_patterns", "analyze_code_modules"):
                     assert tools[name].annotations.readOnlyHint is True
+                request = {"task": "снизить аллокации в цикле"}
+                advice = unpack(await session.call_tool("recommend_code_patterns", request))
+                assert advice["measureAllocationsFirst"] and not advice["items"]
+                request["allocationBasis"] = "measured-hotspot"
+                advice = unpack(await session.call_tool("recommend_code_patterns", request))
+                read = advice["items"][0]["read"]
+                exact = unpack(await session.call_tool(read["tool"], read["arguments"]))
+                assert exact["pattern"]["id"] == "zero-allocation"
                 listing = unpack(await session.call_tool("search_code_patterns", {"limit": 1}))
                 summary = listing["items"][0]
                 card = unpack(await session.call_tool("get_code_pattern", {

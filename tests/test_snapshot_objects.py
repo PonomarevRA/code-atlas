@@ -189,6 +189,8 @@ def test_symlink_object_root_and_object_are_rejected(tmp_path):
     obj.unlink()
     obj.symlink_to(outside)
     with pytest.raises(ValueError):
+        snapshot_source_stamp(path)
+    with pytest.raises(ValueError):
         read_snapshot(path)
     with pytest.raises(ValueError):
         write_snapshot(path, graph())

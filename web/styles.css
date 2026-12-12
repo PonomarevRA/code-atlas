@@ -199,6 +199,18 @@ p {
 .navigation-search-results { position:absolute; top:100%; left:20px; right:20px; max-height:340px; overflow:auto; z-index:30; background:var(--atlas-surface, #fff); border:1px solid var(--line); box-shadow:0 12px 35px #20333025; border-radius:8px; padding:8px; }
 .navigation-search-results:has(#navigation-results:empty) { display:none; }
 #navigation-more { width:100%; }
+#similar-panel:not([hidden]), #similar-results {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:8px;
+  overflow-wrap:anywhere;
+}
+#similar-panel :is(p,button,form) { margin:0; min-width:0; }
+#similar-panel :is(button,strong,small) { white-space:normal; overflow-wrap:anywhere; }
+#similar-panel :is(#similar-submit,.navigation-result) { width:100%; padding:8px 12px; }
+#similar-panel .navigation-result small { font-size:.875em; }
+#similar-back { justify-self:start; }
+#similar-panel :is(#similar-scope,#similar-status,#similar-results):empty { display:none; }
 .wiki-viewer { position:fixed; inset:0; padding:24px; z-index:80; background:#20333080; display:flex; align-items:center; justify-content:center; }
 .wiki-sheet { width:min(960px,100%); max-height:calc(100dvh - 48px); overflow:auto; background:var(--atlas-surface, #fbfcfa); border:1px solid var(--line); border-radius:12px; box-shadow:0 18px 80px #0c221650; }
 .wiki-heading { position:sticky; top:0; background:var(--atlas-surface, #fbfcfa); padding:20px 26px; display:flex; align-items:start; justify-content:space-between; gap:16px; border-bottom:1px solid var(--line); z-index:1; }
@@ -403,6 +415,16 @@ p {
 .path-toolbar-actions button { padding: 7px 10px; font-size: 12px; }
 .path-toolbar p { margin: 10px 0 0; }
 .path-toolbar .path-analysis-limited { color: var(--atlas-string, #815314); }
+.path-walkthrough { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .45rem .75rem; margin-block-start: .65rem; padding-block: .55rem; border-block: 1px solid var(--atlas-border, #cfddd3); font-size: .875rem; }
+.path-walkthrough[hidden], .method-documentation-mode .path-walkthrough, .method-workbench-mode .path-walkthrough { display: none; }
+.path-walkthrough-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px; }
+.path-walkthrough-counter { min-inline-size: 0; font-size: .85em; font-variant-numeric: tabular-nums; }
+.path-walkthrough-controls .ag-icon-button { min-inline-size: 32px; min-block-size: 32px; }
+.path-walkthrough-controls .ag-icon-button[aria-disabled="true"] { opacity: .45; cursor: default; filter: none; }
+.path-walkthrough-detail { min-inline-size: 0; overflow-wrap: anywhere; }
+.path-walkthrough-detail .small { font-size: .9em; }
+.path-walkthrough-summary { margin-block-start: .25rem; }
+@media (max-width: 700px) { .path-walkthrough { grid-template-columns: minmax(0, 1fr); } }
 @media(max-width:700px) { .path-toolbar { margin: 0 8px 8px; } .path-toolbar-heading [role="status"] { margin-left: 0; flex-basis: 100%; } }
 .path-decision-frame { pointer-events: none; }
 .path-reference { cursor: pointer; }
@@ -680,6 +702,11 @@ p {
 .architecture-navigation { padding: 10px 22px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between; }
 .architecture-navigation button { padding: 5px 9px; margin-right: 7px; font-size: 11px; }
 .architecture-navigation span { font-size: 11px; margin-right: 7px; }
+#architecture-navigation[data-folder-navigation=true] { font-size: .875rem; }
+#architecture-navigation[data-folder-navigation=true] #architecture-breadcrumbs { font-size: inherit; }
+.architecture-navigation[data-folder-navigation=true] :is(button,span) { font-size: .75rem; }
+.results[data-folder-navigation=true] .result strong { font-size: .875rem; }
+.results[data-folder-navigation=true] .result small { font-size: .75rem; }
 .architecture-node .community-label { opacity: 1; font: 600 20px -apple-system, sans-serif; }
 
 .architecture-navigation[hidden] { display: none; }
@@ -755,6 +782,20 @@ p {
 .node-action:focus-visible > rect { stroke: var(--atlas-accent, #176b53); stroke-width: 2; rx: 3; }
 .flow-card-name { font-size: 18px; font-weight: 650; }
 .flow-card-context { font-size: 11px; fill: var(--atlas-muted, #52615b); }
+/* Summary geometry follows root text size. Keep fonts in the stylesheet:
+   the local HTTP policy intentionally disallows inline style attributes. */
+.flow-card[data-group-summary] .flow-card-name { font-size: 1rem; }
+.flow-card[data-group-summary] .flow-card-context { font-size: .75rem; }
+.flow-card[data-group-summary] .flow-card-note { font-size: .6875rem; }
+/* Path typography uses stylesheet rules as well as SVG geometry: strict CSP
+   may reject inline style attributes. rem preserves actual text enlargement. */
+.flow-card[data-group-summary][data-reading-design="entry-path"] .flow-card-name,
+.start-entry-card .flow-card-name { font-size: .875rem; }
+.flow-card[data-group-summary][data-reading-design="entry-path"] .flow-card-context,
+.start-entry-card .flow-card-context { font-size: .6875rem; }
+.flow-card[data-group-summary][data-reading-design="entry-path"] .flow-card-note,
+.start-entry-card .flow-card-note { font-size: .75rem; }
+.flow-card[data-group-summary] .node-action-enter text { font-size: .75rem; }
 .flow-card-description { font-size: 11px; fill: var(--atlas-accent, #274238); }
 .flow-port-label { font-size: 12px; fill: var(--atlas-muted, #324139); font-weight: 600; }
 .flow-card-note { font-size: 10px; fill: var(--atlas-muted, #52615b); }

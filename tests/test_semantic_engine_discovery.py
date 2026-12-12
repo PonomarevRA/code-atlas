@@ -28,7 +28,7 @@ def test_patch_field_reset_preserves_other_overrides_and_mods(tmp_path):
 
 
 def test_presence_diagnostics_do_not_probe_or_mutate_explicit_override(semantic_project, monkeypatch):
-    """A found venv path is an unverified candidate and never replaces a broken explicit choice."""
+    """Checkout interpreters cannot be suggested, even when the explicit choice is missing."""
     import subprocess
     state, project_id, _, root, *_ = semantic_project
     settings = SemanticEngineSettings(state.data_dir)
@@ -42,7 +42,7 @@ def test_presence_diagnostics_do_not_probe_or_mutate_explicit_override(semantic_
     monkeypatch.setattr(subprocess, 'Popen', forbidden)
     result = engine_diagnostics(state, settings, 'semantic-python', project_id)
     assert result['paths'] == {'pythonPath': '/missing/explicit-python'}
-    assert result['candidates']['pythonPath'][0] == str(candidate)
+    assert str(candidate) not in result['candidates']['pythonPath']
     assert result['candidateStatus'] == 'presence-only' and result['compatibility'] == 'unchecked'
     assert result['fieldModes'] == {'pythonPath': 'explicit'}
     assert result['scope'] == 'host-global' and result['autoInstall'] is False

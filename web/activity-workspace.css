@@ -103,3 +103,36 @@ html.native-window-commands .workspace-controls.ag-window-shell-host{display:non
 .progressive-map-controls[hidden] { display:none; }
 .progressive-map-controls > button { min-height:32px; }
 .progressive-map-controls > span { min-width:0; overflow-wrap:anywhere; }
+
+/* A workspace uses the existing leading rail and covers the map without changing its geometry. */
+.activity-shell .workspace { position: relative; }
+.extension-workspace-rail {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.extension-workspace-rail[hidden],
+.activity-rail button[data-workspace-entry][hidden],
+.extension-workspace[hidden] { display: none; }
+.extension-workspace {
+  position: absolute;
+  inset: 0;
+  grid-column: 2 / -1;
+  z-index: 33;
+  padding: 12px;
+  overflow: auto;
+  background: var(--atlas-surface, #f6f9f6);
+  overflow-wrap: anywhere;
+}
+.extension-workspace-title {
+  margin: 0 0 12px;
+  color: var(--atlas-text);
+  font-size: 1.125rem;
+}
+.extension-workspace-content { min-inline-size: 0; }
+.workspace[data-extension-workspace] > :is(.map-panel, #workspace-left, #workspace-right, .activity-rail-right, .ag-panel-resizer) {
+  visibility: hidden;
+}
+.activity-shell:has(.workspace[data-extension-workspace]) #map-find-open { visibility: hidden; }

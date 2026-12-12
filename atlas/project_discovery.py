@@ -2,6 +2,7 @@
 from collections import defaultdict
 from copy import deepcopy
 from hashlib import sha256
+import json
 import os
 from pathlib import Path, PurePosixPath
 
@@ -15,6 +16,8 @@ MAX_MANIFESTS = 2000
 MAX_MANIFEST_BYTES = 256 * 1024
 MAX_TOTAL_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_SOURCE_FILES = 20000
+MAX_BOUNDARY_CLAIMS = 64
+BOUNDARY_VERSION = 'saved-build-boundary-v1'
 
 
 def _source_path(node: dict) -> PurePosixPath | None:
@@ -32,6 +35,9 @@ def _descriptor(path: PurePosixPath, rule: dict, source_hash: str) -> dict:
     """Build projects retain the actual manifest and fingerprinted discovery evidence."""
     identifier = 'project-' + sha256(str(path).encode()).hexdigest()[:16]
     label = path.stem if path.suffix.lower() in {'.csproj', '.fsproj', '.vbproj'} else path.parent.name or 'Корневой проект'
+    if (path.name == 'module-info.java' and rule.get('runtimeAnalysis') == 'jpms-context-v1'
+            and len(path.parts) >= 4 and path.parts[-3:-1] == ('share', 'classes')):
+        label = path.parts[-4]
     languages = rule.get('languages')
     language = rule['language'] if not languages or len(languages) == 1 else None
     descriptor = {'id': identifier, 'label': label, 'path': str(path.parent),
@@ -213,7 +219,40 @@ def _logical_areas(assignments: list[tuple], rule: dict) -> dict:
     return result
 
 
-def _ambiguous_area(filename: PurePosixPath, blocked_directories: set[str], rule: dict) -> dict | None:
+def _boundary_evidence(discovery: _Discovery, directory: str, claims: dict,
+                       saved_files: dict, complete: bool) -> dict:
+    """Capture bounded provider disagreement and physical markers without resolving the disagreement."""
+    from .project_scopes import _is_manifest
+    providers = []
+    manifests = set()
+    for project in claims.values():
+        if project['path'] != directory:
+            continue
+        manifests.add(project['manifest'])
+        providers.append({key: project[key] for key in
+                          ('manifest', 'sourceHash', 'modId', 'ruleId', 'modFingerprint')})
+        providers[-1]['languages'] = project.get('languages') or [project['language']]
+    for filename in saved_files:
+        if str(filename.parent) == directory and _is_manifest(filename):
+            manifests.add(str(filename))
+    truncated = len(providers) > MAX_BOUNDARY_CLAIMS or len(manifests) > MAX_BOUNDARY_CLAIMS
+    markers = []
+    for manifest in sorted(manifests)[:MAX_BOUNDARY_CLAIMS]:
+        source_hash = discovery.manifest(PurePosixPath(manifest))
+        if source_hash is None:
+            complete = False
+        else:
+            markers.append({'path': manifest, 'sourceHash': source_hash})
+    evidence = {'version': BOUNDARY_VERSION, 'directory': directory,
+                'complete': complete and not truncated, 'truncated': truncated,
+                'claims': sorted(providers, key=lambda value: (value['manifest'], value['modId'], value['ruleId']))[:MAX_BOUNDARY_CLAIMS],
+                'manifests': markers}
+    evidence['fingerprint'] = sha256(json.dumps(evidence, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return evidence
+
+
+def _ambiguous_area(filename: PurePosixPath, blocked_directories: set[str], rule: dict,
+                    boundary_evidence: dict) -> dict | None:
     """Keep an unknown build boundary as a real folder, preventing later ancestor fallback."""
     for parent in filename.parents:
         if str(parent) not in blocked_directories:
@@ -224,6 +263,7 @@ def _ambiguous_area(filename: PurePosixPath, blocked_directories: set[str], rule
             'path': str(parent), 'kind': 'logical-area', 'language': rule['language'],
             'sourceRoot': str(parent), 'confidence': 'folder-heuristic',
             'boundaryStatus': 'ambiguous-build-providers',
+            'boundaryEvidence': boundary_evidence[str(parent)],
             'ruleId': rule['id'], 'modId': rule['modId'], 'modFingerprint': rule['modFingerprint'],
             'sourceKind': 'snapshot-captured-source', 'discoveryVersion': DISCOVERY_VERSION}
     return None
@@ -240,6 +280,7 @@ def capture_project_scopes(graph: dict, root: Path, rules: dict) -> dict:
             by_file[filename].append(node)
     discovery = _Discovery(root)
     descriptors, prepared, claims = {}, [], defaultdict(set)
+    claim_descriptors = {}
     for rule in rules.get('projectRules', []):
         files = sorted((path for path in by_file if path.suffix.lower() in rule['extensions']), key=str)
         if len(files) > MAX_SOURCE_FILES:
@@ -252,10 +293,17 @@ def capture_project_scopes(graph: dict, root: Path, rules: dict) -> dict:
             for project in _rule_projects(discovery, files, provider):
                 by_manifest[project['manifest']] = project
                 claims[project['manifest']].add((project['modId'], project['ruleId'], project['modFingerprint']))
+                claim_key = (project['manifest'], project['modId'], project['ruleId'], project['modFingerprint'])
+                claim_descriptors[claim_key] = project
         prepared.append((rule, files, list(by_manifest.values())))
     # Language-disjoint rules may coexist in the registry but still meet at one
     # physical build file. Do not let loop order choose that file's provenance.
     ambiguous = {manifest for manifest, providers in claims.items() if len(providers) > 1}
+    boundary_evidence = {}
+    complete_discovery = not discovery.limited
+    for directory in sorted({str(PurePosixPath(manifest).parent) for manifest in ambiguous}):
+        boundary_evidence[directory] = _boundary_evidence(
+            discovery, directory, claim_descriptors, by_file, complete_discovery)
     for manifest in sorted(ambiguous):
         discovery.warn('Неоднозначные провайдеры одного манифеста: ' + manifest[:200])
     for rule, files, candidates in prepared:
@@ -270,7 +318,7 @@ def capture_project_scopes(graph: dict, root: Path, rules: dict) -> dict:
         for filename, project in assignments:
             selected = areas.get(str(filename), project)
             if project is None:
-                selected = _ambiguous_area(filename, blocked_directories, rule) or selected
+                selected = _ambiguous_area(filename, blocked_directories, rule, boundary_evidence) or selected
             if selected:
                 descriptors[selected['id']] = selected
                 for node in by_file[filename]:

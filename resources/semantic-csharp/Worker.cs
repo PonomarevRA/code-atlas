@@ -65,7 +65,7 @@ internal static class Worker
     }
 
     /// <summary>Bound direct bridge input independently of the host's process transport.</summary>
-    private static byte[] ReadInput()
+    internal static byte[] ReadInput(int byteLimit = MaxInputBytes)
     {
         using var stream = Console.OpenStandardInput();
         using var output = new MemoryStream();
@@ -73,14 +73,14 @@ internal static class Worker
         int count;
         while ((count = stream.Read(buffer, 0, buffer.Length)) > 0)
         {
-            if (output.Length + count > MaxInputBytes) throw new ArgumentException("input-budget");
+            if (output.Length + count > byteLimit) throw new ArgumentException("input-budget");
             output.Write(buffer, 0, count);
         }
         return output.ToArray();
     }
 
     /// <summary>Allow only normalized graph-owned filenames; the worker never reads these source paths.</summary>
-    private static bool SafeRelativePath(string path) => !Path.IsPathRooted(path) && !path.Contains('\\')
+    internal static bool SafeRelativePath(string path) => !Path.IsPathRooted(path) && !path.Contains('\\')
         && !path.Contains(':') && path.Split('/').All(part => part.Length > 0 && part != "." && part != "..");
 
     /// <summary>Read bounded reference metadata without Assembly.Load or analyzer/generator execution.</summary>

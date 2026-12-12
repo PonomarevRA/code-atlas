@@ -1,3 +1,4 @@
+import {routeStep,copyRoute} from './agent-route.js';
 import {el} from './dom.js';
 import {analysisDiagnosticsState,analysisIssueCard} from './analysis-diagnostics.js';
 import {requestJson} from './bounded-request.js';
@@ -47,6 +48,17 @@ export function projectScopeLabel({project,snapshotId,mode,file,projectLabel,nod
   return parts.join(' › ');
 }
 
+/** Serialize only a verified handler locator. Excerpts and commands stay in the local viewer. */
+export function overviewRoute(data, start) {
+  if (!data.snapshot?.available || !data.snapshotId || start.action!=='graph')return null;
+  const step=routeStep(start);
+  if(!step)return null;
+  const source=start.provenance?.[0];
+  if(source?.kind!=='snapshot-handler' || source.snapshotId!==data.snapshotId ||
+     source.sourceHash!==step.sourceHash || source.path!==step.file || source.line!==step.line)return null;
+  return JSON.stringify({version:1,projectId:data.projectId,snapshotId:data.snapshotId,steps:[step]});
+}
+
 /**
  * Создаёт компактный обзор с первичными задачами и закрытыми native details для доказательств/проблем.
  * @param {HTMLElement} root Единственная панель обзора с native details для подробностей; данные выводятся буквальным текстом.
@@ -72,8 +84,95 @@ export function createProjectOverview(root,{request=requestJson,onAction=()=>{},
   /** Показывает ограниченный список путей доказательств; Markdown/HTML и внешние ссылки не выполняются. */
   function evidence(items){
     const list=el('ul',undefined,'overview-evidence');
-    for(const source of (Array.isArray(items)?items:[]).slice(0,6))if(typeof source.path==='string')list.append(el('li',source.path));
+    for(const source of (Array.isArray(items)?items:[]).slice(0,6)){
+      if(typeof source.path!=='string')continue;
+      let location=source.path;
+      if(source.line)location+=':'+source.line;
+      if(source.endLine>source.line)location+='–'+source.endLine;
+      list.append(el('li',location));
+    }
     return list;
+  }
+
+  /** Open the captured excerpt as literal text, even when no document index exists. */
+  function excerpt(note) {
+    const item=el('details',undefined,'overview-reference');
+    item.append(el('summary',note.title),evidence(note.provenance),el('pre',note.text));
+    if(note.truncated)item.append(el('small','Показана часть раздела из снимка.'));
+    return item;
+  }
+
+  /** Share the specific displayed anchor only on a user gesture and block stale callbacks. */
+  function routeButton(item, start) {
+    const text=overviewRoute(data,start), owner=data;
+    if(!text)return;
+    const hint=el('small','Один шаг. Только идентификаторы, путь, строка и хеш файла.');
+    hint.setAttribute('role','status');
+    const copy=button('Копировать маршрут для агента','copy:'+start.id,async()=>{
+      if(disposed || data!==owner || stale)return;
+      await copyRoute(text,item,hint);
+    });
+    copy.disabled=stale;
+    item.append(copy,hint);
+  }
+
+  /** Show the reader a small choice of snapshot-derived starts before the folder list. */
+  function renderStarts() {
+    const starts=el('section',undefined,'overview-routes');
+    starts.append(el('h3','С чего начать'));
+    for(const start of data.suggestedStarts.slice(0,3)){
+      if(start.action==='excerpt'){
+        starts.append(excerpt(start));continue;
+      }
+      const item=el('div',undefined,'overview-reference');
+      const entry=button(start.title||'Открыть ориентир','start:'+start.id,()=>action('suggestion',start));
+      entry.disabled=!data.snapshot.available;
+      item.append(entry);
+      if(start.reason)item.append(el('small',start.reason));
+      item.append(evidence(start.provenance));
+      routeButton(item,start);
+      starts.append(item);
+    }
+    for(const note of (data.readingNotes||[]).slice(0,2))starts.append(excerpt(note));
+    starts.append(button('Поиск в документации','documents',()=>action('understand')));
+    body.append(starts);
+  }
+
+  /** Keep the initial DOM small. Add another page on demand and move focus to its first item. */
+  function renderAreas(){
+    const areas=el('section'), list=el('ul',undefined,'overview-areas');
+    const directory=[...data.areas,...(data.moreAreas||[])];
+    const total=data.coverage?.areaCount??directory.length;
+    const heading=el('h3','Основные области');
+    areas.append(heading);
+    if(!directory.length)areas.append(el('p','Области не вошли в этот снимок. Это не означает, что в проекте нет кода.','muted'));
+    let shown=0;
+    const more=button('Показать ещё области','more-areas',()=>page(true));
+    /** Render a page of at most 24 source-backed roles, preserving earlier navigation. */
+    function page(moveFocus){
+      const end=Math.min(shown+24,directory.length);
+      let first=null;
+      for(;shown<end;shown++){
+        const area=directory[shown];
+        const item=el('li'),canOpen=data.snapshot.available&&area.nodeIds?.length;
+        const label=area.title||area.path||area.id;
+        const title=canOpen?button(label,'area:'+area.id,()=>action('area',area)):el('strong',label);
+        if(canOpen&&!first)first=title;
+        item.append(title,el('span',area.responsibility||ROLES[area.role]||ROLES.unknown,'overview-role'));
+        if(Number.isFinite(area.nodeCount))item.append(el('small',area.nodeCount.toLocaleString('ru')+' узлов'));
+        list.append(item);
+      }
+      heading.textContent='Области · '+shown+' из '+total;
+      more.hidden=shown>=directory.length;
+      if(moveFocus)first?.focus();
+    }
+    page(false);
+    areas.append(list);
+    if(!more.hidden)areas.append(more);
+    if(total>directory.length||(!data.coverage?.areaCount&&data.coverage?.areasTruncated)){
+      areas.append(el('p','Список сокращён. Остальные файлы доступны через поиск по проекту.'));
+    }
+    body.append(areas);
   }
 
   /**
@@ -96,7 +195,12 @@ export function createProjectOverview(root,{request=requestJson,onAction=()=>{},
     if(error)tasks.append(stale?button('Перечитать выбранную карту','reload',()=>onAction('reload',null,{projectId:scope.projectId,snapshotId:scope.snapshotId})):button('Повторить чтение обзора','retry',()=>refresh()));
     if(!data){onLayout();return;}
     for(const task of TASKS){
-      const start=button(task.title,task.id,()=>action(task.id));start.disabled=!data.snapshot.available;start.title=task.description;tasks.append(start);
+      const start=button(task.title,task.id,()=>{
+        if(task.id==='understand' && (data.suggestedStarts.length||data.readingNotes?.length)){
+          details.open=true;body.scrollTop=0;summary.focus({preventScroll:true});onLayout();
+        }else action(task.id);
+      });
+      start.disabled=!data.snapshot.available;start.title=task.description;tasks.append(start);
     }
     const failures=Array.isArray(data.diagnostics?.issues)?data.diagnostics.issues:[];
     if(diagnostics.partial){
@@ -106,31 +210,20 @@ export function createProjectOverview(root,{request=requestJson,onAction=()=>{},
       for(const issue of failures.slice(0,24))issueList.append(analysisIssueCard(issue,{projectId:data.projectId,onNode:nodeId=>action('issue',{nodeId})}));
       if(data.diagnostics?.truncated||failures.length>24)issueList.append(el('p','Список ограничен; показаны '+Math.min(failures.length,24)+'.','small muted'));
     }
+    if(data.suggestedStarts.length||data.readingNotes?.length)renderStarts();
     const purpose=el('section');purpose.append(el('h3','Что делает проект'));
     purpose.append(el('p',data.purpose?.text || 'Назначение не описано в сохранённых источниках. Название папки не считается описанием проекта.'));
     purpose.append(evidence(data.purpose?.provenance));body.append(purpose);
-    const areas=el('section');areas.append(el('h3','Основные области'));
-    if(!data.areas.length)areas.append(el('p','Области не вошли в этот снимок. Это не означает, что в проекте нет кода.','muted'));
-    const list=el('ul',undefined,'overview-areas');
-    for(const area of data.areas.slice(0,24)){
-      const item=el('li'),canOpen=data.snapshot.available&&Array.isArray(area.nodeIds)&&area.nodeIds.length>0;
-      const title=canOpen?button(area.title||area.path||area.id,'area:'+area.id,()=>action('area',area)):el('strong',area.title||area.path||area.id);
-      item.append(title,el('span',ROLES[area.role]||ROLES.unknown,'overview-role'));
-      if(area.path)item.append(el('code',area.path));
-      if(area.reason)item.append(el('p',area.reason));
-      if(Number.isFinite(area.nodeCount))item.append(el('small',new Intl.NumberFormat(OVERVIEW_LOCALE.locale).format(area.nodeCount)+' узлов в снимке'));
-      item.append(evidence(area.provenance));list.append(item);
-    }
-    areas.append(list);body.append(areas);
-    if(data.suggestedStarts.length){
-      const starts=el('section');starts.append(el('h3','Подтверждённые ориентиры'));
-      for(const start of data.suggestedStarts.slice(0,12)){
-        const item=el('div',undefined,'overview-reference');
-        const entry=button(start.title||'Открыть ориентир','start:'+start.id,()=>action('suggestion',start));
-        entry.disabled=!data.snapshot.available;item.append(entry,evidence(start.provenance));starts.append(item);
+    if(data.entrypointDiscovery?.status==='partial'){
+      const coverage=data.entrypointDiscovery.coverage||{};
+      const message=['Подтверждена только часть входов Python.'];
+      if(Number.isFinite(coverage.readFiles)&&Number.isFinite(coverage.candidateFiles)){
+        message.push('Проверено файлов '+coverage.readFiles+' из '+coverage.candidateFiles+'.');
       }
-      body.append(starts);
+      if(coverage.unresolvedRegistrations)message.push('Не уточнено регистраций — '+coverage.unresolvedRegistrations+'.');
+      body.append(el('p',message.join(' '),'small muted'));
     }
+    renderAreas();
     const limits=el('p','Обзор основан на сохранённых файлах. Статические связи не доказывают выполнение кода или актуальность рабочей папки.','small muted');body.append(limits);
     for(const limitation of (data.limitations||[]).slice(0,6))if(typeof limitation==='string')body.append(el('p',limitation,'small muted'));
     const help=el('a','Как пользоваться Atlas ↗');help.href='/wiki.html?page=Explore-Code';help.target='_blank';help.rel='noopener';body.append(help,el('small','Руководство Atlas; это не документация выбранного проекта.'));

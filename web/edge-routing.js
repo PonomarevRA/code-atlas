@@ -84,6 +84,19 @@ function gatewayControl(gate, control, distance, direction, clamp) {
 /** Связи используют две опоры; шлюзы проектов и самоссылки сохраняют отдельные безопасные каналы. */
 export function routeEdge(source, target, options = {}) {
   const points = edgeAnchors(source, target, options);
+  // Animated envelopes overlap and gateways can fall behind an endpoint. Keep
+  // their lateral corridor, but place controls at 1/3 and 2/3 of forward travel.
+  // The projection's derivative stays positive, so a centre loop is impossible.
+  if(options.monotone){
+    const dx=target.x-source.x,dy=target.y-source.y,d=Math.hypot(dx,dy);
+    if(d<=.001&&source.id!==target.id)return `M ${source.x} ${source.y} L ${target.x} ${target.y}`;
+    if(d>.001){
+      let bend=0;for(const p of points.slice(1,-1))bend+=((p.x-source.x)*-dy+(p.y-source.y)*dx)/d;
+      const cap=Math.min(24,d*.18);bend=Math.max(-cap,Math.min(cap,bend/Math.max(1,points.length-2)));
+      const [a,b]=connectionControls(source,target,{axis:'direct',offset:{x:-dy/d*bend,y:dx/d*bend}});
+      return `M ${source.x} ${source.y} C ${a.x} ${a.y} ${b.x} ${b.y} ${target.x} ${target.y}`;
+    }
+  }
   const bounds = options.bounds || {
     minX: Math.min(...points.map(point => point.x)), maxX: Math.max(...points.map(point => point.x)),
     minY: Math.min(...points.map(point => point.y)), maxY: Math.max(...points.map(point => point.y)),

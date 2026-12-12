@@ -13,7 +13,7 @@ from .lnav_runtime import capability as lnav_capability, pack_directory
 
 NATIVE_MODULES = {
     'capture', 'capture_windows', 'corpus_adapter', 'graph_projection', 'leases', 'models',
-    'office_package', 'provider_docx', 'provider_helm', 'provider_logs', 'provider_markdown',
+    'office_package', 'provider_disassembly', 'provider_docx', 'provider_helm', 'provider_logs', 'provider_markdown',
     'provider_pdf', 'provider_pptx', 'provider_xlsx', 'provider_yaml', 'providers', 'queries',
     'retention', 'storage', 'store', 'text_source', 'worker',
 }
@@ -44,9 +44,10 @@ def _native_modules(manifest, root):
 
 
 def _check_captured_content(store, snapshot):
-    """Проверяет реальное содержимое семи fixtures, а не только наличие корней."""
+    """Проверяет содержимое восьми fixtures, включая статические ссылки листинга."""
     markers = {'guide.md': 'Guide', 'values.yaml': 'replicas', 'events.jsonl': 'native check',
-               'guide.docx': 'Guide', 'data.xlsx': '42', 'slides.pptx': 'Guide', 'guide.pdf': 'Native document check'}
+               'guide.docx': 'Guide', 'data.xlsx': '42', 'slides.pptx': 'Guide', 'guide.pdf': 'Native document check',
+               'native.objdump': 'native_worker'}
     checked = []
     for binding in snapshot['documents']:
         name, document_id = binding['path'], binding['documentId']
@@ -59,6 +60,16 @@ def _check_captured_content(store, snapshot):
         if not result['items']:
             raise RuntimeError('Expected captured fixture content missing: ' + name)
         graph = store.graph('native-check', snapshot_id=snapshot['snapshotId'], document_id=document_id)
+        if name == 'native.objdump':
+            functions = {n['label'] for n in graph['nodes']
+                         if n.get('attributes', {}).get('disassemblyKind') == 'function'}
+            instructions = [n for n in graph['nodes']
+                            if n.get('attributes', {}).get('disassemblyKind') == 'instruction']
+            if functions != {'native_entry', 'native_worker'} or not instructions:
+                raise RuntimeError('Disassembly fixture lost functions or instructions.')
+            calls = [edge for edge in graph['edges'] if edge.get('referenceKind') == 'direct-call']
+            if len(calls) != 1 or calls[0].get('relation') != 'references' or calls[0].get('runtimeConfirmed') is not False:
+                raise RuntimeError('Disassembly fixture lost its static literal direct call reference.')
         if name == 'guide.pdf':
             page = next((n for n in graph['nodes'] if n['kind'] == 'page'), {})
             if page.get('attributes', {}).get('status') != 'native_text':
@@ -86,6 +97,13 @@ def _fixtures(root):
     (root / 'guide.md').write_text('# Guide\n\n| Key | Value |\n| --- | --- |\n| A | 42 |\n')
     (root / 'values.yaml').write_text('service:\n  replicas: 2\n')
     (root / 'events.jsonl').write_text('{"message":"native check","level":"INFO"}\n')
+    # A textual listing exercises the native provider, never the fixture as machine code.
+    (root / 'native.objdump').write_text('native: file format elf64-x86-64\n\nDisassembly of section .text:\n\n'
+        '0000000000401000 <native_entry>:\n'
+        '  401000: e8 0b 00 00 00 callq 401010 <native_worker>\n'
+        '  401005: c3 retq\n'
+        '0000000000401010 <native_worker>:\n'
+        '  401010: c3 retq\n')
     document = Document()
     document.add_heading('Guide', level=1)
     document.add_table(rows=1, cols=1).cell(0, 0).text = '42'

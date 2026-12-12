@@ -52,3 +52,17 @@
 @media(min-width:901px){
   .map-heading > :first-child {display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;}
 }
+
+.overview-routes {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(224px,100%),1fr));gap:8px;align-items:start;margin-bottom:12px;}
+.overview-routes h3 {grid-column:1/-1;}
+.overview-reference {min-width:0;padding:8px;border:1px solid var(--atlas-border,#d7ded9);border-radius:6px;overflow-wrap:anywhere;}
+.overview-reference[open] {grid-column:1/-1;}
+.overview-reference pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;}
+.overview-reference textarea {display:block;width:100%;margin-top:4px;}
+.overview-routes button,.overview-areas button {min-height:34px;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:start;}
+.overview-reference small {display:block;margin-top:4px;color:var(--muted);}
+.overview-areas small {margin-inline-start:8px;color:var(--muted);}
+.path-agent-route {grid-column:1/-1;min-width:0;max-width:220px;overflow-wrap:anywhere;}
+.path-agent-route[hidden] {display:none;}
+.path-agent-route small:not(:empty) {display:block;margin-top:4px;}
+.path-agent-route textarea {max-width:100%;display:block;}

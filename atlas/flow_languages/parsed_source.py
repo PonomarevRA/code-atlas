@@ -161,3 +161,30 @@ def parsed_tree(source, grammar, parse, *, max_retained_nodes=MAX_RETAINED_AST_N
         return _parse_and_retain(source, grammar, parse, max_retained_nodes)
     with budget.lock:
         return _parse_and_retain(source, grammar, parse, max_retained_nodes)
+
+
+def retained_python_context(source, tree, build, *, name='_atlas_python_context'):
+    """Keep immutable Python reader/index data only with an eligible retained AST.
+
+    The AST owns the context, so text invalidation or budget eviction releases
+    both together. Mutable flow results must never be supplied by build().
+    Direct and above-budget trees compute without retaining additional state.
+    """
+    cache = source.get('_flow_parse_cache')
+    budget = _cache_budget(cache)
+    if budget is None:
+        return _python_context(cache, tree, build, name)
+    with budget.lock:
+        return _python_context(cache, tree, build, name)
+
+
+def _python_context(cache, tree, build, name):
+    """Construct once under the caller's request lock, without a second AST owner."""
+    retained = isinstance(cache, dict) and cache.get('trees', {}).get('python') is tree
+    if not retained or not isinstance(tree, ast.Module):
+        return build()
+    context = getattr(tree, name, None)
+    if context is None:
+        context = build()
+        setattr(tree, name, context)
+    return context

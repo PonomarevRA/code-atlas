@@ -7,7 +7,7 @@ from hashlib import sha256
 from .continuation import decode_reference, encode_reference
 from .node_comments import COMMENT_FIELDS
 from .member_preview import member_preview
-from .analysis_facts import analysis_context, analysis_preview
+from .analysis_facts import analysis_context, analysis_preview, bounded_fact
 
 MAX_RESPONSE_BYTES = 64_000
 _NODE_FIELDS = ("id", "label", "kind", "file", "line", "ownerNodeId", "declarationNodeId",
@@ -143,7 +143,10 @@ def read_graph_node(graph: dict, node_id: str) -> dict:
               "analysisContext": analysis_context(graph),
               "attributeGraph": deepcopy(metadata.get("attributeGraph", {})),
               "memberGraph": deepcopy(metadata.get("memberGraph", {})), "truncated": False}
-    result["analysisFacts"] = analysis_preview(node)
+    result["analysisFacts"] = analysis_preview(node, graph)
+    dotnet_context = (metadata.get('dotnetProjectContexts') or {}).get(node.get('codeProjectId'))
+    if dotnet_context:
+        result['analysisFacts']['dotnetProjectContext'] = bounded_fact(dotnet_context, 5000)
     if _size(result) <= MAX_RESPONSE_BYTES:
         return result
     result, _ = _bounded_value(result, chars=600)

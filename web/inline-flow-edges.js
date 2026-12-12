@@ -37,7 +37,7 @@ function curveIntersectsCard(points, card) {
 }
 
 /** Проверяет сегменты M/L/Q/C, включая выход и вход возле своих карточек. */
-function intersectsCard(path, cards) {
+function intersectsCard(path, cards, include = null) {
   const commands = path.match(/[MLQC][^MLQC]*/g) || [];
   let from = null;
   for (const command of commands) {
@@ -53,7 +53,9 @@ function intersectsCard(path, cards) {
         box.left = Math.min(box.left, point.x); box.right = Math.max(box.right, point.x);
         box.top = Math.min(box.top, point.y); box.bottom = Math.max(box.bottom, point.y);
       }
-      for (const card of cards.query(box)) if (curveIntersectsCard(points, card)) return true;
+      for (const card of cards.query(box)) {
+        if ((!include || include(card)) && curveIntersectsCard(points, card)) return true;
+      }
     }
     from = end;
   }
@@ -110,9 +112,15 @@ function smoothDetour(path, cards) {
 export function inlineFlowEdgeRouter(positions, { obstacles = positions } = {}) {
   const cards = new RectangleIndex(obstacles.values(), cardRectangle);
   let fallback;
-  return (source, target, index) => {
-    const d = flowEdgePath({ ...source, width: source.w, height: source.h },
-      { ...target, width: target.w, height: target.h }, index);
+  return (source, target, index, ports) => {
+    const start = { ...source, width: source.w, height: source.h };
+    const end = { ...target, width: target.w, height: target.h };
+    if (ports) {
+      // Spreading must never send an otherwise clear route through a card.
+      const candidate = flowEdgePath(start, end, index, ports);
+      if (!intersectsCard(candidate, cards)) return { d: candidate };
+    }
+    const d = flowEdgePath(start, end, index);
     if (intersectsCard(d, cards)) {
       // Большинство связей проходит свободно; тяжёлая сетка нужна только для первого обхода.
       fallback ||= implementationEdgeRouter(obstacles, [], [], { horizontal: true, portPositions: positions });

@@ -67,11 +67,14 @@ def test_bundled_language_and_library_rules_are_valid_and_allure_has_no_tests(tm
     store = ModStore(tmp_path, bundled)
     catalog = store.catalog()
     selected = [item for item in catalog['mods'] if item['id'].startswith(('language-', 'framework-'))]
-    assert len(selected) == 21
+    expected = {path.parent.name for path in bundled.glob('*/mod.json')
+                if path.parent.name.startswith(('language-', 'framework-'))}
+    assert {item['id'] for item in selected} == expected
     assert all(item['status'] == 'auto' and not item['enabled'] for item in selected)
     for item in selected:
         if item['id'].startswith('language-'):
-            assert item['manifest']['analysis']['projectRules']
+            analysis = item['manifest']['analysis']
+            assert analysis['projectRules'] or analysis['documentProviders']
     allure = next(item for item in selected if item['id'] == 'framework-allure')
     roles = {rule['role'] for rule in allure['manifest']['analysis']['testFrameworks'][0]['annotationRules']}
     assert roles == {'step', 'metadata'}

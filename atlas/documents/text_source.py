@@ -21,8 +21,17 @@ class TextSource:
             self.text = raw.decode('utf-8')
         except UnicodeDecodeError as error:
             raise DocumentError('ENCODING_UNSUPPORTED', 'Требуется UTF-8 документ.') from error
-        self.byte_offsets = array('I', [0])
         self.line_offsets = [0]
+        if self.text.isascii():
+            # ASCII byte and character positions are identical; retain that
+            # identity without an integer array or per-character UTF-8 copies.
+            self.byte_offsets = range(len(self.text) + 1)
+            newline = self.text.find('\n')
+            while newline >= 0:
+                self.line_offsets.append(newline + 1)
+                newline = self.text.find('\n', newline + 1)
+            return
+        self.byte_offsets = array('I', [0])
         offset = 0
         for index, char in enumerate(self.text):
             offset += len(char.encode('utf-8'))

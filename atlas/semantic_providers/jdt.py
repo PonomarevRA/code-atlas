@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 
 from .lsp_base import CapturedLspProvider, read_context
 from ..semantic_lsp import LspSession
-from ..semantic_process import discover_executable, run_bounded
+from ..semantic_process import outside_checkout, discover_executable, run_bounded
 
 
 class JdtProvider(CapturedLspProvider):
@@ -55,14 +55,14 @@ class JdtProvider(CapturedLspProvider):
         self._source_roots(root)
         candidates = [Path(os.environ['JAVA_HOME']) / 'bin/java'] if os.environ.get('JAVA_HOME') else []
         java = discover_executable('java', project_candidates=candidates)
-        if java is None:
+        if java is None or not outside_checkout(java, root):
             raise ValueError('JDK is missing')
         release = java.resolve().parents[1] / 'release'
         text = read_context(release).decode('utf-8')
         version = re.search(r'JAVA_VERSION="(\d+)', text)
         if version is None or int(version[1]) < 21:
             raise ValueError('JDT requires JDK21+')
-        process = run_bounded([str(java), '-version'], cwd=root, timeout=3, max_output_bytes=4096)
+        process = run_bounded([str(java), '-version'], cwd=java.parent, timeout=3, max_output_bytes=4096)
         if process.returncode:
             raise ValueError('JDK is unavailable')
         return root / '.classpath', java, release

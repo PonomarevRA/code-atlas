@@ -366,6 +366,7 @@ class MapCleanup:
                 if selected['kind'] == 'code':
                     self.store._published_graph.pop(selected['id'], None)
             self.store._search_facts_key = self.store._search_facts = None
+            self.store._search_pages.clear()
         if self.invalidate:
             self.invalidate([x['id'] for x in plan['selections'] if x['kind'] == 'code'])
         return operation

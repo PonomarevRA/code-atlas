@@ -36,7 +36,7 @@ export class WorkspacePanels {
     }
     this.mediaChange = () => this.apply('viewport');
     this.escape = event => {
-      if (!this.mobile || event.key !== 'Escape' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (workspace.hasAttribute?.('data-extension-workspace') || !this.mobile || event.key !== 'Escape' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
       const inside = !event.target || event.target === this.document?.body || event.target === this.document?.documentElement
         || workspace.contains(event.target) || SIDES.some(side => toggles[side].contains(event.target));
       if (!inside) return;

@@ -104,7 +104,7 @@ export function createMapPageReader(request, getScope, { pending, commit, failed
 }
 
 /** Derive project/group cards from captured summaries; never claim project-filtered edge counts. */
-export function mapOverviewCards(overview, section, { projects = false, offset = 0, limit = 18 } = {}) {
+export function mapOverviewCards(overview, section, { projects = false, offset = 0, limit = 18, summaryCards = false } = {}) {
   const catalog = projects ? overview.codeProjects : overview.communities;
   const rows = [];
   for (const record of catalog) {
@@ -112,8 +112,30 @@ export function mapOverviewCards(overview, section, { projects = false, offset =
       : Object.hasOwn(overview.groupProjects, record.id) && Object.hasOwn(overview.groupProjects[record.id] || {}, section)
         ? overview.groupProjects[record.id][section] : 0;
     if (!projects && section != null && !members) continue;
-    rows.push({ ...record, codeProjectId: projects ? record.id : section, nodeCount: members,
-      kind: projects ? 'project' : 'community', architecture: true });
+    const card = { ...record, codeProjectId: projects ? record.id : section, nodeCount: members,
+      kind: projects ? 'project' : 'community', architecture: true };
+    // Missing legacy counts remain unknown; never turn an absent inventory into zero files.
+    if (projects && summaryCards && count(record.fileCount) && count(record.sourceNodeCount)
+        && count(record.referenceNodeCount) && count(record.invalidPathCount)
+        && record.sourceNodeCount + record.referenceNodeCount + record.invalidPathCount === members
+        && record.fileCount <= record.sourceNodeCount) {
+      card.architectureLevel = 'projects';
+      card.targetProjectId = record.id;
+      card.projectKind = record.kind || (record.manifest ? 'build-project' : undefined);
+      card.displayLabel = record.label || record.id;
+      const subtitle = [];
+      if (typeof record.path === 'string' && record.path) subtitle.push(record.path);
+      const marker = record.manifest || record.language;
+      if (typeof marker === 'string' && marker) subtitle.push(marker);
+      card.sourceSubtitle = subtitle.join(' · ');
+      card.groupSummary = { scope: 'project', navigation: 'files', files: record.fileCount,
+        references: record.referenceNodeCount, invalidPaths: record.invalidPathCount,
+        sampleFiles: Array.isArray(record.sampleFiles) ? record.sampleFiles.slice(0, 2) : [] };
+      if (record.id === '__unassigned__') {
+        card.label = card.displayLabel = record.fileCount ? 'Принадлежность не определена' : 'Узлы без исходника';
+      }
+    }
+    rows.push(card);
   }
   rows.sort((a, b) => (b.nodeCount || 0) - (a.nodeCount || 0) || String(a.label || a.id).localeCompare(String(b.label || b.id), 'ru'));
   const cards = rows.slice(offset, offset + limit);

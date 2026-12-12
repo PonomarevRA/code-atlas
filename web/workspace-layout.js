@@ -10,6 +10,7 @@ const ICONS = {
   back: ['M19 12H5M12 5l-7 7 7 7'],
   forward: ['M5 12h14M12 5l7 7-7 7'],
   tools: ['M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'],
+  extension: ['M3 5h18v14H3zM3 9h18M8 13h8M8 16h5'],
 };
 
 /** Static shell elements use textContent; existing forms, controls and listeners are moved intact. */
@@ -44,6 +45,38 @@ function bindMenu(menu, document) {
   };
   document.addEventListener('pointerdown', dismissOutside);
   document.addEventListener('focusin', dismissOutside);
+}
+
+/** Attach extension navigation and its content slot to the current Atlas shell. */
+function mountExtensionSlots(document, workspace, nav) {
+  function createEntry(label, icon = 'extension') {
+    const button = createButton({ document, label, variant: 'quiet' });
+    decorate(document, button, icon, label);
+    return button;
+  }
+  const coreButton = createEntry('Вернуться к карте', 'map');
+  coreButton.dataset.workspaceEntry = 'map';
+  coreButton.setAttribute('aria-controls', 'workspace-map-content');
+  coreButton.hidden = true;
+  const rail = create(document, 'div', 'extension-workspace-rail');
+  rail.setAttribute('role', 'group');
+  rail.setAttribute('aria-label', 'Рабочие области расширений');
+  rail.hidden = true;
+  nav.append(coreButton, rail);
+
+  const surface = create(document, 'section', 'extension-workspace');
+  surface.id = 'extension-workspace';
+  surface.hidden = true;
+  surface.setAttribute('aria-labelledby', 'extension-workspace-title');
+  surface.setAttribute('data-navigation-ignore', '');
+  const heading = create(document, 'h2', 'extension-workspace-title');
+  heading.id = 'extension-workspace-title';
+  heading.tabIndex = -1;
+  const content = create(document, 'div', 'extension-workspace-content');
+  content.setAttribute('data-extension-content', '');
+  surface.append(heading, content);
+  workspace.append(surface);
+  return { workspace, rail, surface, createEntry, coreButton, defaultFocus: workspace };
 }
 
 /** Mount a compact activity workspace before existing UI controllers bind; no controls are duplicated. */
@@ -110,6 +143,7 @@ export function mountWorkspaceLayout(document) {
   content.append(document.querySelector('.environment'));
   menu.append(summary, content);
   bindMenu(menu, document);
+  const extensionSlots = mountExtensionSlots(document, workspace, rail);
   // Product commands stay on the rail when native capability takes over the window commands.
   const railActions = create(document, 'div', 'activity-rail-actions');
   railActions.append(menu, pages);
@@ -132,7 +166,7 @@ export function mountWorkspaceLayout(document) {
   // Общая панель вызывает существующую историю; её исходные кнопки остаются источником состояния, но не дублируются на экране.
   historyGroup.hidden = true;
   document.defaultView.addEventListener('pagehide',()=>windowShell.dispose(),{once:true});
-  return { rail, rightRail, blocks, mapFindOpen, historyControls, windowShell, projectPicker: brand };
+  return { rail, rightRail, blocks, mapFindOpen, historyControls, windowShell, extensionSlots, projectPicker: brand };
 }
 
 /** Открывает существующий выбор проекта без перезагрузки карты; модифицированные ссылки сохраняют поведение браузера. */

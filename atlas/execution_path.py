@@ -6,6 +6,8 @@ import re
 
 import networkx as nx
 
+from .analysis_facts import bounded_fact
+from .language_runtime_context import language_runtime_context_for_node
 from .execution_path_source import SourceAnalysis
 from .interface_dispatch import graph_dispatch_edges
 from .source_provenance import source_provenance
@@ -96,6 +98,11 @@ def _edge_fact(edge: dict) -> dict:
             if isinstance(evidence.get(key), int) and not isinstance(evidence[key], bool) and evidence[key] > 0: fact["evidence"][key] = evidence[key]
         for key in {"runtimeSelectionKnown", "signatureKnown", "ambiguous"}:
             if isinstance(evidence.get(key), bool): fact["evidence"][key] = evidence[key]
+    if evidence.get('diRegistrations'):
+        fact['evidence']['diRegistrations'] = bounded_fact({'items': evidence['diRegistrations'][:3],
+            'truncated': evidence.get('diRegistrationsTruncated', False)}, 3000)
+        fact['evidence']['diCandidateCount'] = evidence['diCandidateCount']
+        fact['evidence']['diUnresolvedCount'] = evidence['diUnresolvedCount']
     if isinstance(edge.get("source_file"), str): fact["sourceFile"] = edge["source_file"][:700]
     return fact
 
@@ -258,7 +265,11 @@ def build_execution_path(project_path: Path, graph: dict, node_id: str, snapshot
     from .implementation_catalog import implementation_catalog
     catalog_ids = {target for step in steps for event in step['events'] for target in event.get('implementationTargetIds', [])}
     catalog_ids.update(step['nodeId'] for step in steps if any(e.get('relation') == 'dispatches_to' for e in adjacency.get(step['nodeId'], [])))
+    dotnet_context = (graph.get('metadata', {}).get('dotnetProjectContexts') or {}).get(nodes[node_id].get('codeProjectId'))
+    language_context = language_runtime_context_for_node(graph, nodes[node_id])
     return {
+        **({'dotnetProjectContext': bounded_fact(dotnet_context, 5000)} if dotnet_context else {}),
+        **({'languageRuntimeContext': bounded_fact(language_context, 5000)} if language_context else {}),
         "infrastructureCoverage": infrastructure.coverage if infrastructure is not None else {"status": "not-requested"},
         "snapshotId": snapshot_id, "rootNodeId": node_id, "sourceKind": "working-tree", "orderKind": "source-order",
         "rootKind": root_description["kind"],

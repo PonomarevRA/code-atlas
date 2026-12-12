@@ -62,4 +62,18 @@ assert.equal($('rules').value,'edited A draft');assert.equal(page.project.snapsh
 $('project').value='b';page.selectProject();$('rules').value='edited B draft';page.saveRules();
 $('project').value='a';page.selectProject();assert.equal($('rules').value,'edited A draft');
 $('project').value='b';page.selectProject();assert.equal($('rules').value,'edited B draft');
+// Preview is pinned to one project and never saves the opened file over a project draft.
+const example={name:'rules.json',size:256,text:async()=>JSON.stringify({version:'atlas-architecture-v1',layers:[],rules:[]})};
+await page.previewRules(example);
+assert.equal($('rules').readOnly,true);assert.equal(pending.length,0);
+assert.match($('origin').textContent,/rules.json/);
+assert.equal(page.drafts.get('b'),'edited B draft');
+page.restoreRules();assert.equal($('rules').value,'edited B draft');
+await page.previewRules({...example,text:async()=>'{'});
+assert.equal($('rules').value,'edited B draft');
+let release;
+const waiting=page.previewRules({...example,text:()=>new Promise(resolve=>{release=resolve;})});
+$('project').value='a';page.selectProject();release(await example.text());await waiting;
+assert.equal($('rules').value,'edited A draft');
+assert.equal($('rules').readOnly,false);
 page.dispose();console.log('Architecture browser state PASS');

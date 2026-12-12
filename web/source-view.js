@@ -1,9 +1,9 @@
-import { requestJson } from './bounded-request.js';
 import { DialogFocus } from './dialog-focus.js';
 import { ReaderHistory } from './source-reader-history.js';
 import { SourceFileBrowser } from './source-file-browser.js';
 import { SourceLibraryDocs } from './source-library-docs.js';
 import { appendSourceTokens, matchingLines, validSourceLine } from './source-reading.js';
+import { readSourceLocation } from './source-location.js';
 
 /** Возвращает ограниченное окно строк; номер из индекса не сдвигается к другой строке. */
 export function sourceWindow(text, indexedLine, { mode = 'context', page = 0, pageSize = 200, context = 40 } = {}) {
@@ -112,13 +112,8 @@ export class SourceViewer {
     if (!context.snapshotId) { this.find('status').textContent = 'Снимок индекса недоступен. Перезагрузите карту.'; return; }
     if (this.files && !this.files.loaded && !this.find('file-pane').hidden) this.files.load();
     try {
-      const data = await requestJson(`/api/projects/${encodeURIComponent(context.projectId)}/source`, {method:'POST',headers:{'Content-Type':'application/json'},signal:this.controller.signal,
-        body:JSON.stringify({nodeId:context.nodeId,snapshotId:context.snapshotId})}, {fetcher:this.fetcher});
+      const data = await readSourceLocation(context, {signal:this.controller.signal, fetcher:this.fetcher});
       if (revision !== this.revision || !this.opened) return;
-      if (data.snapshotId !== context.snapshotId) throw new Error('Индекс изменился. Перезагрузите карту.');
-      if (context.expectedSourceHash && data.sourceByteHash !== context.expectedSourceHash) {
-        throw new Error('Байты файла отличаются от свидетельства. Обновите карту архитектуры.');
-      }
       this.data = data;
       if (Number.isInteger(context.line) && context.line > 0) this.data.line = context.line;
       this.find('title').textContent = `${data.file}${this.data.line ? ':' + this.data.line : ''}`;

@@ -28,6 +28,21 @@ class Clocks:
         self.wall += seconds
 
 
+def test_polling_live_session_has_no_registry_writes(setup, monkeypatch):
+    """Active polls avoid expensive cross-session cleanup while still honoring expiry."""
+    manager, source, _, clock = setup
+    sid = manager.ensure(source, 'poll')['sessionId']
+    writes = []
+    with monkeypatch.context() as patch:
+        patch.setattr(manager, '_write_index', lambda: writes.append(True))
+        for _ in range(8):
+            assert manager.status(sid)['state'] == 'active'
+        assert not writes
+        clock.advance(TTL_SECONDS)
+        assert manager.status(sid)['state'] == 'deleting'
+        assert writes
+
+
 class FakeStore:
     """Controlled builder lifecycle; source parsing is exercised by root integration."""
     instances = []

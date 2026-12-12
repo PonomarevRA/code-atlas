@@ -6,7 +6,7 @@ ID: `versioned-contracts` · версия: `1.0.0` · статус карточ�
 
 Content hash: `4be851d76ac4ac49c0e7ecbbce06ffb7104cd7b1a367a97abb78b73dc03123b0`.
 
-Catalog version: `3b1765c0fa5449368237cddb8631362e34807809260037307e3e8e95780f3fa5`.
+Catalog version: `ac84f68dfc9445b120b23c40baded78bb6b7137916a0766f5afb2cf82aca9223`.
 
 Квалификация применения в проекте: **not-assessed**. Чтение карточки не подтверждает внедрение.
 

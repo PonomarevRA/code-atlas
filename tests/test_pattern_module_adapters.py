@@ -68,7 +68,7 @@ def feature_client():
 def test_pattern_exact_identity_paging_and_stale_reference(feature_client):
     client, _, _ = feature_client
     first = client.get("/api/code-patterns", params={"limit": 1}).json()
-    assert first["total"] == 12 and first["nextOffset"] == 1
+    assert first["total"] == 17 and first["nextOffset"] == 1
     summary = first["items"][0]
     path = "/api/code-patterns/" + summary["id"]
     card = client.get(path, params={

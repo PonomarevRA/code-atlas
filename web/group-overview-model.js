@@ -1,8 +1,20 @@
 import { aggregateCommunities, codeProjectId } from './filters.js';
 import { aggregateProjectFragments, aggregateProjectLinks } from './project-blocks.js';
+import { startMapFrame } from './start-map-layout.js';
 
 export const GROUP_PAGE_SIZE = 6;
-export const GROUP_CARD = Object.freeze({ width: 320, height: 204 });
+export const GROUP_CARD = Object.freeze({ width: 300, height: 168 });
+
+/** Подбирает до шести карточек по реальному окну; текстовый масштаб уменьшает страницу, не шрифт. */
+export function summaryPageCapacity({ width = 1280, height = 840, textScale = 1, startOverview = false } = {}) {
+  const scale = Math.max(1, Math.min(3, Number(textScale) || 1));
+  const frame = startOverview ? startMapFrame({ width, textScale }) : { left: 0, top: 0 };
+  width -= frame.left; height -= frame.top;
+  const cardWidth = startOverview ? frame.projectWidth : GROUP_CARD.width * scale;
+  const columns = Math.max(1, Math.min(3, Math.floor((Math.max(1, width) - 8) / (cardWidth + 24))));
+  const rows = Math.max(1, Math.floor((Math.max(1, height) - 8) / (GROUP_CARD.height * scale + 24)));
+  return Math.min(GROUP_PAGE_SIZE, columns * rows);
+}
 
 /** Считает состав по полному фильтру; подписи групп остаются фактами алгоритма, а не назначением модуля. */
 function inventories(nodes) {
@@ -109,16 +121,21 @@ export function groupOverview(graph, nodes, { projectId = null, page = 0, relati
 }
 
 /** Компактная таблица обзора: координаты не притворяются порядком исполнения или причинностью. */
-export function groupOverviewLayout(nodes, layout) {
+export function groupOverviewLayout(nodes, layout, { viewportWidth = Infinity, textScale = 1, startOverview = false } = {}) {
   if (!nodes.length) return layout;
-  const columns = Math.min(3, nodes.length), gapX = 72, gapY = 44;
+  const scale = Math.max(1, Math.min(3, Number(textScale) || 1));
+  const gapX = 24, gapY = 24, margin = 16;
+  const frame = startOverview ? startMapFrame({ width: viewportWidth, textScale }) : { left: 0, top: 0 };
+  const width = startOverview ? frame.projectWidth : GROUP_CARD.width * scale, height = GROUP_CARD.height * scale;
+  const capacity = Number.isFinite(viewportWidth) ? Math.max(1, Math.floor((viewportWidth - frame.left - margin * 2 + gapX) / (width + gapX))) : 3;
+  const columns = Math.min(3, nodes.length, capacity);
   for (const [index, node] of nodes.entries()) {
     const id = String(node.id);
-    layout.positions.set(id, { ...layout.positions.get(id), width: GROUP_CARD.width, height: GROUP_CARD.height,
-      x: GROUP_CARD.width / 2 + (index % columns) * (GROUP_CARD.width + gapX),
-      y: GROUP_CARD.height / 2 + Math.floor(index / columns) * (GROUP_CARD.height + gapY) });
+    layout.positions.set(id, { ...layout.positions.get(id), width, height,
+      x: frame.left + width / 2 + (index % columns) * (width + gapX),
+      y: frame.top + height / 2 + Math.floor(index / columns) * (height + gapY) });
   }
-  layout.bounds = { x: -64, y: -64, width: columns * (GROUP_CARD.width + gapX) - gapX + 128,
-    height: Math.ceil(nodes.length / columns) * (GROUP_CARD.height + gapY) - gapY + 128 };
+  layout.bounds = { x: -margin, y: -margin, width: frame.left + columns * (width + gapX) - gapX + margin * 2,
+    height: frame.top + Math.ceil(nodes.length / columns) * (height + gapY) - gapY + margin * 2 };
   return layout;
 }

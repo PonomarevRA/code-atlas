@@ -4,6 +4,32 @@ import { IngressCatalogPopup } from './ingress-catalog-popup.js';
 import { projectSearchAliases, discoveryTerms, discoveryText } from './discovery-text.js';
 import { appendLoadingCards } from './loading-cards.js';
 
+/** Explain partial Python discovery, including older snapshots without limit reasons. */
+function discoveryWarning(coverage = {}) {
+  const details = [];
+  if (Number.isInteger(coverage.readFiles) && Number.isInteger(coverage.candidateFiles)) {
+    details.push(`Проверено файлов Python ${coverage.readFiles} из ${coverage.candidateFiles}.`);
+  }
+  if (coverage.limited) {
+    const labels = {
+      files: 'количество файлов', bytes: 'размер исходников', entries: 'количество входов',
+      fileAstNodes: 'размер дерева разбора файла', totalAstNodes: 'общий размер деревьев разбора',
+    };
+    const limits = (coverage.limitReasons || []).map(reason => labels[reason]).filter(Boolean);
+    details.push(limits.length ? 'Достигнут лимит (' + limits.join(', ') + ').' : 'Достигнут лимит анализа.');
+  }
+  const reasons = [
+    ['unavailableFiles', 'Не удалось прочитать или разобрать файлов'],
+    ['unresolvedReceivers', 'Не определён объект регистрации у декораторов'],
+    ['unresolvedRegistrations', 'Требуют уточнения регистрации'],
+    ['unmappedHandlers', 'Не сопоставлено обработчиков'],
+  ];
+  for (const [field, label] of reasons) {
+    if (coverage[field] > 0) details.push(`${label} — ${coverage[field]}.`);
+  }
+  return ' Поиск входов Python неполный. ' + details.join(' ');
+}
+
 /** Index entry evidence even when the handler is missing from the map projection. */
 function searchableEntry(entry, nodes) {
   const fields = [entry.kind, entry.label, entry.topic, entry.route, entry.httpMethod, entry.queue,
@@ -53,12 +79,13 @@ export function projectIngressCatalog(entries, { kind = '', query = '', nodes = 
   return { counts, matchingCounts, total: results.length, entries: pageEntries, page: currentPage, pageCount };
 }
 /** Управляет независимым каталогом; не перерисовывает карту при поиске и пагинации. */
-export function createIngressCatalog({ state, filteredNodes, selectNode, selectEvidence, load, retry, analyzePath, describeNode, memory = createEntryMemory() }) {
+export function createIngressCatalog({ state, filteredNodes, selectNode, selectEvidence, load, retry, analyzePath, describeNode, prepare = null, memory = createEntryMemory() }) {
   let page = 0;
   let kind = '';
   let explicitKind = false, indexedProject = null;
   let indexedNodes = null, aliases = new Map(), listScope = null;
   let searchIndex = new WeakMap();
+  let preparing = false, preparingScope = null, prepareRevision = 0, preparationError = '';
   let preferences = memory.read(null);
   const popup = new IngressCatalogPopup($('ingress-catalog-dialog'), $('ingress-catalog-search'));
   /** Сохраняет только компактный выбор пользователя; граф и результаты не сериализуются. */
@@ -114,11 +141,15 @@ export function createIngressCatalog({ state, filteredNodes, selectNode, selectE
     page = catalog.page;
     const coverage = state.ingress.data?.infrastructureCoverage;
     const partial = ready && coverage?.complete === false;
+    const entryDiscovery = state.ingress.data?.entrypointDiscovery;
+    const pythonPartial = ready && entryDiscovery?.status === 'partial';
     $('ingress-catalog-types').replaceChildren();
     for (const [id, label] of kinds) {
       let count = ready ? id ? catalog.counts[id] : state.ingress.data.entries.length : '…';
       if (ready && ['pending', 'error'].includes(state.ingress.infrastructureStatus) && ['http', 'mcp', 'kafka', 'rabbit'].includes(id)) count = catalog.counts[id] ? `≥${catalog.counts[id]}` : '…';
-      if (partial && ['kafka', 'rabbit'].includes(id)) count = catalog.counts[id] ? `≥${catalog.counts[id]}` : 'не проверено полностью';
+      if ((partial && ['kafka', 'rabbit'].includes(id)) || (pythonPartial && ['http', 'mcp'].includes(id))) {
+        count = catalog.counts[id] ? `≥${catalog.counts[id]}` : 'не проверено полностью';
+      }
       const button = el('button', `${label} · ${count}`, id === kind ? 'selected' : '');
       button.setAttribute('aria-pressed', id === kind);
       button.addEventListener('click', () => { kind = id; explicitKind = true; page = 0; save(); render(); });
@@ -138,9 +169,10 @@ export function createIngressCatalog({ state, filteredNodes, selectNode, selectE
       $('ingress-catalog-status').textContent += ` Обнаружение неполное: ${discovery.coverage?.unresolvedDeclarations ?? '?'} объявлений не сопоставлены с картой. Список не гарантирует все тесты.`;
     }
     if (ready && state.ingress.data?.analysisModsCurrent === false) $('ingress-catalog-status').textContent += ' Правила модов изменились — обновите карту.';
-    const entryDiscovery = state.ingress.data?.entrypointDiscovery;
-    if (ready && entryDiscovery?.status === 'partial') $('ingress-catalog-status').textContent += ` Обнаружение входов неполное: ${entryDiscovery.coverage?.unmappedHandlers ?? '?'} обработчиков не сопоставлены; проверьте ограничения снимка.`;
-    $('ingress-catalog-retry').hidden = status !== 'error' && state.ingress.infrastructureStatus !== 'error';
+    if (pythonPartial && (!kind || kind === 'http' || kind === 'mcp')) {
+      $('ingress-catalog-status').textContent += discoveryWarning(entryDiscovery.coverage);
+    }
+    $('ingress-catalog-retry').hidden = !preparationError && status !== 'error' && state.ingress.infrastructureStatus !== 'error';
     $('ingress-catalog-search').disabled = false;
     $('ingress-catalog-previous').disabled = !ready || page === 0;
     $('ingress-catalog-next').disabled = !ready || page + 1 >= catalog.pageCount;
@@ -184,7 +216,11 @@ export function createIngressCatalog({ state, filteredNodes, selectNode, selectE
         card.append(el('small', 'Результат запуска неизвестен'));
       }
       if (entry.configFile) card.append(el('small', `Конфигурация: ${entry.configFile}`));
-      if (!entry.handlers.length) card.append(el('p', entry.handler ? `${entry.handler} · символ не сопоставлен` : 'Обработчик не сопоставлен с символом графа.', 'small muted'));
+      if (!entry.handlers.length) {
+        const deferred = preparing && entry.handlerNodeIds?.length;
+        card.append(el('p', deferred ? 'Обработчик есть в индексе; загружаем его данные…'
+          : entry.handler ? `${entry.handler} · символ не сопоставлен` : 'Обработчик не сопоставлен с символом графа.', 'small muted'));
+      }
       for (const handler of entry.handlers) {
         card.append(el('span', handler.node.label || handler.node.id, 'catalog-handler'));
         const button = el('button', 'Открыть обработчик');
@@ -216,17 +252,33 @@ export function createIngressCatalog({ state, filteredNodes, selectNode, selectE
       card.append(evidence);
       list.append(card);
     }
+    if (preparationError) $('ingress-catalog-status').textContent += ` ${preparationError}`;
   }
   $('ingress-catalog-search').addEventListener('input', () => { page = 0; save(); render(); });
   $('ingress-catalog-previous').addEventListener('click', () => { page--; save(); render(); });
   $('ingress-catalog-next').addEventListener('click', () => { page++; save(); render(); });
-  $('ingress-catalog-retry').addEventListener('click', retry);
-  /** Open with immediate focus and request the full catalog on demand. */
-  function open() { popup.open(); load?.(); render(); }
+  $('ingress-catalog-retry').addEventListener('click', () => { retry?.(); if (prepare) open(); });
+  /** The start overview can browse saved entries before explicitly opening a handler's code. */
+  function open({ prepareGraph = true } = {}) {
+    const projectId = state.project?.id, snapshotId = state.graph.metadata?.snapshotId;
+    const scope = JSON.stringify([projectId, snapshotId]);
+    const start = prepareGraph && prepare && (!preparing || preparingScope !== scope);
+    if (start) { preparing = true; preparingScope = scope; preparationError = ''; }
+    popup.open(); load?.(); render();
+    if (!start) return;
+    const revision = ++prepareRevision;
+    const current = () => revision === prepareRevision && state.project?.id === projectId && state.graph.metadata?.snapshotId === snapshotId;
+    return Promise.resolve().then(() => prepare()).catch(error => {
+      if (current()) preparationError = `Данные обработчиков не загружены: ${error.message}`;
+    }).finally(() => {
+      if (!current()) return;
+      preparing = false; preparingScope = null; render();
+    });
+  }
   $('ingress-catalog-open').addEventListener('click', open);
   $('ingress-catalog-toolbar-open')?.addEventListener('click', open);
   $('ingress-catalog-close').addEventListener('click', () => popup.close());
   /** Сбрасывает поисковую область при смене репозитория, сохраняя явный выбор вида входов. */
-  function reset() { popup.close(); page = 0; explicitKind = false; indexedProject = null; $('ingress-catalog-search').value = ''; }
+  function reset() { popup.close(); page = 0; explicitKind = false; indexedProject = null; prepareRevision++; preparing = false; preparingScope = null; preparationError = ''; $('ingress-catalog-search').value = ''; }
   return { render, reset, open, close: () => popup.close() };
 }

@@ -7,7 +7,7 @@ from threading import Event
 
 from atlas.semantic_models import (SemanticAvailability, SemanticContext, SemanticCoverage,
                                    SemanticFact, SemanticResult, SemanticSymbol, SourceSpan)
-from atlas.semantic_process import SemanticProcessError, discover_node_executable, run_bounded
+from atlas.semantic_process import SemanticProcessError, discover_node_executable, outside_checkout, run_bounded
 from atlas.semantic_runtime import ProbeOutcome
 
 WORKER = Path(__file__).with_name('typescript_worker.cjs')
@@ -107,7 +107,7 @@ class TypeScriptProvider:
     """One-shot bounded processes; both profiles share this backend without requiring each other."""
 
     def __init__(self, provider_id, language='typescript', *, engine_path=None, node_path=None):
-        """Explicit host paths override known project/global locations; nothing is installed."""
+        """Only host-owned Node and TypeScript installations are eligible."""
         if language not in {'typescript', 'javascript'}:
             raise ValueError('Unsupported TypeScript backend profile')
         self.provider_id, self.language = provider_id, language
@@ -120,15 +120,12 @@ class TypeScriptProvider:
         if node is None:
             return ProbeOutcome(SemanticAvailability('missing', 'node-not-found'))
         explicit = self.engine_path or os.environ.get('ATLAS_TYPESCRIPT_PATH')
-        candidates = [explicit] if explicit else [root / 'node_modules/typescript/lib/typescript.js',
-            node.parent.parent / 'lib/node_modules/typescript/lib/typescript.js']
-        engine = None
-        for candidate in candidates:
-            engine = _regular_asset(candidate)
-            if engine is not None:
-                break
+        candidate = explicit or node.parent.parent / 'lib/node_modules/typescript/lib/typescript.js'
+        engine = _regular_asset(candidate)
         if engine is None:
             return ProbeOutcome(SemanticAvailability('missing', 'typescript-not-found'))
+        if not outside_checkout(node, root) or not outside_checkout(candidate, root):
+            return ProbeOutcome(SemanticAvailability('incompatible', 'checkout-engine-blocked'))
         configuration = _configuration(root)
         assets = [node, engine, WORKER.resolve()]
         package = _regular_asset(engine.parent.parent / 'package.json')
@@ -137,7 +134,7 @@ class TypeScriptProvider:
         if configuration:
             assets.append(configuration)
         try:
-            process = run_bounded([str(node), str(WORKER), str(engine), '--probe'], cwd=root,
+            process = run_bounded([str(node), str(WORKER), str(engine), '--probe'], cwd=WORKER.parent,
                                   timeout=5, max_output_bytes=16384, cancel=cancel)
             info = json.loads(process.stdout)
             if process.returncode or info.get('supported') is not True:
@@ -160,7 +157,9 @@ class TypeScriptProvider:
         payload = {**checked, 'root': context.workspace_root, 'language': self.language}
         if configuration:
             payload['configuration'] = str(configuration)
-        process = run_bounded([str(node), str(worker), str(engine)], cwd=context.workspace_root,
+        if not all(outside_checkout(path, context.workspace_root) for path in (node, engine)):
+            raise SemanticProcessError('checkout-engine-blocked')
+        process = run_bounded([str(node), str(worker), str(engine)], cwd=WORKER.parent,
             timeout=20, max_output_bytes=1024 * 1024, cancel=cancel,
             input_bytes=json.dumps(payload, ensure_ascii=False).encode('utf-8'))
         if process.returncode:

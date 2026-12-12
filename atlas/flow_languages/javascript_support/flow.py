@@ -354,7 +354,7 @@ class Flow:
             return self.loop(node, context, depth)
         if kind in {'return_statement', 'throw_statement', 'break_statement', 'continue_statement'}:
             terminal = kind.removesuffix('_statement')
-            if terminal in {'break', 'continue'} and node.named_children:
+            if terminal in {'break', 'continue'} and any(child.type != 'comment' for child in node.named_children):
                 return self.opaque(node, 'labeled break/continue: цель выхода не представлена.')
             before = self.sequence(node.named_children, context, depth)
             item = self.step(terminal, node)

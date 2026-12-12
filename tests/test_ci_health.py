@@ -214,3 +214,72 @@ def test_changed_owned_documentation_has_its_own_head_line(history, tmp_path):
     findings = json.loads((output / "gl-code-quality-report.json").read_bytes())
     regression = next(item for item in findings if item["check_name"] == "atlas-health.documentation-regression")
     assert regression["location"] == {"path": "Sample.cs", "lines": {"begin": 2}}
+
+
+def test_threshold_controls_both_summary_and_inline_scores(history):
+    """The threshold is inclusive. Structural warnings have their own policy."""
+    from atlas.ci_health import analyze
+
+    repo, base = history
+    (repo / "sample.py").write_bytes(NESTED)
+    head = commit(repo, "nested")
+    result = analyze(repo, base, head, min_score_drop=24)
+    assert result["summary"]["readabilityRegressions"] == 1
+    assert result["findings"][0]["check_name"] == "atlas-health.readability-regression"
+    higher = analyze(repo, base, head, min_score_drop=25)
+    assert higher["summary"]["readabilityRegressions"] == 0
+    assert higher["findings"] == result["findings"][1:]
+    improved = analyze(repo, head, base, min_score_drop=24)
+    assert improved["summary"]["readabilityImprovements"] == 1
+    assert improved["summary"]["readabilityRegressions"] == 0
+    for invalid in (0, 101, True, 1.5):
+        with pytest.raises(ValueError):
+            analyze(repo, base, head, min_score_drop=invalid)
+
+
+def test_larger_diff_and_skipped_reasons(history):
+    """A large source under the CI budget is measured, even alongside a broken file."""
+    from atlas.ci_health import analyze
+    from atlas.ci_health_report import markdown
+
+    repo, base = history
+    (repo / "many.py").write_text("".join(f"def f{i}(): return 1\n" for i in range(150)))
+    (repo / "broken.py").write_bytes(b"\x00")
+    (repo / "change.md").write_text("notes\n")
+    head = commit(repo, "many declarations")
+    report = analyze(repo, base, head)
+    counts = report["summary"]
+    assert report["status"] == "partial"
+    assert counts["fileReasons"] == {"unsupported-language": 1, "binary-source": 1}
+    assert counts["addedMethods"] == 150 and counts["readabilityCompared"] == 0
+    assert "binary-source" in markdown(report)
+
+
+def test_untrusted_path_cannot_inject_job_summary(history):
+    """Keep exact machine locations without embedding Markdown from a diff into the summary."""
+    from atlas.ci_health import analyze
+    from atlas.ci_health_report import markdown
+
+    repo, _ = history
+    path = repo / "unsafe`|@mention.py"
+    path.write_bytes(SIMPLE)
+    base = commit(repo, "add fixture")
+    path.write_bytes(NESTED)
+    head = commit(repo, "nest")
+    report = analyze(repo, base, head)
+    assert report["findings"][0]["location"]["path"] == path.name
+    assert "@mention" not in markdown(report)
+    assert "path in JSON" in markdown(report)
+    assert "remote.quote" not in markdown(report)
+
+
+def test_docs_only_change_does_not_claim_source_coverage(history):
+    """A run with no supported files must explain why it has no findings."""
+    from atlas.ci_health import analyze
+    from atlas.ci_health_report import markdown
+
+    repo, base = history
+    (repo / "notes.md").write_text("only prose")
+    report = analyze(repo, base, commit(repo, "docs"))
+    assert report["summary"]["supportedFiles"] == 0
+    assert "No supported files" in markdown(report)

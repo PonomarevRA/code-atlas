@@ -9,7 +9,7 @@ from ..runtime_paths import resource_root
 from ..source_viewer import SourceError
 from ..semantic_models import (SemanticAvailability, SemanticCoverage, SemanticFact,
                                SemanticResult, SemanticSymbol, SourceSpan)
-from ..semantic_process import SemanticProcessError, run_bounded
+from ..semantic_process import outside_checkout, SemanticProcessError, run_bounded
 from ..semantic_runtime import ProbeOutcome
 from .roslyn_context import ContextUnavailable, configuration_fingerprint, resolve_configuration
 
@@ -64,6 +64,9 @@ class RoslynProvider:
             return ProbeOutcome(SemanticAvailability('incompatible', 'atlas-roslyn-bridge-missing'))
         try:
             configuration = resolve_configuration(context, **self.options)
+            if not all(outside_checkout(asset, context.workspace_root)
+                       for asset in (configuration.dotnet, configuration.sdk, worker)):
+                return ProbeOutcome(SemanticAvailability('incompatible', 'checkout-engine-blocked'))
             output = run_bounded([str(configuration.dotnet), str(worker), '--roslyn',
                                   str(configuration.sdk / 'Roslyn/bincore'), '--probe'],
                                  cwd=worker.parent, timeout=5, max_output_bytes=8192, cancel=cancel,

@@ -1,9 +1,9 @@
 {
   "apiVersion": 1,
   "id": "language-python",
-  "name": "python project structure",
-  "version": "1.1.0",
-  "description": "Declarative build-marker discovery. Logical folders are navigation areas, not claimed build modules.",
+  "name": "Python / CPython",
+  "version": "1.2.0",
+  "description": "Source-backed package declarations and navigation roles in the upstream runtime repository.",
   "analysis": {
     "apiVersion": 1,
     "projectRules": [
@@ -22,7 +22,8 @@
         "sourceRootMarkers": [
           "src"
         ],
-        "logicalFolders": true
+        "logicalFolders": true,
+        "runtimeAnalysis": "cpython-source-v1"
       }
     ]
   },
@@ -31,7 +32,7 @@
     "pages": [
       {
         "id": "overview",
-        "title": "Python: структура проекта",
+        "title": "Python и CPython: пакет и слои реализации",
         "path": "wiki/Overview.md"
       }
     ]

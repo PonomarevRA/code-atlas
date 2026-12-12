@@ -115,3 +115,36 @@ assert.throws(()=>validateOverview(dto(),{projectId:'a',snapshotId:null}),'a for
   assert.equal(h.root.hidden,false);
   h.controller.dispose();
 }
+
+// First routes stay local until the user explicitly selects a handler or copies its coordinates.
+{
+  const h=harness(),value=dto(),sourceHash='f'.repeat(64);
+  const target={nodeId:'handler',file:'api/main.py',line:9,sourceHash};
+  const start={id:'one',action:'graph',title:'GET /tickets',...target,
+    provenance:[{kind:'snapshot-handler',path:target.file,line:9,sourceHash,snapshotId:value.snapshotId}]};
+  value.suggestedStarts=[{id:'startup',action:'excerpt',title:'Запуск',text:'<b>literal</b>'},start];
+  value.moreAreas=Array.from({length:26},(_,i)=>({...value.areas[0],id:'other'+i}));
+  value.coverage={areaCount:27};
+  const copies=[];
+  const old=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard:{writeText:text=>copies.push(text)}}});
+  const find=id=>buttons(h).find(button=>button.dataset.overviewAction===id);
+  h.controller.sync({project:{id:'a'},snapshotId:value.snapshotId});
+  h.requests[0].resolve(value);await flush();
+  find('understand').listeners.click();
+  assert.equal(h.details.open,true);assert.equal(h.actions.length,0);
+  assert(!find('area:other25'));find('more-areas').listeners.click();assert(find('area:other25'));
+  find('start:one').listeners.click();
+  assert.equal(h.actions[0][0],'suggestion');assert.equal(h.actions[0][1].nodeId,target.nodeId);
+  const copy=find('copy:one');
+  await copy.listeners.click();
+  assert.deepEqual(JSON.parse(copies[0]),{version:1,projectId:'a',snapshotId:value.snapshotId,steps:[target]});
+  h.controller.sync({project:{id:'b'},snapshotId:'s2',lazy:true});
+  await copy.listeners.click();assert.equal(copies.length,1);
+  if(old)Object.defineProperty(globalThis,'navigator',old);else delete globalThis.navigator;
+  h.controller.dispose();
+  const {overviewRoute}=await import('../web/project-overview.js');
+  assert.equal(overviewRoute(value,{...start,file:'/private/secret.js'}),null);
+  assert.equal(overviewRoute(value,{...start,sourceHash:null}),null);
+  assert.equal(overviewRoute({...value,snapshotId:'mismatch'},start),null);
+}

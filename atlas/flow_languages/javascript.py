@@ -33,7 +33,7 @@ def _declaration_branches(root, line):
         for child in reversed(item.named_children):
             if line is None or child.start_point.row + 1 <= line <= child.end_point.row + 1:
                 pending.append(child)
-            elif child.type in CALLABLES and line in anchor_lines(child):
+            elif child.type in CALLABLES | {'parenthesized_expression'} and line in anchor_lines(child):
                 pending.append(child)
 
 

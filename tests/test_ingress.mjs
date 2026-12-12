@@ -1,6 +1,6 @@
 /** Проверяет добавочный слой входов без выдуманных обработчиков и изменения архитектуры. */
 import assert from 'node:assert/strict';
-import {ingressOverlay,ingressLabel} from '../web/ingress.js';
+import {ingressOverlay,ingressLabel,progressiveIngressScope} from '../web/ingress.js';
 const architecture={groups:[{id:'project-a',targetProjectId:'A'},{id:'project-b',targetProjectId:'B'}],nodes:[{id:'a'},{id:'b'}],membership:new Map([['a','project-a'],['a2','project-a'],['b','project-b']])};
 const entries=[
 {id:'http',kind:'http',label:'GET /a',codeProjectId:'A',handlerNodeIds:['a','a2'],evidence:[{file:'A.cs',line:3}]},
@@ -39,3 +39,16 @@ assert.ok(ingressLabel({kind:'kafka',topic}).endsWith(topic.slice(-26)));
 assert.equal(seen.size,25);
 assert.equal(JSON.stringify(entries),before);assert.deepEqual([...architecture.membership],membership);
 console.log('Ingress overlay filtering and identity PASS');
+
+const lightMap = {section: {}, cards: new Map([['A', {id:'A',kind:'project'}]])};
+const light = progressiveIngressScope(lightMap, entries);
+assert.deepEqual(ingressOverlay(entries, light.architecture, light.navigation).entries.map(x=>x.id), ['http','unknown']);
+assert.equal(ingressOverlay(entries, light.architecture, light.navigation).entries[0].targets[0], 'A');
+const conflict = progressiveIngressScope(lightMap, [...entries, {...entries[0],codeProjectId:'B'}]);
+assert.equal(conflict.architecture.membership.has('a'), false, 'conflicting explicit owners cannot create arrows');
+const communities = progressiveIngressScope({...lightMap,cards:new Map([['g',{id:'g',kind:'community'}]])}, entries);
+assert.equal(ingressOverlay(entries,communities.architecture,communities.navigation).total,0);
+const detail = progressiveIngressScope({...lightMap,page:{},section:{projectScope:'A'},detail:{nodes:[{id:'a'}]}},entries);
+assert.deepEqual(ingressOverlay(entries,detail.architecture,detail.navigation).entries.find(x=>x.id==='http').targets,['a']);
+assert.equal(detail.architecture.membership.has('a2'),false);
+console.log('Progressive ingress uses explicit visible ownership and real detail IDs PASS');

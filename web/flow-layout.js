@@ -179,9 +179,9 @@ export function flowLayout(nodes = [], edges = [], options = {}) {
 }
 
 /** Соединяет OUT→IN; только обратные переходы и самоссылки используют верхний канал. */
-export function flowEdgePath(source, target, index = 0) {
-  const sx = source.x + source.width / 2, sy = source.y;
-  const tx = target.x - target.width / 2, ty = target.y;
+export function flowEdgePath(source, target, index = 0, ports = {}) {
+  const sx = source.x + source.width / 2, sy = source.y + (ports.source?.offset || 0);
+  const tx = target.x - target.width / 2, ty = target.y + (ports.target?.offset || 0);
   const numericIndex = Number(index);
   const lane = Number.isFinite(numericIndex) ? Math.abs(Math.trunc(numericIndex)) % 6 : 0;
   // Принадлежность SCC не требует обхода: короткая связь вправо остаётся монотонной.
@@ -189,10 +189,10 @@ export function flowEdgePath(source, target, index = 0) {
     return connectionCurve({ x: sx, y: sy }, { x: tx, y: ty });
   }
   const bend = 48 + lane * 14;
-  const top = Math.min(sy - source.height / 2, ty - target.height / 2) - bend;
+  const top = Math.min(source.y - source.height / 2, target.y - target.height / 2) - bend;
   const middleX = (sx + tx) / 2, middleY = top;
   const right = sx + bend, left = tx - bend;
-  const sourceAbove = sy - source.height / 2 - 6, targetAbove = ty - target.height / 2 - 6;
+  const sourceAbove = source.y - source.height / 2 - 6, targetAbove = target.y - target.height / 2 - 6;
   const span = (right - left) / 4;
   // Выходные дуги поднимаются снаружи карточек. Верхние половины встречаются
   // в средней точке с общей касательной, без прямоугольной перемычки.

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 
 from .analysis_diagnostics import diagnostic_summary
+from .change_review_architecture import capture_architecture
 from .change_review_graph import capture_call_edges
 from .execution_path import ExecutionPathError, build_execution_path
 from .position_context.source import relative_name
@@ -145,7 +146,7 @@ def _static_path(root, graph, snapshot_id, entry):
             or any(step['eventsTruncated'] for step in steps)}
 
 
-def capture_side(root, graph, snapshot_id, *, node_id=None, entry_identity=None):
+def capture_side(root, graph, snapshot_id, *, node_id=None, entry_identity=None, project_id=None):
     """Materialize a snapshot side so a later review never reads historical files live."""
     functions, ambiguous, coverage = function_inventory(root, graph)
     if node_id is not None:
@@ -166,11 +167,14 @@ def capture_side(root, graph, snapshot_id, *, node_id=None, entry_identity=None)
         if file:
             failed_files.add(file)
     path = _static_path(root, graph, snapshot_id, entry) if entry else None
-    return {'snapshotId': snapshot_id, 'capturedAt': datetime.now(timezone.utc).isoformat(),
+    result = {'snapshotId': snapshot_id, 'capturedAt': datetime.now(timezone.utc).isoformat(),
             'snapshotCreatedAt': metadata.get('graphUpdatedAt'),
             'coverage': coverage, 'entry': entry, 'path': path,
             'functions': functions, 'ambiguous': ambiguous, 'failedFiles': sorted(failed_files),
             'callEdges': capture_call_edges(graph, functions)}
+    if project_id is not None:
+        result['architecture'] = capture_architecture(root, graph, project_id, snapshot_id, functions)
+    return result
 
 
 def compare_functions(before, after):

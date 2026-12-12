@@ -6,7 +6,7 @@ import tempfile
 
 from .lsp_base import CapturedLspProvider
 from ..semantic_models import SemanticAvailability, SemanticCoverage, SemanticResult
-from ..semantic_process import SemanticProcessError, run_bounded
+from ..semantic_process import outside_checkout, SemanticProcessError, run_bounded
 from ..semantic_runtime import ProbeOutcome
 
 
@@ -18,7 +18,7 @@ class KotlinProvider(CapturedLspProvider):
 
     def probe(self, context, cancel):
         """Inspect installed engine identity in an empty directory; never open the analyzed project."""
-        candidates = self.candidates()
+        candidates = [path for path in self.candidates() if outside_checkout(path, context.workspace_root)]
         if not candidates:
             return ProbeOutcome(SemanticAvailability('missing', 'kotlin-lsp-not-installed'))
         version = None

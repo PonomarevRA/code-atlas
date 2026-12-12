@@ -41,3 +41,15 @@ assert.match(host.textContent, /размер и ветвления: полные
 assert.match(host.textContent, /не разрешены вызовы источника/);
 assert.match(host.textContent, /отсутствие цикла не доказано/);
 assert.ok(!host.textContent.includes('PASS'));
+
+renderOrganization(host, {status:'partial', fileCount:3, folderCount:2, assessedFiles:0, unknownFiles:3,
+  decompositionReview:{status:'partial', withinFolderEdges:0, crossFolderEdges:2,
+    filesWithMultipleGroups:1, filesWithoutGroupEvidence:1,
+    files:[{file:'<source>',examples:[['<method>', 'a()'], ['b()', 'c()']]}]}});
+assert.match(host.textContent, /Границы изменений · данные неполные/);
+assert.match(host.textContent, /внутри папок — 0.*Между папками — 2/);
+assert.match(host.textContent, /<source>.*<method>/);
+assert.match(host.textContent, /без данных для группировки — 1/);
+assert.equal(host.children.find(child => child.tag === 'details').children[0].tag, 'summary');
+renderOrganization(host, {status:'partial', decompositionReview:{status:'unavailable'}});
+assert.doesNotMatch(host.textContent, /Границы изменений/);

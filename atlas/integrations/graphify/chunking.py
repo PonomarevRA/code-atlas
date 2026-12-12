@@ -11,6 +11,70 @@ VERSION = 'atlas-graphify-chunks-v1'
 MAX_REPORT_BYTES = 16 * 1024 * 1024
 
 
+def _validate_parser_views(value, identities):
+    """Fence compatibility metadata to original source hashes and bounded coordinate maps."""
+    policies = {'swift': ('swift-optional-cast-coalescing-v3', 'swift-effect-condition-v2'),
+                'c': ('c11-atomic-scalar-v1',),
+                'csharp': ('csharp-contextual-syntax-v1',),
+                'java': ('java-flexible-this-constructor-v1',),
+                'cpp': ('v8-cpp-declaration-annotations-v1', 'v8-cpp-header-grammar-v1')}
+    suffixes = {'swift': {'.swift'}, 'c': {'.c'}, 'csharp': {'.cs'}, 'java': {'.java'},
+                'cpp': {'.cc', '.cpp', '.cxx', '.h', '.hpp'}}
+    known = {item['file']: item for item in identities}
+    if (not isinstance(value, dict) or value.get('version') not in {'atlas-parser-views-v5', 'atlas-parser-views-v6', 'atlas-parser-views-v7', 'atlas-parser-views-v8'}
+            or type(value.get('count')) is not int or not 0 <= value['count'] <= len(known)
+            or not isinstance(value.get('files'), list)
+            or len(value['files']) != min(value['count'], 256)
+            or value.get('truncated') is not (value['count'] > 256)):
+        raise ValueError('Invalid parser adaptation report')
+    seen = set()
+    for record in value['files']:
+        if not isinstance(record, dict) or not isinstance(record.get('path'), str):
+            raise ValueError('Invalid parser adaptation identity')
+        path, language = record['path'], record.get('language')
+        identity = known.get(path)
+        if (identity is None or path in seen or language not in policies
+                or record.get('version') != value['version']
+                or record.get('policy') not in policies[language]
+                or Path(path).suffix.lower() not in suffixes[language]
+                or (language == 'csharp' and value['version'] == 'atlas-parser-views-v5')
+                or (language == 'java' and (value['version'] not in {'atlas-parser-views-v7', 'atlas-parser-views-v8'}
+                                            or record.get('extractionFactsPreserved') is not True))
+                or (language == 'cpp' and value['version'] != 'atlas-parser-views-v8')
+                or record.get('sourceHash') != identity['sha256']
+                or not isinstance(record.get('parserViewHash'), str)
+                or re.fullmatch(r'[a-f0-9]{64}', record['parserViewHash']) is None
+                or record.get('lineOffsetsPreserved') is not True
+                or record.get('providerCoordinates') != 'source-lines'):
+            raise ValueError('Invalid parser adaptation source evidence')
+        edits, insertions = record.get('edits'), record.get('insertions')
+        header_retry = record['policy'] == 'v8-cpp-header-grammar-v1'
+        if header_retry and (Path(path).suffix.lower() != '.h' or edits != []
+                             or record['parserViewHash'] != record['sourceHash']):
+            raise ValueError('Invalid original-byte V8 header retry')
+        if (not isinstance(edits, list) or not (0 if header_retry else 1) <= len(edits) <= 512
+                or not isinstance(insertions, list) or len(insertions) > 128):
+            raise ValueError('Invalid parser adaptation bounds')
+        if (language == 'java' and len(edits) > 32) or (language == 'cpp' and len(edits) > 128):
+            raise ValueError('Invalid parser adaptation bounds for language')
+        previous = -1
+        for edit in edits:
+            if (not isinstance(edit, dict) or set(edit) != {'startByte', 'endByte'}
+                    or type(edit['startByte']) is not int or type(edit['endByte']) is not int
+                    or not 0 <= edit['startByte'] < edit['endByte'] <= identity['bytes']
+                    or edit['startByte'] < previous
+                    or (language == 'java' and edit['endByte'] - edit['startByte'] != 4)):
+                raise ValueError('Invalid parser adaptation edit')
+            previous = edit['endByte']
+        if (any(type(i) is not int or not 0 <= i <= identity['bytes'] for i in insertions)
+                or any(a >= b for a, b in zip(insertions, insertions[1:]))
+                or record.get('byteOffsetsPreserved') is not (language != 'swift')
+                or (language != 'swift' and insertions)
+                or (language == 'swift' and insertions != [v for edit in edits for v in (edit['startByte'], edit['endByte'])])):
+            raise ValueError('Invalid parser adaptation insertion map')
+        seen.add(path)
+
+
 def _validate_diagnostics(value: dict, files: list[str]) -> None:
     """
     Validate issue identities and completeness arithmetic before snapshot publication.
@@ -100,4 +164,23 @@ def read_chunk_report(output: Path) -> dict:
         raise ValueError('Graphify chunk files must cover the detected corpus exactly once')
     if 'analysisDiagnostics' in report:
         _validate_diagnostics(report['analysisDiagnostics'], files)
+    identities = report.get('sourceFiles')
+    if identities is not None:
+        if not isinstance(identities, list) or len(identities) != len(files):
+            raise ValueError('Invalid captured source identities')
+        seen, known = set(), set(files)
+        for item in identities:
+            if (not isinstance(item, dict) or set(item) != {'file', 'bytes', 'sha256'}
+                    or not isinstance(item.get('file'), str)
+                    or item['file'] not in known or item['file'] in seen
+                    or type(item.get('bytes')) is not int or item['bytes'] < 0
+                    or not isinstance(item.get('sha256'), str)
+                    or re.fullmatch(r'[a-f0-9]{64}', item['sha256']) is None):
+                raise ValueError('Invalid captured source identity')
+            seen.add(item['file'])
+        fingerprint = sha256(json.dumps(identities, sort_keys=True).encode()).hexdigest()
+        if fingerprint != report.get('sourceFingerprint'):
+            raise ValueError('Captured source fingerprint mismatch')
+    if 'parserAdaptations' in report:
+        _validate_parser_views(report['parserAdaptations'], identities or [])
     return report

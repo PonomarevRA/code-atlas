@@ -7,7 +7,8 @@ import networkx as nx
 from .organization_policy import VERSION, score_organization
 from .code_health_calls import confirmed_call_edge
 from .organization_coverage import file_coverage, folder_coverage, coverage_summary, coverage_fact
-from .organization_decomposition import decomposition_candidates, review_decomposition, summarize_decomposition
+from .organization_advisory import folder_reviews
+from .organization_boundaries import LocalGroups, decomposition_review
 
 
 def source_file(node: dict) -> str:
@@ -58,7 +59,7 @@ def _declaration_index(nodes: list[dict]) -> tuple[dict, dict]:
     return records, by_id
 
 
-def _dependency_topology(by_id: dict, selected: set, edges: list[dict], source_nodes: dict) -> tuple:
+def _dependency_topology(by_id: dict, selected: set, edges: list[dict], source_nodes: dict, groups: LocalGroups) -> tuple:
     """Build topology and uncertain sources in one source-bound pass over call edges."""
     file_graph = nx.DiGraph()
     file_graph.add_nodes_from(selected)
@@ -76,6 +77,8 @@ def _dependency_topology(by_id: dict, selected: set, edges: list[dict], source_n
             uncertain_sources.add(origin)
         if confirmed and target and target != origin:
             file_graph.add_edge(origin, target)
+        elif confirmed and target == origin:
+            groups.connect(origin, source_nodes[edge['source']], source_nodes[edge['target']])
     folders = {filename: parent_folder(filename) for filename in file_graph}
     folder_graph = nx.DiGraph()
     folder_graph.add_nodes_from(folders[name] for name in selected)
@@ -114,9 +117,9 @@ def organization_profiles(nodes: list[dict], edges: list[dict], dependencies: di
     records, by_id = _declaration_index(nodes)
     source_nodes = {node['id']: node for node in nodes}
     selected = {name for name, facts in files.items() if not facts.get('empty')} if files is not None else set(records)
-    candidates = decomposition_candidates({name: records[name] for name in selected}, edges,
-                                          by_id, source_nodes, confirmed_call)
-    file_graph, folder_graph, parent_by_file, uncertain_sources = _dependency_topology(by_id, selected, edges, source_nodes)
+    groups = LocalGroups(records, selected)
+    file_graph, folder_graph, parent_by_file, uncertain_sources = _dependency_topology(
+        by_id, selected, edges, source_nodes, groups)
     file_cycles, folder_cycles = cycle_members(file_graph), cycle_members(folder_graph)
     inventory, folders = {}, {}
     for filename in sorted(selected):
@@ -132,7 +135,8 @@ def organization_profiles(nodes: list[dict], edges: list[dict], dependencies: di
                    'statements': sum(node['complexity'].get('statementCount') or 0 for node in items),
                    'branches': sum(node['complexity'].get('branchingCount') or 0 for node in items),
                    'outgoingFiles': file_graph.out_degree(filename), 'incomingFiles': file_graph.in_degree(filename),
-                   'inCycle': filename in file_cycles}
+                   'inCycle': filename in file_cycles, 'crossFolderEdges': 0}
+        metrics.update(groups.observations(filename, items))
         coverage = file_coverage(filename, inventory=inventory_complete, local=local_complete,
                                  outgoing=outgoing_complete, topology=False, source_hash=source_hash)
         inventory[filename] = (metrics, coverage)
@@ -147,6 +151,9 @@ def organization_profiles(nodes: list[dict], edges: list[dict], dependencies: di
     # no proven locality; a per-folder assumption could falsely prove no cycle.
     topology_complete = complete and all(coverage['outgoing']['status'] == 'complete'
                                           for _, coverage in inventory.values())
+    reviews = folder_reviews(file_graph, parent_by_file, complete=topology_complete)
+    for parent, folder in folders.items():
+        folder['modularityReview'] = reviews[parent]
     all_local_complete = all(coverage['local']['status'] == 'complete' for _, coverage in inventory.values())
     folder_members = defaultdict(list)
     for filename, (_, coverage) in inventory.items():
@@ -169,7 +176,9 @@ def organization_profiles(nodes: list[dict], edges: list[dict], dependencies: di
         folder['complete'] = all(fact['status'] == 'complete' for fact in folder['coverage'].values())
     for origin, target in file_graph.edges:
         parent = parent_by_file[origin]
-        if target in selected and parent == parent_by_file[target]:
+        if parent != parent_by_file[target]:
+            inventory[origin][0]['crossFolderEdges'] += 1
+        elif target in selected:
             folders[parent]['internalLinks'] += 1
     tiny = {name for name, (metrics, coverage) in inventory.items()
             if coverage['local']['status'] == 'complete' and 0 < metrics['declarations'] <= 1 and metrics['statements'] <= 3}
@@ -182,11 +191,7 @@ def organization_profiles(nodes: list[dict], edges: list[dict], dependencies: di
         metrics['connectedTinyFiles'] = connected_tiny.get(filename, 0)
         folder = folders[parent_by_file[filename]]
         reliable = folder['complete'] and all(fact['status'] == 'complete' for fact in coverage.values())
-        profile = score_organization(filename, metrics, folder, reliable, coverage=coverage)
-        review = review_decomposition(candidates.get(filename), coverage)
-        if review is not None:
-            profile['decompositionReview'] = review
-        result[filename] = profile
+        result[filename] = score_organization(filename, metrics, folder, reliable, coverage=coverage)
     return result
 
 
@@ -198,16 +203,13 @@ def organization_summary(profiles: dict) -> dict:
     for row in rows:
         folders[row['folder']] = row['folderMetrics']
     ranked = sorted(rows, key=lambda row: (not bool(row['findings']), row['score'] if row['score'] is not None else -1, row['file']))
-    summary = {'version': VERSION, 'status': 'complete' if rows and len(known) == len(rows) else 'partial' if rows else 'unavailable',
+    return {'version': VERSION, 'status': 'complete' if rows and len(known) == len(rows) else 'partial' if rows else 'unavailable',
             'score': round(sum(known) / len(known), 1) if rows and len(known) == len(rows) else None,
             'coverage': coverage_summary(rows),
+            'decompositionReview': decomposition_review(rows),
             'fileCount': len(rows), 'folderCount': len(folders), 'assessedFiles': len(known),
             'unknownFiles': len(rows) - len(known),
             'scope': 'selected-files; direct folders, not a filesystem inventory',
             'files': [{key: row[key] for key in ('file', 'folder', 'score', 'status', 'metrics', 'coverage') if key in row} for row in ranked[:5]],
             'folders': [{'path': name, **metrics} for name, metrics in sorted(folders.items(), key=lambda pair: (-pair[1]['files'], pair[0]))[:5]],
             'hotspotsTruncated': len(rows) > 5 or len(folders) > 5}
-    decomposition = summarize_decomposition(rows)
-    if decomposition is not None:
-        summary['decompositionReview'] = decomposition
-    return summary

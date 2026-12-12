@@ -7,7 +7,7 @@ import tempfile
 from ..semantic_lsp import LspSession
 from ..semantic_lsp_providers import _definition_facts, _fingerprint, _request_sources
 from ..semantic_models import SemanticAvailability, SemanticCoverage, SemanticResult
-from ..semantic_process import SemanticProcessError, discover_executable, run_bounded
+from ..semantic_process import outside_checkout, SemanticProcessError, discover_executable, run_bounded
 from ..semantic_runtime import ProbeOutcome
 
 
@@ -118,7 +118,7 @@ class CapturedLspProvider:
     def probe(self, context, cancel):
         """Discover installed engines and static metadata without indexing source or installing tools."""
         root = Path(context.workspace_root)
-        candidates = self.candidates()
+        candidates = [path for path in self.candidates() if outside_checkout(path, context.workspace_root)]
         if not candidates:
             return ProbeOutcome(SemanticAvailability('missing', f'{self.binary}-not-installed'))
         try:

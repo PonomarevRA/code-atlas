@@ -27,6 +27,34 @@ class ProcessResult:
     stderr: bytes
 
 
+def analyzer_environment(environment=None):
+    """Pass runtime discovery and private workspace settings without API tokens or startup hooks."""
+    allowed = {
+        'PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'PROGRAMFILES',
+        'LANG', 'LC_ALL', 'LC_CTYPE', 'TMP', 'TEMP', 'TMPDIR', 'LOCALAPPDATA', 'APPDATA',
+        'GOROOT', 'GOTOOLCHAIN', 'GOPROXY', 'GOSUMDB', 'GOWORK', 'GOPACKAGESDRIVER', 'CGO_ENABLED',
+        'JAVA_HOME', 'SDKROOT', 'DEVELOPER_DIR', 'RUSTUP_HOME', 'CARGO_HOME', 'DOTNET_ROOT',
+        'XDG_CONFIG_HOME', 'XDG_CONFIG_DIRS', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_DATA_DIRS',
+        '_PYI_ARCHIVE_FILE', '_PYI_APPLICATION_HOME_DIR', '_PYI_PARENT_PROCESS_LEVEL',
+    }
+    source = os.environ if environment is None else environment
+    return {key: value for key, value in source.items() if key.upper() in allowed}
+
+
+def outside_checkout(asset, root):
+    """Reject project paths and redirected host tools, including venv links to a host binary."""
+    try:
+        path = Path(asset).expanduser()
+        checkout = Path(root).resolve()
+        if not path.is_absolute():
+            return False
+        # A venv interpreter can load packages from its invocation directory even if it is a link.
+        return not any(candidate.is_relative_to(checkout) for candidate in (
+            Path(os.path.abspath(path)), path.parent.resolve() / path.name, path.resolve()))
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def discover_executable(name: str, *, explicit=None, project_candidates=(), search_path=None):
     """Try explicit, known project locations, then PATH without recursive scans or execution.
 
@@ -126,11 +154,7 @@ def run_bounded(command, *, cwd, timeout=3, max_output_bytes=1024 * 1024,
     cancel = cancel if cancel is not None else Event()
     if cancel.is_set():
         raise SemanticProcessError('cancelled')
-    env = dict(os.environ if environment is None else environment)
-    # Runtime injection flags are not required to locate an installed analyzer.
-    for key in ('PYTHONPATH', 'PYTHONSTARTUP', 'NODE_OPTIONS', 'JAVA_TOOL_OPTIONS',
-                '_JAVA_OPTIONS', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES'):
-        env.pop(key, None)
+    env = analyzer_environment(environment)
     env.update({'GOTOOLCHAIN': 'local', 'GOPROXY': 'off', 'GOSUMDB': 'off',
                 'DOTNET_SKIP_FIRST_TIME_EXPERIENCE': '1', 'DOTNET_CLI_TELEMETRY_OPTOUT': '1'})
     buffers = [bytearray(), bytearray()]

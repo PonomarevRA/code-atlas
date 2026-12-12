@@ -54,6 +54,9 @@ export class ArchitectureSession {
       this.revealed.add(node.id);
       if (node.ownerId) this.revealed.add(node.ownerId);
     }
+    // An architecture overview must show direct configured dependencies on first
+    // open; visiting a method reveals detail, not the existence of the system.
+    this.revealOwners(data.nodes.filter(ownerNode).map(node => node.id));
   }
   /**
    * Синтетические repository IDs также принадлежат текущей проекции canonical модели.
@@ -108,6 +111,7 @@ export class ArchitectureSession {
     if (clearVisits) { this.visited.clear(); this.visitRevision++; }
     this.revealed.clear(); this.pinned.clear(); this.expandedBlocks.clear(); this.layouts.clear(); this.cameras.clear(); this.limitMessage = '';
     if (this.data) for (const node of this.data.nodes) if (ownerNode(node)) this.revealed.add(node.id);
+    if (this.data) this.revealOwners(this.data.nodes.filter(ownerNode).map(node => node.id));
   }
 }
 

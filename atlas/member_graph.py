@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .interface_source import text, walk, name_of
 from .source_viewer import _source_path, _read_regular_file, SourceError
-from .member_languages import LANGUAGES
+from .member_languages import CPP, LANGUAGES
 from .member_schema import member_facts, member_id
 from .member_declarations import declaration_name, field_declarations, field_record, method_parameters, declaration_modifiers, captured_comment, callable_initializer
 from .member_access import member_accesses, DEFERRED
@@ -47,6 +47,7 @@ class MemberCapture:
         self.truncated = False
         self.warnings = []
         self.languages = set()
+        self.parser_adaptations = []
         self.digest = hashlib.sha256()
 
     def warn(self, message):
@@ -110,7 +111,11 @@ class MemberCapture:
         from tree_sitter import Language, Parser
         self.language = language
         module = importlib.import_module(language.module)
-        tree = Parser(Language(getattr(module, language.language_function)())).parse(source)
+        from .parser_compat import compatible_tree
+        parser = Parser(Language(getattr(module, language.language_function)()))
+        tree, adaptation = compatible_tree(language.name, source, parser)
+        if adaptation is not None and len(self.parser_adaptations) < 256:
+            self.parser_adaptations.append({'file': filename, **adaptation})
         asts = list(walk(tree.root_node))
         if self.ast_nodes + len(asts) > MAX_AST_NODES:
             self.warn('Member AST budget reached')
@@ -258,7 +263,13 @@ def enrich_member_graph(graph, root, *, chunk_max_files=32):
     from .enrichment_chunks import file_batches
     capture = MemberCapture(graph)
     parsers_missing = set()
-    files = sorted(filename for filename in capture.by_file if Path(filename).suffix.lower() in LANGUAGES)
+    metadata = graph.get('metadata') or {}
+    retry_headers = {record['path'] for record in (metadata.get('analysisDiagnostics') or {}).get('issues', [])
+                     if record.get('code') == 'PARSE_ERROR' and Path(record['path']).suffix.lower() == '.h'}
+    retry_headers.update(record['path'] for record in (metadata.get('parserAdaptations') or {}).get('files', [])
+                         if record.get('language') == 'cpp' and Path(record['path']).suffix.lower() == '.h')
+    files = sorted(filename for filename in capture.by_file
+                   if Path(filename).suffix.lower() in LANGUAGES or filename in retry_headers)
     if len(files)>MAX_FILES: capture.warn('Member file budget reached')
     chunk_count, exhausted = 0, False
     for batch in file_batches(files[:MAX_FILES], chunk_max_files):
@@ -266,12 +277,16 @@ def enrich_member_graph(graph, root, *, chunk_max_files=32):
             break
         chunk_count += 1
         for filename in batch:
-            language = LANGUAGES[Path(filename).suffix.lower()]
+            language = CPP if filename in retry_headers else LANGUAGES[Path(filename).suffix.lower()]
             if language.module in parsers_missing:
                 continue
             try:
                 source_root, relative = _source_path(Path(root), {'file': filename})
                 source = _read_regular_file(source_root, relative)
+                if filename in retry_headers:
+                    from .parser_compat import is_v8_cpp_header
+                    if not is_v8_cpp_header(source):
+                        continue
                 source.decode('utf-8-sig')
                 if capture.bytes + len(source)>MAX_BYTES:
                     capture.warn('Member byte budget reached')
@@ -288,6 +303,7 @@ def enrich_member_graph(graph, root, *, chunk_max_files=32):
         'languages':sorted(capture.languages),'files':capture.files,'bytes':capture.bytes,'astNodes':capture.ast_nodes,
         'fields':capture.fields,'methods':capture.methods,'addedNodes':capture.added_nodes,'addedEdges':capture.added_edges,
         'sourceFingerprint':capture.digest.hexdigest(),'truncated':capture.truncated,'warnings':capture.warnings,
+        'parserAdaptations':capture.parser_adaptations,
         'executionScope':'file-chunks','chunkCount':chunk_count,'chunkMaxFiles':chunk_max_files,
         'limits':{'maxFiles':MAX_FILES,'maxBytes':MAX_BYTES,'maxNodes':MAX_NODES,'maxEdges':MAX_EDGES,'maxAstNodes':MAX_AST_NODES,'maxDataChars':MAX_DATA_CHARS,'maxEntries':MAX_TOTAL_ENTRIES},
         'warning':'Lexical members only. Private members are included. Unknown receivers, inherited/dynamic binding and runtime values are not inferred.'}}

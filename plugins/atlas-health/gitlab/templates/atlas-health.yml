@@ -5,6 +5,10 @@ spec:
       regex: '^[A-Za-z0-9_.-]+$'
     stage:
       default: test
+    min-score-drop:
+      description: Minimum change in paired readability or documentation points
+      default: '5'
+      regex: '^([1-9][0-9]?|100)$'
     atlas-repository:
       default: https://github.com/PonomarevRA/code-atlas.git
       regex: '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)+$'
@@ -80,6 +84,7 @@ spec:
       git init --quiet "$atlas_dir"
       git -C "$atlas_dir" fetch --quiet --depth=1 --no-tags "$atlas_repository" "$atlas_sha"
       git -C "$atlas_dir" -c core.hooksPath=/dev/null checkout --quiet --detach "$atlas_sha"
+      export ATLAS_HEALTH_MIN_SCORE_DROP='$[[ inputs.min-score-drop ]]'
       sh "$atlas_dir/plugins/atlas-health/run.sh" "$target" "$base" "$head" "$report_dir" "$work/venv"
   artifacts:
     when: always

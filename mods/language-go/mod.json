@@ -1,9 +1,9 @@
 {
   "apiVersion": 1,
   "id": "language-go",
-  "name": "go project structure",
-  "version": "1.0.0",
-  "description": "Declarative build-marker discovery. Logical folders are navigation areas, not claimed build modules.",
+  "name": "Go / modules",
+  "version": "1.1.0",
+  "description": "Go module boundaries, declared language and toolchain versions and local workspace declarations.",
   "analysis": {
     "apiVersion": 1,
     "projectRules": [
@@ -18,7 +18,8 @@
         ],
         "manifestSuffixes": [],
         "sourceRootMarkers": [],
-        "logicalFolders": false
+        "logicalFolders": false,
+        "runtimeAnalysis": "module-workspace-context-v1"
       }
     ]
   },
@@ -27,7 +28,7 @@
     "pages": [
       {
         "id": "overview",
-        "title": "Go: структура проекта",
+        "title": "Go: модули и рабочие пространства",
         "path": "wiki/Overview.md"
       }
     ]

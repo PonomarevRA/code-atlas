@@ -59,6 +59,17 @@ assert.equal(element('ingress-catalog-list').children.length,4);
 assert.ok(element('ingress-catalog-list').children.every(card=>card['aria-hidden']==='true'));
 state.ingress={status:'ready',data:{entries}};catalog.render();
 assert.equal(element('ingress-catalog-list')['aria-busy'],'false');
+state.ingress.data.entrypointDiscovery={status:'partial',coverage:{candidateFiles:1020,readFiles:663,
+  limited:true,limitReasons:['totalAstNodes'],unmappedHandlers:0,unresolvedRegistrations:11}};
+catalog.render();
+const warning=element('ingress-catalog-status').textContent;
+assert.match(warning,/663 из 1020/);
+assert.match(warning,/общий размер деревьев разбора/);
+assert.match(warning,/регистрации — 11/);
+assert.doesNotMatch(warning,/обработчиков/);
+assert.ok(element('ingress-catalog-types').children.some(button=>button.textContent==='HTTP API · ≥7'));
+delete state.ingress.data.entrypointDiscovery;
+catalog.render();
 element('ingress-catalog-types').children.find(button=>button.textContent.startsWith('Kafka ·')).listeners.click();
 assert.ok(element('ingress-catalog-types').children.some(button=>button.textContent==='Kafka · 8'));
 assert.equal(element('ingress-catalog-list').children.length,8);
@@ -123,3 +134,36 @@ assert.equal(httpOnly.total,0);assert.equal(httpOnly.matchingCounts.mcp,1);
 const unmapped={id:'k-raw',kind:'kafka',label:'Kafka prices',handler:'PricesListener',evidence:[{file:'Setup/BrokerSetup.cs'}]};
 assert.equal(projectIngressCatalog([unmapped],{query:'PricesListener BrokerSetup.cs'}).total,1);
 console.log('MCP operation metadata, handler identity and explicit protocol filter PASS');
+
+// A repository switch can retain the entry-search mode while the raw graph is
+// still absent. Opening the catalogue itself must prepare handler actions.
+const lightState={project:{id:'light-project'},nodes:new Map(),graph:{metadata:{snapshotId:'light-snapshot'},codeProjects:options.projects},
+ ingress:{status:'ready',data:{entries:[entries.find(entry=>entry.id==='h0')]}}};
+const preparations=[];
+const lightCatalog=createIngressCatalog({state:lightState,filteredNodes:()=>[...lightState.nodes.values()],
+ selectNode:()=>{},selectEvidence:()=>{},load:()=>{},retry:()=>{},analyzePath:()=>{},
+ prepare:()=>new Promise((resolve,reject)=>preparations.push({resolve,reject}))});
+lightCatalog.open({prepareGraph:false});await Promise.resolve();
+assert.equal(preparations.length,0,'start overview opens the entry index without loading or replacing the full map');
+const preparing=lightCatalog.open();await Promise.resolve();
+assert.equal(preparations.length,1);
+assert.ok(element('ingress-catalog-list').children[0].children.some(child=>child.textContent?.includes('Обработчик есть в индексе')));
+assert.equal(lightCatalog.open(),undefined,'reopening the same pending catalogue coalesces graph preparation');
+lightState.nodes=new Map(nodes);preparations[0].resolve();await preparing;
+assert.equal(element('ingress-catalog-list').children[0].children.find(child=>child.textContent==='Путь выполнения').disabled,false);
+
+lightState.project={id:'next-project'};lightState.nodes=new Map();
+const oldPreparation=lightCatalog.open();await Promise.resolve();
+lightState.project={id:'latest-project'};
+const latestPreparation=lightCatalog.open();await Promise.resolve();
+assert.equal(preparations.length,3,'a new project can start before an old preparation settles');
+preparations[1].reject(new Error('old-project-error'));await oldPreparation;
+assert.ok(!element('ingress-catalog-status').textContent.includes('old-project-error'));
+preparations[2].reject(new Error('current-read-failed'));await latestPreparation;
+assert.ok(element('ingress-catalog-status').textContent.includes('current-read-failed'));
+assert.equal(element('ingress-catalog-retry').hidden,false);
+element('ingress-catalog-retry').listeners.click();await Promise.resolve();
+assert.equal(preparations.length,4,'the existing retry action retries graph preparation');
+lightState.nodes=new Map(nodes);preparations[3].resolve();await new Promise(resolve=>setImmediate(resolve));
+assert.equal(element('ingress-catalog-retry').hidden,true);
+console.log('Lightweight catalog graph preparation, coalescing, project fences and retry PASS');

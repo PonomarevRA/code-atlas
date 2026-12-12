@@ -2,10 +2,11 @@
 Visited-declaration infrastructure projection without mutating the captured graph.
 """
 from copy import deepcopy
+from collections import defaultdict, deque
 from pathlib import Path
 import time
 
-from .architecture_http import http_facts
+from .deployment_index import deployment_index
 from .execution_path import ExecutionPathError
 from .execution_path_source import SourceAnalysis
 from .infrastructure.index import infrastructure_index
@@ -59,6 +60,15 @@ def _owner(view: dict, scope: ProjectScopeContext, raw: dict, repository: dict) 
         Existing architecture project ID or a stable file-scoped unknown-owner ID.
     """
     code_project_id = scope.owners.get(raw['id'], {}).get('codeProjectId')
+    if code_project_id not in scope.project_ids:
+        filename = Path(raw.get('file') or '')
+        # Logical language areas may sit inside a captured build project. Use
+        # the nearest unique manifest directory, never a similar service name.
+        for parent in filename.parents:
+            candidates = [item['id'] for item in scope.projects if item['path'] == str(parent)]
+            if candidates:
+                code_project_id = candidates[0] if len(candidates) == 1 else None
+                break
     for node in view['nodes']:
         belongs = node.get('repositoryId') == repository['id']
         project_matches = node.get('originalCodeProjectId') == code_project_id
@@ -66,7 +76,7 @@ def _owner(view: dict, scope: ProjectScopeContext, raw: dict, repository: dict) 
             return node['id']
     owner_id = _identifier('architecture-source-scope', repository['id'], raw.get('file') or raw['id'])
     if not any(node['id'] == owner_id for node in view['nodes']):
-        view['nodes'].append({'id': owner_id, 'kind': 'code-scope', 'label': 'Source scope',
+        view['nodes'].append({'id': owner_id, 'kind': 'code-scope', 'label': 'Источник · ' + str(raw.get('file') or 'unknown'),
             'repositoryId': repository['id'], 'repositoryIds': [repository['id']],
             'identityScope': 'source-file', 'ownershipKnown': False, 'runtimeSelectionKnown': False})
     return owner_id
@@ -88,12 +98,21 @@ def _resource(fact: dict, owner_id: str, repository_id: str) -> dict:
     identity = [owner_id, kind, resource_kind, name or fact['id']]
     if kind == 'http':
         identity.append(fact.get('scheme'))
+    if fact.get('provider') == 'deployment-v1':
+        # Different charts/profiles declaring the same host are evidence
+        # alternatives, not one selected deployed connection.
+        identity.extend([fact.get('configVariant'), fact.get('deploymentContext')])
+        if resource_kind == 'connection':
+            identity.append(fact.get('configurationKey'))
     resource_id = _identifier('architecture-resource', *identity)
     return {'id': resource_id, 'kind': kind, 'dependencyKind': kind, 'resourceKind': resource_kind,
-        'label': name or f'{resource_kind} · unknown', 'logicalName': name, 'ownerId': owner_id,
+        'label': name or f"{resource_kind} · {fact.get('configurationKey') or 'unknown'}", 'logicalName': name, 'ownerId': owner_id,
         'repositoryId': repository_id, 'repositoryIds': [repository_id], 'identityScope': 'owner-resource',
         'host': fact.get('host'), 'scheme': fact.get('scheme'), 'status': fact.get('status', 'unknown'),
         'configurationBindingKnown': fact.get('configurationBindingKnown', False),
+        'configurationKey': fact.get('configurationKey'), 'configVariant': fact.get('configVariant'),
+        'configurationReference': deepcopy(fact.get('configurationReference')),
+        'deploymentContext': fact.get('deploymentContext'), 'profileSelectionKnown': False,
         'configurationCandidates': deepcopy(fact.get('configurationCandidates', [])[:12]),
         'configurationCandidatesTruncated': fact.get('configurationCandidatesTruncated', False),
         'runtimeSelectionKnown': False,
@@ -153,9 +172,10 @@ def _fence_sources(repository: dict, sources: dict) -> None:
 
 
 def enrich_architecture(view: dict, repository: dict, visited_ids: list[str], *,
-                        index_builder=infrastructure_index, analysis_factory=SourceAnalysis) -> dict:
+                        index_builder=infrastructure_index, analysis_factory=SourceAnalysis,
+                        discovery: str = 'full') -> dict:
     """
-    Add bounded visited infrastructure to a copy of the existing complete federation.
+    Add global source/configuration dependencies, then validate requested declaration visits.
 
     Args:
         view: Complete existing federation DTO; its core IDs and graph remain unchanged.
@@ -163,6 +183,7 @@ def enrich_architecture(view: dict, repository: dict, visited_ids: list[str], *,
         visited_ids: At most 64 primary raw IDs; repeated visits cannot increase fact multiplicity.
         index_builder: Trusted injectable shared InfrastructureIndex constructor/cache.
         analysis_factory: Trusted injectable declaration parser with existing source budgets.
+        discovery: Configuration-only quick overview or full shared code index.
     Returns:
         Existing DTO plus architectureVersion 2 and explicit exploration coverage/provenance.
     Raises:
@@ -181,17 +202,63 @@ def enrich_architecture(view: dict, repository: dict, visited_ids: list[str], *,
         'consideredFactCount': 0, 'omittedFactCount': 0,
         'coverage': {}, 'limited': False, 'runtimeSelectionKnown': False}
     result.update(architectureVersion=2, exploration=exploration)
-    if not unique:
-        return result
     started = time.monotonic()
     scope = ProjectScopeContext(repository['path'], repository['graph'])
-    index = index_builder(repository['path'], repository['graph'], repository['snapshotId'])
-    exploration['coverage'] = deepcopy(index.coverage)
-    exploration['coverage']['scope'] = 'visited-declaration-lexical-including-closures'
+    resources, edges, considered_ids = {}, {}, set()
+    deployment = deployment_index(repository['path'], repository['snapshotId'])
+    by_file = {}
+    for raw in raw_nodes.values():
+        by_file.setdefault(raw.get('file'), raw)
+
+    def accept(fact: dict, raw: dict) -> None:
+        """Project one unique source fact into bounded canonical owners and resources."""
+        if fact['id'] in considered_ids:
+            return
+        considered_ids.add(fact['id'])
+        exploration['consideredFactCount'] += 1
+        owner_count = len(result['nodes'])
+        owner_id = _owner(result, scope, raw, repository)
+        omitted = _append_fact(fact, None, owner_id, repository['id'], resources, edges)
+        if omitted and len(result['nodes']) > owner_count:
+            result['nodes'].pop()  # No unconnected unknown owner for a refused resource.
+        exploration['omittedFactCount'] += int(omitted)
+        exploration['limited'] |= omitted
+
+    nodes_by_id = {node['id']: node for node in view['nodes']}
+    configured = set()
+    for edge in view['edges']:
+        node = nodes_by_id.get(edge['target'], {})
+        if edge.get('relation', '').startswith('configured-') and node.get('host'):
+            for evidence in edge.get('evidence', []):
+                if evidence.get('repositoryId') == repository['id']:
+                    configured.add((node['kind'], node['host'], evidence.get('file')))
+    pending_facts = defaultdict(deque)
+    for fact in deployment['facts']:
+        if fact['resourceKind'] in {'connection', 'endpoint'} and (fact['kind'], fact.get('host'), fact['file']) in configured:
+            continue
+        raw = by_file.get(fact['file']) or {'id': 'deployment-source:' + fact['file'], 'file': fact['file']}
+        pending_facts[(fact['kind'], fact['resourceKind'])].append((fact, raw))
+    index = None
+    if discovery == 'full':
+        index = index_builder(repository['path'], repository['graph'], repository['snapshotId'])
+        for filename, facts in sorted(index.facts.items()):
+            raw = by_file.get(filename)
+            if raw:
+                for fact in facts:
+                    pending_facts[(fact['kind'], fact.get('resourceKind', 'unknown'))].append((fact, raw))
+    # Large topic/configuration inventories cannot consume the entire budget
+    # before table, queue and HTTP evidence is considered.
+    queues = [pending_facts[key] for key in sorted(pending_facts)]
+    while any(queues):
+        for queue in queues:
+            if queue:
+                accept(*queue.popleft())
+    exploration['coverage'] = deepcopy(index.coverage) if index else {'complete': False}
+    exploration['coverage']['scope'] = 'repository-code-and-deployment' if index else 'repository-deployment'
+    result['discovery'] = {'phase': discovery, 'codePending': index is None,
+                           'deployment': deepcopy(deployment['coverage'])}
     analysis = analysis_factory(repository['path'], repository['snapshotId'], MAX_VISITS, 8 * 1024 * 1024, 160)
-    http_by_file, resources, edges = {}, {}, {}
-    considered_ids = set()
-    for raw_id in unique:
+    for raw_id in unique if index else []:
         if time.monotonic() - started > 35:
             exploration['limited'] = True
             break
@@ -202,43 +269,30 @@ def enrich_architecture(view: dict, repository: dict, visited_ids: list[str], *,
             exploration['rejectedVisits'].append({'nodeId': raw_id, 'reason': 'declaration-unavailable-or-not-callable'})
             continue
         filename = raw.get('file')
-        source = index.sources.get(filename)
+        source = index.sources.get(filename) if index else None
         byte_hash = description.get('sourceByteHash', description.get('sourceHash'))
         if not source or source.get('sourceByteHash') != byte_hash:
             exploration['rejectedVisits'].append({'nodeId': raw_id, 'reason': 'source-revision-mismatch'})
             continue
         facts = index.for_node(raw, description, limit=None)
-        if filename not in http_by_file:
-            try:
-                http_by_file[filename] = http_facts(source)
-            except (ImportError, ValueError, RecursionError):
-                http_by_file[filename] = []
-                exploration['coverage']['httpUnavailableFiles'] = exploration['coverage'].get('httpUnavailableFiles', 0) + 1
-        for fact in http_by_file[filename]:
-            if description['line'] <= fact['line'] <= description['endLine']:
-                facts.append(fact)
         if not facts:
             continue
-        owner_id = _owner(result, scope, raw, repository)
         for fact in facts:
-            if fact['id'] in considered_ids:
-                continue
-            considered_ids.add(fact['id'])
-            exploration['consideredFactCount'] += 1
-            omitted = _append_fact(fact, raw_id, owner_id, repository['id'], resources, edges)
-            exploration['omittedFactCount'] += int(omitted)
-            exploration['limited'] |= omitted
+            accept(fact, raw)
     # Configurations can determine names/bindings too, so fencing only visited files is insufficient.
-    _fence_sources(repository, index.sources)
+    if index:
+        _fence_sources(repository, index.sources)
+    _fence_sources(repository, {filename: {'sourceByteHash': digest}
+                               for filename, digest in deployment['sourceHashes'].items()})
     result['nodes'].extend(resources[key] for key in sorted(resources))
     result['edges'].extend(edges[key] for key in sorted(edges))
     exploration.update(appliedFactIds=sorted(edges), addedNodes=len(result['nodes']) - len(view['nodes']), addedEdges=len(edges))
     processed = set(exploration['processedNodeIds'])
     exploration['unprocessedNodeIds'] = [node_id for node_id in unique if node_id not in processed]
-    exploration['limited'] |= bool(index.coverage.get('limited'))
+    exploration['limited'] |= bool(index and index.coverage.get('limited')) or deployment['coverage']['limited']
     incomplete_visits = exploration['limited'] or bool(exploration['rejectedVisits'])
     incomplete_http = bool(exploration['coverage'].get('httpUnavailableFiles'))
-    exploration['coverage']['complete'] = bool(index.coverage.get('complete')) and not incomplete_visits and not incomplete_http
+    exploration['coverage']['complete'] = bool(index and index.coverage.get('complete')) and not incomplete_visits and not incomplete_http and deployment['coverage']['complete']
     result['counts'] = {**result.get('counts', {}), 'nodes': len(result['nodes']), 'edges': len(result['edges'])}
     result['limits'] = {**result.get('limits', {}), 'maxVisitedNodes': MAX_VISITS,
         'maxExplorationResources': MAX_RESOURCES, 'maxExplorationEdges': MAX_EDGES}

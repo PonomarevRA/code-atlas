@@ -160,6 +160,19 @@ def test_same_length_replacement_with_preserved_mtime(project):
     assert client.get(url, params=params).json()['communities'][0]['nodeCount'] == 7
 
 
+def test_large_overview_keeps_all_projects_without_loading_graph(project, monkeypatch):
+    """The aggregate may span MiBs while details keep the original per-page bound."""
+    client, store, snapshot, graph = project
+    graph['codeProjects'].extend({'id': f'project-{i}', 'label': 'Ж' * 180} for i in range(7500))
+    graph['communities'].extend({'id': f'group-{i}', 'label': 'Г' * 72} for i in range(32000))
+    write_progressive_map(store.data_dir, snapshot, graph)
+    monkeypatch.setattr('atlas.progressive_map.read_snapshot', lambda *_: pytest.fail('unexpected hydration'))
+    response = client.get('/api/projects/example/map-overview', params={'snapshotId': 'rev1'})
+    assert response.status_code == 200 and len(response.content) > 8 * 1024 * 1024
+    assert len(response.json()['communities']) == len(graph['communities'])
+    assert len(response.json()['codeProjects']) == len(graph['codeProjects'])
+
+
 def test_oversized_page_reports_full_map_fallback(project):
     """A bounded page that exceeds the byte limit returns a controlled error."""
     client, store, snapshot, graph = project
@@ -182,3 +195,50 @@ def test_corrupt_derivative_rebuilds_on_read(project):
     with sqlite3.connect(next(snapshot.parent.glob('*.sqlite'))) as db:
         db.execute("UPDATE overview SET data = '[]'")
     assert client.get(url, params=params).json()['communities'] == graph['communities']
+
+
+def test_project_inventory_counts_exact_paths_and_retains_raw_graph(project):
+    """File counts use safe captured coordinates; references and invalid paths stay distinct."""
+    from copy import deepcopy
+    from atlas.progressive_map import PROJECT_INVENTORY_VERSION
+
+    client, store, snapshot, graph = project
+    graph['nodes'] = [
+        {'id': 'a', 'codeProjectId': 'p', 'file': 'src/a.js'},
+        {'id': 'b', 'codeProjectId': 'p', 'source_file': 'src\\a.js'},
+        {'id': 'c', 'codeProjectId': 'p', 'file': './src/b.js'},
+        {'id': 'reference', 'codeProjectId': 'p', 'origin_file': 'invented.js'},
+        {'id': 'invalid', 'codeProjectId': 'p', 'file': '../private.js'},
+        {'id': 'absolute', 'codeProjectId': 'p', 'file': '/private.js'},
+        {'id': 'drive', 'codeProjectId': 'p', 'file': 'C:\\private.js'},
+        {'id': 'other', 'codeProjectId': 'q', 'file': 'src/a.js'},
+    ]
+    graph['edges'] = [{'source': 'a', 'target': 'b', 'relation': 'calls'},
+                      {'source': 'a', 'target': 'b', 'relation': 'calls'},
+                      {'source': 'b', 'target': 'a', 'relation': 'calls'}]
+    before = deepcopy(graph)
+    canonical_before = snapshot.read_bytes()
+    write_progressive_map(store.data_dir, snapshot, graph)
+    overview = client.get('/api/projects/example/map-overview', params={'snapshotId': 'rev1'}).json()
+    projects = {row['id']: row for row in overview['codeProjects']}
+    p = projects['p']
+    assert (p['nodeCount'], p['fileCount'], p['sourceNodeCount'], p['referenceNodeCount'], p['invalidPathCount']) == (7, 2, 3, 1, 3)
+    assert p['sampleFiles'] == ['src/a.js', 'src/b.js']
+    assert projects['q']['fileCount'] == 1
+    assert overview['metadata']['projectInventoryVersion'] == PROJECT_INVENTORY_VERSION
+    page = client.get('/api/projects/example/map-group', params={'snapshotId': 'rev1', 'projectScope': 'p'}).json()
+    assert page['edges'] == graph['edges']
+    assert next(node for node in page['nodes'] if node['id'] == 'b')['source_file'] == 'src\\a.js'
+    assert graph == before
+    assert snapshot.read_bytes() == canonical_before
+
+
+def test_old_inventory_derivative_is_not_reused(project):
+    """The v4 inventory schema cannot consume a prior v3 SQLite file as fresh counts."""
+    client, _store, snapshot, _graph = project
+    old = snapshot.parent / 'atlas-map-preview-v3.sqlite'
+    old.write_bytes(b'old-schema')
+    response = client.get('/api/projects/example/map-overview', params={'snapshotId': 'rev1'})
+    assert response.status_code == 200
+    assert (snapshot.parent / 'atlas-map-preview-v4.sqlite').is_file()
+    assert old.read_bytes() == b'old-schema'

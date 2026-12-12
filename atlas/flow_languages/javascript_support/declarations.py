@@ -22,9 +22,17 @@ def walk(root):
         pending.extend(reversed(current.children))
 
 
+def binding_parent(declaration):
+    """Skip only transparent grouping parentheses, never calls or other value producers."""
+    parent = declaration.parent
+    while parent is not None and parent.type == 'parenthesized_expression':
+        parent = parent.parent
+    return parent
+
+
 def name_of(declaration, source):
     """Для анонимных функций берёт только явное имя binding/property/assignment."""
-    parent = declaration.parent
+    parent = binding_parent(declaration)
     if parent and parent.type in {'variable_declarator', 'pair', 'field_definition', 'assignment_expression'}:
         for field in ('name', 'key', 'left', 'property'):
             name = parent.child_by_field_name(field)
@@ -33,13 +41,18 @@ def name_of(declaration, source):
     return text(declaration.child_by_field_name('name'), source).strip('\"\'')
 
 
+def anchor_sites(declaration):
+    """Keep binding/callable coordinate pairs together for multiline declarations."""
+    sites = {(declaration.start_point.row + 1, declaration.start_point.column + 1)}
+    parent = binding_parent(declaration)
+    if parent is not None and parent.type in {'variable_declarator', 'pair', 'field_definition', 'assignment_expression'}:
+        sites.add((parent.start_point.row + 1, parent.start_point.column + 1))
+    return sites
+
+
 def anchor_lines(declaration):
     """Include the binding line when a multiline expression starts below its name."""
-    lines = {declaration.start_point.row + 1}
-    parent = declaration.parent
-    if parent is not None and parent.type in {'variable_declarator', 'pair', 'field_definition', 'assignment_expression'}:
-        lines.add(parent.start_point.row + 1)
-    return lines
+    return {line for line, _ in anchor_sites(declaration)}
 
 
 def select(declarations, node, source):
@@ -49,11 +62,11 @@ def select(declarations, node, source):
         name = str(node.get('label') or '').lstrip('.').split('(', 1)[0]
     matches = [item for item in declarations if name_of(item, source) == name]
     line = node.get('line') or node.get('source_line')
-    if line is not None:
-        matches = [item for item in matches if line in anchor_lines(item)]
     column = node.get('column')
-    if column is not None:
-        matches = [item for item in matches if item.start_point.column + 1 == column]
+    if line is not None or column is not None:
+        matches = [item for item in matches
+                   if any((line is None or row == line) and (column is None or col == column)
+                          for row, col in anchor_sites(item))]
     owner = (node.get('callableFacts') or {}).get('declaringType')
     if owner and not any(char in owner for char in '/\\') and not owner.endswith(('.js', '.jsx', '.mjs', '.cjs')):
         owned = []
@@ -73,7 +86,8 @@ def documentation(declaration, source):
     """Берёт прилегающий комментарий функции, включая export и const wrappers."""
     anchor = declaration
     while anchor.parent and anchor.parent.type in {'variable_declarator', 'lexical_declaration',
-                                                   'variable_declaration', 'export_statement'}:
+                                                   'variable_declaration', 'export_statement',
+                                                   'parenthesized_expression', 'field_definition'}:
         anchor = anchor.parent
     previous, next_row = anchor.prev_named_sibling, anchor.start_point.row
     result, comments, size = empty_documentation(), [], 0

@@ -1,6 +1,7 @@
 """Навыки и agent-memory попадают на карту и не ломают граф кода."""
 
 from pathlib import Path
+import json
 
 import pytest
 
@@ -68,6 +69,39 @@ def test_duplicate_skill_keeps_primary_path(tmp_path: Path):
     _skill(dotted / ".cursor" / "skills" / "demo" / "SKILL.md", "demo", "Копия cursor")
     preferred = contribute_skills(dotted)["nodes"]
     assert preferred[0]["file"] == ".cursor/skills/demo/SKILL.md"
+
+
+def test_json_and_yaml_memory_keep_ids_and_source_links(tmp_path: Path):
+    """JSON без PyYAML даёт те же узлы и документы, а оба вида реестров пропускаются."""
+    directory = tmp_path / 'docs/agent-memory'
+    directory.mkdir(parents=True)
+    record = {'schema': 'agent-memory-object/v1', 'id': 'area.fact.json', 'kind': 'fact',
+              'title': 'Узоры', 'summary': 'Данные: без исполнения',
+              'sources': [{'kind': 'code', 'ref': 'service.py'}],
+              'payload': {'statement': 'quoted "text" # literal', 'consequence': 'Read only'}}
+    (directory / 'note.a2a.json').write_text(json.dumps(record, ensure_ascii=False), encoding='utf-8')
+    (directory / 'registry.a2a.json').write_text(json.dumps({'kind': 'ignored', 'id': 'not-a-node'}))
+    (directory / 'legacy.a2a.yaml').write_text('schema: agent-memory-object/v1\nid: area.fact.yaml\nkind: fact\ntitle: Legacy\n')
+    graph = _graph()
+    attach_map_modules(graph, tmp_path)
+    memory = {node['id']: node for node in graph['nodes'] if node['kind'] == 'memory'}
+    assert set(memory) == {'memory:area.fact.json', 'memory:area.fact.yaml'}
+    assert 'quoted "text" # literal' in memory['memory:area.fact.json']['description']
+    assert memory['memory:area.fact.json']['file'].endswith('note.a2a.json')
+    assert {'source': 'memory:area.fact.json', 'target': 'fn', 'relation': 'documents'} in graph['edges']
+
+
+def test_invalid_json_reports_module_error_without_losing_skills(tmp_path: Path):
+    """Некорректный JSON не маскируется как YAML и не удаляет граф кода или навыки."""
+    _skill(tmp_path / 'skills/demo/SKILL.md', 'demo', 'service.py')
+    path = tmp_path / 'docs/agent-memory/bad.a2a.json'
+    path.parent.mkdir(parents=True)
+    path.write_text('schema: agent-memory-object/v1\n')
+    graph = _graph()
+    attach_map_modules(graph, tmp_path)
+    assert any(node['id'] == 'fn' for node in graph['nodes'])
+    assert any(node['kind'] == 'skill' for node in graph['nodes'])
+    assert graph['metadata']['mapModules'][1]['status'] == 'error'
 
 
 def test_memory_limits_and_skips_registries(tmp_path: Path):

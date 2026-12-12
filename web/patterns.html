@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Узоры Тьюринга · Code Atlas</title>
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/source-workspace.css">
+  <script src="/color-scheme-init.js"></script>
+  <link id="color-scheme-styles" rel="stylesheet" href="/api/color-schemes/styles.css">
+  <link rel="stylesheet" href="/color-scheme.css">
+  <link rel="stylesheet" href="/pattern-map/styles.css">
+  <script type="module" src="/pattern-map/controller.js"></script>
+</head>
+<body class="pattern-page" data-ag-width="fill">
+  <header class="pattern-header"><a id="pattern-back" href="/">← Карта кода</a><h1>Узоры</h1><p id="pattern-repository">Code Atlas</p></header>
+  <main class="pattern-layout" data-ag-width="fill">
+    <aside class="pattern-sidebar" aria-label="Настройки узора" data-ag-width="content" data-ag-width-min-em="6">
+      <details id="pattern-settings" open>
+        <summary>Настройки и анимация</summary>
+        <div class="pattern-settings-body" data-ag-width="fill">
+          <div data-ag-form-row="stack"><div data-ag-form-field><label for="pattern-model">Модель</label><select id="pattern-model"><option value="schnakenberg">Шнакенберг</option><option value="gierer">Гирер—Майнхардт</option><option value="gray">Грей—Скотт</option></select></div></div>
+          <div data-ag-form-row="stack"><div data-ag-form-field><label for="pattern-transport">Распространение</label><select id="pattern-transport"><option value="spatial">По общей плоскости</option><option value="graph">По зависимостям</option></select></div></div>
+          <div data-ag-form-row="stack"><div data-ag-form-field><label for="pattern-start">Старт проектов</label><select id="pattern-start"><option value="ring">По кругу в центре</option><option value="center">В центре</option><option value="boundary">По границе</option></select></div></div>
+          <div data-ag-form-row="stack"><div data-ag-form-field><label for="pattern-calculation">Расчёт</label><select id="pattern-calculation"><option value="exact">Точный</option><option value="interpolation">Интерполяция</option></select></div></div>
+          <div data-ag-form-row="stack"><div data-ag-form-field><label for="pattern-highlight">Подсветка</label><select id="pattern-highlight" aria-describedby="pattern-highlight-help"><option value="small">Группа</option><option value="project">Проект</option><option value="neighbors">Связи</option></select><p class="pattern-muted" id="pattern-highlight-help">Группа — малый островок. Связи — файл и его соседи. Наведите на узел или подпись проекта; Enter выбирает ближайший файл.</p></div></div>
+          <div data-ag-form-row="stack"><div data-ag-form-field><label for="pattern-separation">Раздвижение плотных узлов</label><select id="pattern-separation" aria-describedby="pattern-separation-help"><option value="0">Исходное</option><option value="0.6" selected>Умеренное</option><option value="1.2">Усиленное</option></select><p class="pattern-muted" id="pattern-separation-help">Меняет движение внутри скоплений. При смене расчёт начнётся сначала.</p></div></div>
+          <div class="pattern-actions"><button id="pattern-play" type="button" disabled>Пауза</button><button id="pattern-reset" type="button" disabled>Сначала</button></div>
+          <label class="pattern-check"><input id="pattern-unlimited" type="checkbox">Без ограничения шагов</label>
+          <form id="pattern-seek" data-ag-form-row="stack"><div data-ag-form-field><label for="pattern-step">Перейти к шагу (0–1 000 000)</label><input id="pattern-step" type="number" min="0" max="1000000" step="1" value="2400" required></div><button id="pattern-compute" type="submit" disabled>Рассчитать</button></form>
+          <label class="pattern-check"><input id="pattern-links" type="checkbox" checked>Связи</label>
+          <label class="pattern-check"><input id="pattern-field" type="checkbox" checked>Цветное поле</label>
+          <label class="pattern-check"><input id="pattern-details" type="checkbox" checked>Детали при приближении</label>
+          <fieldset class="pattern-video-controls">
+            <legend>Видео построения</legend>
+            <label for="pattern-video-seconds">Длительность (1–60 с)</label><input id="pattern-video-seconds" type="number" min="1" max="60" step="1" value="12" required>
+            <label for="pattern-video-step">Конечный шаг (1–20 000)</label><input id="pattern-video-step" type="number" min="1" max="20000" step="1" value="2400" required>
+            <button id="pattern-video" type="button" disabled>Выгрузить видео</button><button id="pattern-video-cancel" type="button" hidden>Отменить запись</button>
+            <p id="pattern-video-status" class="pattern-muted" role="status" aria-live="polite"></p>
+          </fieldset>
+          <p class="pattern-muted">Цвет — проект. Кружок — файл, ромб — символ из файла. Пунктир обозначает принадлежность файлу.</p>
+          <p class="pattern-muted">Плотные группы — гипотеза о структуре кода. Их состав берётся из точного состояния.</p>
+          <p id="pattern-cache" class="pattern-muted"></p>
+        </div>
+      </details>
+      <section class="pattern-detail-panel" aria-labelledby="pattern-detail-heading" data-ag-width="fill">
+        <h2 id="pattern-detail-heading">Видимый сектор</h2>
+        <p id="pattern-sector-status" role="status">Приблизьте карту для загрузки деталей.</p>
+        <button id="pattern-sector-retry" type="button" hidden>Повторить загрузку</button>
+        <div id="pattern-file-list"></div>
+        <div id="pattern-selection" hidden><h3 id="pattern-node-label"></h3><p id="pattern-node-position"></p><button id="source-open" type="button" disabled>Исходник</button></div>
+      </section>
+    </aside>
+    <section class="pattern-stage" aria-label="Анимированная карта файлов" data-ag-width="content" data-ag-width-min-em="6">
+      <div class="pattern-map-toolbar"><button id="pattern-fit" type="button">Вместить</button><button id="pattern-zoom-out" type="button" aria-label="Отдалить">−</button><button id="pattern-zoom-in" type="button" aria-label="Приблизить">+</button><span id="pattern-scale"></span></div>
+      <p id="pattern-status" role="status" aria-live="polite">Загрузка компактной карты…</p>
+      <p id="pattern-warning" class="pattern-muted" hidden></p>
+      <div class="pattern-canvas-wrap" data-ag-width="fill"><canvas id="pattern-canvas" tabindex="0" aria-label="Карта узоров. Колесо или кнопки меняют масштаб, перетаскивание и стрелки перемещают карту. Enter выбирает ближайший файл; детали доступны в списке видимого сектора." aria-describedby="pattern-help"></canvas><p id="pattern-hover" class="pattern-hover" hidden></p></div>
+      <p id="pattern-help" class="pattern-muted">Колесо — масштаб · перетаскивание / стрелки — перемещение · Enter — файл в центре. При близком приближении анимация приостанавливается.</p>
+    </section>
+  </main>
+  <section id="pattern-source" class="source-viewer" role="dialog" aria-modal="true" aria-labelledby="pattern-source-title" hidden>
+    <div class="pattern-source-body" data-ag-width="fill">
+    <div class="source-viewer-head"><h2 id="pattern-source-title" data-source="title">Исходник</h2><button data-source="close" type="button">Закрыть</button></div>
+    <p data-source="status" role="status"></p><button data-source="retry" type="button" hidden>Повторить</button>
+    <div class="source-viewer-controls"><button data-source="context" type="button">Контекст</button><button data-source="full" type="button">Весь файл</button><button data-source="previous" type="button">Предыдущие строки</button><button data-source="next" type="button">Следующие строки</button><span data-source="range"></span></div>
+    <div class="source-workspace" data-ag-width="fill"><div data-source="code" class="source-code" tabindex="0" aria-label="Код файла" data-ag-width="fill"></div></div>
+    </div>
+  </section>
+</body>
+</html>

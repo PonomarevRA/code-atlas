@@ -7,7 +7,7 @@ export function solutionArchitecture(data, primary) {
   const projects = new Map();
   for (const node of data.nodes || []) {
     if (node.kind === 'package') continue;
-    if (node.kind !== 'project') { nodes.set(node.id, { ...node }); continue; }
+    if (node.kind !== 'project' && node.kind !== 'code-scope') { nodes.set(node.id, { ...node }); continue; }
     const repositoryId = node.repositoryId || primary.id;
     const id = `solution:${repositoryId}`;
     owners.set(node.id, id);
@@ -17,7 +17,7 @@ export function solutionArchitecture(data, primary) {
       label: node.repositoryName || primary.name, repositoryId,
       repositoryName: node.repositoryName || primary.name, memberProjects: [],
     });
-    nodes.get(id).memberProjects.push({ id: node.originalCodeProjectId || node.codeProjectId, label: node.label, repositoryId });
+    if (node.kind === 'project') nodes.get(id).memberProjects.push({ id: node.originalCodeProjectId || node.codeProjectId, label: node.label, repositoryId });
   }
   const edges = new Map();
   for (const edge of data.edges || []) {

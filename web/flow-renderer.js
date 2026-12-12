@@ -2,6 +2,8 @@ import { decorateModCard } from './mod-runtime.js';
 import { flowEdgeKey } from './flow-layout.js';
 import { nodeCardLayout } from './node-card-layout.js';
 import { inlineFlowEdgeRouter } from './inline-flow-edges.js';
+import {architecturePortOffsets} from './architecture-port-spread.js';
+import {MAX_LOCAL_ARCHITECTURE_ROUTES, selectArchitectureRoutes} from './architecture-route-selection.js';
 import { appendFlowCard, flowCardMetrics } from './flow-card.js';
 import { nodeColor, groupColor, projectColor } from './colors.js';
 import { edgeHighlighter } from './highlight.js';
@@ -10,6 +12,8 @@ import { resetSvgViewport } from './svg-viewport.js';
 import { appendCodeReadingCard } from './code-reading-card.js';
 import { appendAnnotationCard } from './annotation-card.js';
 import { appendGroupOverviewCard } from './group-overview-card.js';
+import { summaryViewport } from './summary-viewport.js';
+import { codeBlockSummary } from './code-block-summary.js';
 import { ARCHITECTURE_RESOURCE_FOOTER, decorateArchitectureResource, appendArchitectureTypeBadge } from './architecture-resource-style.js';
 const NS = 'http://www.w3.org/2000/svg';
 /** Создаёт безопасный SVG элемент карточного представления. */
@@ -19,6 +23,20 @@ function svgElement(tag, attributes, text) {
   if (text !== undefined) element.textContent = text;
   return element;
 }
+/** Evaluate local architecture alternatives on the same geometry as ordinary Flow edges. */
+function architectureRoutes(edges, positions, route) {
+  if (edges.length > MAX_LOCAL_ARCHITECTURE_ROUTES || !edges.some(edge => edge.system)) return new Map();
+  const portsByEdge = architecturePortOffsets(edges, positions, 'flow');
+  const candidates = [];
+  for (const [index, edge] of edges.entries()) {
+    const source = positions.get(String(edge.source)), target = positions.get(String(edge.target));
+    if (!source || !target) continue;
+    const ports = portsByEdge.get(edge);
+    candidates.push({edge, base:route(source,target,index), spread:ports && route(source,target,index,ports)});
+  }
+  return new Map(selectArchitectureRoutes(candidates).map((chosen,index) => [candidates[index].edge,chosen]));
+}
+
 /** Изолирует карточки и их оформление от существующего топологического renderer. */
 export class FlowRenderer {
   /** Использует только публичные контейнеры и callbacks общего GraphView. */
@@ -31,7 +49,8 @@ export class FlowRenderer {
     const view = this.view;
     const overview = mode === 'overview';
     const summaryBoard = items.length > 0 && items.every(item => item.groupSummary);
-    const layout = nodeCardLayout(items, edges, { natural: view.groupingProvider === 'natural', reading: view.codeReading, viewportWidth: view.svg.clientWidth });
+    const viewport = summaryViewport(view);
+    const layout = nodeCardLayout(items, edges, { natural: view.groupingProvider === 'natural', reading: view.codeReading, viewportWidth: viewport.width, textScale: viewport.textScale, startOverview: view.startOverview });
     const positions = new Map();
     const definitions = new Map(items.map(item => [String(item.id), item]));
     const counts = new Map();
@@ -79,6 +98,7 @@ export class FlowRenderer {
     const routing = new Map();
     for (const [id, point] of positions) routing.set(id, { ...point, w: point.width, h: point.height });
     const route = inlineFlowEdgeRouter(routing);
+    const localRoutes = architectureRoutes(orderedEdges,routing,route);
     for (const [index, edge] of orderedEdges.entries()) {
       const source = positions.get(String(edge.source));
       const target = positions.get(String(edge.target));
@@ -86,7 +106,7 @@ export class FlowRenderer {
       const weight = overview ? Number(edge.weight) || 1 : 1;
       counts.get(source.id).outgoing += weight;
       counts.get(target.id).incoming += weight;
-      const routed = route(routing.get(source.id), routing.get(target.id), index);
+      const routed = localRoutes.get(edge) || route(routing.get(source.id), routing.get(target.id), index);
       const path = svgElement('path', { class: 'flow-edge', d: routed.d, fill: 'none', stroke: source.color, 'marker-end': view.sourceMarker(source.color, -2), 'data-source': edge.source, 'data-target': edge.target, 'data-edge-kind': layout.edgeKinds.get(flowEdgeKey(edge)) || 'forward' });
       if (summaryBoard) path.classList.toggle('group-summary-edge', true);
       if (edge.relation === 'dispatches_to') path.setAttribute('stroke-dasharray', '5 4');
@@ -116,7 +136,8 @@ export class FlowRenderer {
       const palette = projectColor(project?.label || 'Без проекта', { unassigned: !item.codeProjectId || item.codeProjectId === '__unassigned__' });
       const semantic = classifyCodeNode(item);
       const showSemantics = !item.system && (!overview || item.architecture);
-      const accessibleLabel = `${item.label || id}. Входящих: ${counts.get(id).incoming}, исходящих: ${counts.get(id).outgoing}${point.cycleId ? '. Участвует в цикле зависимостей' : ''}.`;
+      const block = codeBlockSummary(item);
+      const accessibleLabel = `${item.label || id}. ${block ? `${block.kindLabel}. ${block.countLine}. ${block.details.join('. ')}. ` : ''}Входящих: ${counts.get(id).incoming}, исходящих: ${counts.get(id).outgoing}${point.cycleId ? '. Участвует в цикле зависимостей' : ''}.`;
       const group = svgElement('g', { class: 'flow-card', 'data-node-id': id, transform: `translate(${point.x},${point.y})`, role: 'button', tabindex: 0, 'aria-label': accessibleLabel, 'aria-pressed': id === selected });
       const structure = item.readingStructure;
       if (structure) {
@@ -131,7 +152,7 @@ export class FlowRenderer {
         : project?.label || (item.system ? item.kindLabel : overview ? 'Смешанная группа' : 'Без проекта');
       const annotation = item.callableFacts?.kind === 'constructor' ? (item.callableFacts.modifiers?.includes('static') ? 'Статический конструктор · запуск типа' : 'Конструктор · создание объекта') : item.callableFacts?.kind === 'method' ? 'Метод · отдельный вызов' : item.system ? item.kindLabel : point.cycleId ? '↻ Цикл зависимостей' : overview ? `${item.nodeCount} узлов` : item.kind || 'Символ';
       const surface = { semantic, palette, color: point.color, counts: counts.get(id), showSemantics };
-      if (item.groupSummary) appendGroupOverviewCard(group, item, { ...surface, width: point.width, height: point.height });
+      if (item.groupSummary) appendGroupOverviewCard(group, item, { ...surface, width: point.width, height: point.height, textScale: viewport.textScale, startOverview: view.startOverview });
       else if (item.kind === 'attribute') appendAnnotationCard(group, item, { ...surface, width: point.width, height: point.height });
       else if (view.codeReading && !item.system) appendCodeReadingCard(group, item, { ...surface, width: point.width, height: point.height });
       else appendFlowCard(group, { width: point.width, height: point.height, title: item.displayLabel || item.label || id,

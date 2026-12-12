@@ -9,8 +9,14 @@
 <section aria-labelledby="rules-heading"><h2 id="rules-heading">Область и правила</h2>
 <label for="architecture-project">Проект</label><select id="architecture-project"></select>
 <p id="architecture-snapshot" class="path"></p>
+<div class="actions">
+<label for="architecture-file">Открыть файл правил</label>
+<input id="architecture-file" type="file" accept=".json,application/json" disabled>
+<button id="architecture-restore" type="button" hidden>Вернуться к редактору</button>
+</div>
+<p id="architecture-origin" role="status"></p>
 <label for="architecture-rules">Правила JSON · версия atlas-architecture-v1</label>
-<textarea id="architecture-rules" rows="13" maxlength="65536" spellcheck="false" aria-describedby="rules-help"></textarea>
+<textarea id="architecture-rules" rows="13" maxlength="65536" spellcheck="false" aria-describedby="architecture-origin rules-help"></textarea>
 <p id="rules-help">Шаблоны paths выбирают файлы. pythonRoot задаёт корень имён модулей. forbidden запрещает прямую связь; cycles ищет файловый цикл. Пустая или неоднозначная область даёт unknown.</p>
 <div class="actions"><button id="architecture-run" class="primary" type="button">Проверить архитектуру</button><button id="architecture-reload" type="button">Обновить список проектов</button></div>
 <p id="architecture-status" role="status" aria-live="polite">Загрузка проектов…</p></section>

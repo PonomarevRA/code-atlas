@@ -27,6 +27,14 @@ def register_architecture_routes(app, store):
     def run(project_id: str, body: CheckInput):
         return service.run(project_id, body.snapshotId, body.rules)
 
+    @app.get(route + '/map-findings')
+    def map_findings(project_id: str,
+                     snapshotId: str = Query(min_length=1, max_length=128),
+                     offset: int = Query(default=0, ge=0, le=100000),
+                     limit: int = Query(default=20, ge=1, le=20)):
+        """Project one page of retained findings without starting a new run."""
+        return service.map_findings(project_id, snapshotId, offset, limit)
+
     @app.get(route + '/{run_id}')
     def page(project_id: str, run_id: str,
              collection: Literal['rules', 'findings'] = 'rules',

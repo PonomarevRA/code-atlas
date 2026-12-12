@@ -1,0 +1,18 @@
+{
+  "schema": "atlas-experimental-model-bundle-v1",
+  "artifact": "model.json",
+  "sha256": "0c3356e34267a4e1189be6833d588753631049d9ab856669e1e5294004ac7e59",
+  "bytes": 972601,
+  "enabledByDefault": false,
+  "mode": "shadow",
+  "calibrationStatus": "not-validated",
+  "releaseReadiness": "experimental-not-accepted",
+  "trainingReport": "training-report.json",
+  "evaluations": [
+    "evaluation-050.json",
+    "evaluation-065.json"
+  ],
+  "notices": "THIRD_PARTY_NOTICES.md",
+  "collectionRecipeManifest": "../../../tools/integration_pilot/manifests/frozen-public-pilot.json",
+  "sourceProvenance": "source-provenance.json"
+}

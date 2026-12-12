@@ -1,3 +1,4 @@
+import { codeBlockSummary } from './code-block-summary.js';
 /** Семантические роли помогают читать карту; соглашение об имени не считается доказательством поведения. */
 export const CODE_ROLES = [
   { id: 'entry', label: 'Входы', color: '#a76b13', fill: '#faf2df', description: 'Принимает запросы или сообщения и передаёт управление дальше.' },
@@ -57,6 +58,9 @@ function aggregateRole(roleCounts) {
  * confidence описывает источник классификации, а не точность статического call-графа.
  */
 export function classifyCodeNode(node) {
+  const container = codeBlockSummary(node);
+  if (container) return { ...result('unknown', 'Навигация по сохранённому составу файлов; это не бизнес-роль.', 'structural'),
+    id: 'container', label: container.kindLabel, description: [container.countLine, ...container.details].join('. ') };
   for (const field of ['architectureRole', 'role', 'category', 'kind']) {
     const value = String(node[field] || '').toLowerCase();
     const id = roles.has(value) ? value : explicitRoles.get(value);

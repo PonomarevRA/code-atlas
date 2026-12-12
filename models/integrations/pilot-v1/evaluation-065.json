@@ -1,0 +1,208 @@
+{
+  "split": "test",
+  "samples": 6,
+  "threshold": 0.65,
+  "modelVersion": "0c3356e34267a4e1189be6833d588753631049d9ab856669e1e5294004ac7e59",
+  "evaluationKind": "manual-gold",
+  "labelSources": [
+    "manual-gold-root-prospective-source-v1"
+  ],
+  "calibrationStatus": "not-validated",
+  "perLabel": {
+    "http_entrypoint": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 6,
+      "assessed": 6,
+      "unknown": 0,
+      "precision": null,
+      "recall": null
+    },
+    "http_client": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 6,
+      "assessed": 6,
+      "unknown": 0,
+      "precision": null,
+      "recall": null
+    },
+    "message_consumer": {
+      "tp": 2,
+      "fp": 2,
+      "fn": 0,
+      "tn": 2,
+      "assessed": 6,
+      "unknown": 0,
+      "precision": 0.5,
+      "recall": 1.0
+    },
+    "message_producer": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 2,
+      "tn": 4,
+      "assessed": 6,
+      "unknown": 0,
+      "precision": null,
+      "recall": 0.0
+    },
+    "database": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 2,
+      "tn": 4,
+      "assessed": 6,
+      "unknown": 0,
+      "precision": null,
+      "recall": 0.0
+    },
+    "cache": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 6,
+      "assessed": 6,
+      "unknown": 0,
+      "precision": null,
+      "recall": null
+    },
+    "object_storage": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 6,
+      "assessed": 6,
+      "unknown": 0,
+      "precision": null,
+      "recall": null
+    },
+    "configuration": {
+      "tp": 5,
+      "fp": 0,
+      "fn": 1,
+      "tn": 0,
+      "assessed": 6,
+      "unknown": 0,
+      "precision": 1.0,
+      "recall": 0.8333333333333334
+    }
+  },
+  "splitAudit": {
+    "splitCounts": {
+      "test": 6
+    },
+    "familyCount": 3,
+    "trainPositiveCounts": {
+      "http_entrypoint": 0,
+      "http_client": 0,
+      "message_consumer": 0,
+      "message_producer": 0,
+      "database": 0,
+      "cache": 0,
+      "object_storage": 0,
+      "configuration": 0
+    },
+    "trainAssessedCounts": {
+      "http_entrypoint": 0,
+      "http_client": 0,
+      "message_consumer": 0,
+      "message_producer": 0,
+      "database": 0,
+      "cache": 0,
+      "object_storage": 0,
+      "configuration": 0
+    },
+    "trainLabelSources": {},
+    "fitFamilyIds": [],
+    "developmentFamilyIds": [],
+    "fitContentHashes": [],
+    "developmentContentHashes": [],
+    "exactContentLeakage": false,
+    "familyLeakage": false
+  },
+  "modelTrainingLeakageChecked": true,
+  "warmMilliseconds": {
+    "p50": 2.036125002632616,
+    "p95": 4.252041999279754
+  },
+  "examples": [
+    {
+      "sample_id": "4ee338a23bd2b3f508277a0327f60c7c1c8c150e9b440bd5bbf1bf52ab6f1f3c",
+      "expected": [
+        "configuration",
+        "message_consumer"
+      ],
+      "predicted": [
+        "configuration",
+        "message_consumer"
+      ],
+      "unknownLabels": [],
+      "family": "confluentinc/confluent-kafka-python"
+    },
+    {
+      "sample_id": "a0fc9ef12daf9f6697898b980494391bf9f850d6d3b52248a00d9e6bf6a4efe1",
+      "expected": [
+        "configuration",
+        "message_producer"
+      ],
+      "predicted": [
+        "configuration"
+      ],
+      "unknownLabels": [],
+      "family": "confluentinc/confluent-kafka-python"
+    },
+    {
+      "sample_id": "411b2327d3a7b828c1a52422ba1c143d3b5e1dcbf385c7e60ff55d69f0f63903",
+      "expected": [
+        "configuration",
+        "message_producer"
+      ],
+      "predicted": [
+        "configuration",
+        "message_consumer"
+      ],
+      "unknownLabels": [],
+      "family": "amqp-node/amqplib"
+    },
+    {
+      "sample_id": "36b12774697ca22b80e6075ea150d792ab50d825257938c143268f0beee7e30e",
+      "expected": [
+        "configuration",
+        "message_consumer"
+      ],
+      "predicted": [
+        "configuration",
+        "message_consumer"
+      ],
+      "unknownLabels": [],
+      "family": "amqp-node/amqplib"
+    },
+    {
+      "sample_id": "6635092660586ce476025ba4ee3a1dbae51b8069a719e7b53942d431572fca0d",
+      "expected": [
+        "configuration",
+        "database"
+      ],
+      "predicted": [],
+      "unknownLabels": [],
+      "family": "brianc/node-postgres"
+    },
+    {
+      "sample_id": "84f1f8e53d5a4cb9eae32946dca29e1c23368bb1b17099f73f8d0fb233091f3a",
+      "expected": [
+        "configuration",
+        "database"
+      ],
+      "predicted": [
+        "configuration",
+        "message_consumer"
+      ],
+      "unknownLabels": [],
+      "family": "brianc/node-postgres"
+    }
+  ],
+  "warning": "Tiny pilot; weak agreement is not integration precision or production readiness."
+}

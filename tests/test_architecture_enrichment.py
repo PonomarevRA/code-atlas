@@ -87,15 +87,31 @@ def test_actual_visits_are_idempotent_scoped_directed_and_secret_free(repository
 
 def test_empty_visits_keep_exact_federated_identity(repository):
     """
-    Empty POST retains the exact core graph IDs used by later visits.
+    Empty POST retains core IDs and discovers code resources without requiring visits.
 
     Args:
         repository: Isolated primary repository fixture with source root, raw graph and snapshot identity.
     """
     baseline = view(repository)
     result = enrich_architecture(baseline, repository, [])
-    assert result['nodes'] == baseline['nodes'] and result['edges'] == baseline['edges']
-    assert result['exploration']['addedNodes'] == result['exploration']['addedEdges'] == 0
+    assert {node['id'] for node in baseline['nodes']} <= {node['id'] for node in result['nodes']}
+    assert {node['resourceKind'] for node in result['nodes'] if node.get('resourceKind')} == {'topic', 'queue', 'table', 'endpoint'}
+    assert result['exploration']['addedNodes'] == result['exploration']['addedEdges'] == 4
+    assert result['discovery']['codePending'] is False
+
+
+def test_resource_cap_keeps_each_dependency_type(repository, monkeypatch):
+    """Many Kafka topics cannot hide all table/queue/HTTP facts under the shared resource cap."""
+    import atlas.architecture_enrichment as module
+    path = repository['path'] / 'Code.cs'
+    calls = ' '.join(f'producer.ProduceAsync("topic{i}", message);' for i in range(30))
+    path.write_text(path.read_text().replace('producer.ProduceAsync("assets", message);', calls))
+    monkeypatch.setattr(module, 'MAX_RESOURCES', 8)
+    result = enrich_architecture(view(repository), repository, [])
+    resources = [node for node in result['nodes'] if node.get('resourceKind')]
+    assert len(resources) == 8
+    assert {'topic', 'table', 'queue', 'endpoint'} <= {node['resourceKind'] for node in resources}
+    assert result['exploration']['limited']
 
 
 def test_invalid_visits_fail_before_any_source_index(repository):
@@ -328,7 +344,7 @@ def test_post_contract_validates_visits_and_fences_federation(repository, monkey
         base = client.post(path, json={'snapshotId': 'snap', 'visitedNodeIds': []})
         assert base.status_code == 200
         full = client.post(path, json={'snapshotId': 'snap', 'visitedNodeIds': ['Produce']})
-        assert full.status_code == 200 and full.json()['exploration']['addedEdges'] == 1
+        assert full.status_code == 200 and full.json()['exploration']['addedEdges'] == 4
         assert {n['id'] for n in base.json()['nodes']} <= {n['id'] for n in full.json()['nodes']}
         assert state.checked == {'repo': 'snap'}
         for visits in [['Produce'] * 65, [''], [123], ['x' * 4097]]:

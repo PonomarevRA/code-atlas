@@ -39,7 +39,32 @@ class AnalysisProjectRule(BaseModel):
     manifestSuffixes: list[str] = Field(default_factory=list, max_length=8)
     sourceRootMarkers: list[str] = Field(default_factory=list, max_length=12)
     logicalFolders: bool = Field(default=False, strict=True)
+    dotnetAnalysis: Literal['project-context-di-v1'] | None = None
+    runtimeAnalysis: Literal['jpms-context-v1', 'module-workspace-context-v1',
+                             'cpython-source-v1', 'v8-source-v1'] | None = None
     model_config = {'extra': 'forbid'}
+
+    @model_validator(mode='after')
+    def dotnet_analysis_requires_csharp(self):
+        """Only a C# project rule can select the host .NET analysis strategy."""
+        if self.dotnetAnalysis and (self.language != 'csharp' or '.csproj' not in self.manifestSuffixes):
+            raise ValueError('.NET analysis requires C# project markers')
+        return self
+
+    @model_validator(mode='after')
+    def runtime_analysis_requires_language(self):
+        """Keep host-owned runtime strategies attached to their own project markers."""
+        if self.runtimeAnalysis is None:
+            return self
+        language, marker = {
+            'jpms-context-v1': ('java', 'module-info.java'),
+            'module-workspace-context-v1': ('go', 'go.mod'),
+            'cpython-source-v1': ('python', 'pyproject.toml'),
+            'v8-source-v1': ('javascript', 'package.json'),
+        }[self.runtimeAnalysis]
+        if self.language != language or marker not in self.manifestNames:
+            raise ValueError(f'{self.runtimeAnalysis} requires {language} and {marker}')
+        return self
 
     @field_validator('manifestNames', 'sourceRootMarkers')
     @classmethod
@@ -186,7 +211,7 @@ class AnalysisDocumentProvider(BaseModel):
     id: str = Field(pattern=RULE_ID)
     strategy: Literal['document-markdown-v1', 'document-yaml-v1', 'document-helm-v1',
                       'document-docx-v1', 'document-xlsx-v1', 'document-pptx-v1',
-                      'document-pdf-basic-v1', 'logs-structured-v1', 'logs-drain3-v1', 'logs-lnav-v1']
+                      'document-pdf-basic-v1', 'document-disassembly-v1', 'logs-structured-v1', 'logs-drain3-v1', 'logs-lnav-v1']
     extensions: list[str] = Field(min_length=1, max_length=8)
     options: AnalysisDocumentOptions = Field(default_factory=AnalysisDocumentOptions)
     model_config = {'extra': 'forbid'}

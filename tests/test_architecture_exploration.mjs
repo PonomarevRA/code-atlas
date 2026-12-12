@@ -27,8 +27,29 @@ const blockIds = facts.map(f=>architectureBlockId(owner.id,f.node.kind));
 const collapsed = architectureBlocks(data);
 assert.equal(collapsed.blocks.size,3);
 for (const id of ['orders','inbox','assets']) assert(!collapsed.graph.nodes.some(node=>node.id===id));
-assert([...collapsed.blocks.values()].every(block=>block.label.includes('привязка неизвестна')&&!block.host));
+assert([...collapsed.blocks.values()].every(block=>block.label.endsWith('Service.cs')&&!block.host));
+assert([...collapsed.blocks.values()].every(block=>block.bindingSummary.includes('требует подтверждения')));
 assert.equal(JSON.stringify(data),original,'grouping does not change canonical facts or bind candidates to a host');
+
+// Names identify source contexts across all resource kinds; resolved ConfigMap
+// references describe static configuration, never an observed deployment.
+const configuredFacts = ['kafka','rabbit','database','http'].map((kind,index)=>{
+  const fact=resource('configured-'+index,kind,'connection','configured','scope-'+index);
+  fact.node.configurationBindingKnown=true;
+  fact.edge.evidence=[{file:'charts/values-dev.yaml',line:10+index}];
+  return fact;
+});
+const contextual=architectureBlocks({nodes:[...configuredFacts.map((fact,index)=>({id:'scope-'+index,kind:'code-scope',label:'Источник · charts/values-dev.yaml'})),...configuredFacts.map(fact=>fact.node)],edges:configuredFacts.map(fact=>fact.edge)});
+for(const block of contextual.blocks.values()){
+  assert.match(block.label,/charts\/values-dev.yaml$/);
+  assert.equal(block.configurationBindingKnown,true);
+  assert.match(block.bindingSummary,/Разрешено ссылок в конфигурации: 1 из 1/);
+  assert.equal(block.runtimeSelectionKnown,false);
+  assert.equal(block.host,undefined);
+}
+const multiSource=architectureBlocks({...data,edges:[...data.edges,{...facts[0].edge,id:'another-file',evidence:[{file:'Other.cs',line:4}]}]});
+assert.equal(multiSource.blocks.get(blockIds[0]).label,'Kafka · Project P','multi-file groups use their exact project owner');
+assert.equal(architectureBlocks({nodes:[facts[0].node],edges:[]}).blocks.get(blockIds[0]).label,'Kafka · ресурсы','missing context stays a logical group');
 
 for (const scale of ['projects','repositories']) {
   const expanded = architectureBlocks(data,new Set(blockIds));
@@ -47,8 +68,8 @@ const pinnedChild = architectureBlocks(data,new Set(),new Set(['orders']));
 assert(systemProjection(pinnedChild.graph).allNodes.some(node=>node.id==='orders'),'a pinned child stays visible while its block is collapsed');
 
 const session = new ArchitectureSession(); session.accept(data);
-assert(!session.graph().nodes.some(node=>node.id==='configured-db'),'unvisited configured resources stay sparse');
-assert(session.revealOwners([owner.id])); assert(!session.revealOwners([owner.id]));
+assert(session.graph().nodes.some(node=>node.id==='configured-db'),'initial architecture shows configured dependencies without visits');
+assert(!session.revealOwners([owner.id]));
 assert(session.graph().nodes.some(node=>node.id==='configured-db'));
 assert(session.visit('raw')); assert(!session.visit('raw'));
 session.accept(data); assert.equal(session.graph().edges.filter(edge=>edge.factId==='fact:orders').length,1);
@@ -62,7 +83,7 @@ session.accept({...data,repositories:[{id:'repo',snapshotId:'related-changed'}]}
 assert.equal(session.pinned.size,0,'a changed related revision invalidates pins and layout');
 assert.equal(session.visited.size,64,'primary raw visits remain valid until the primary context changes');
 session.clearExploration(); assert.equal(session.visited.size,0); assert.equal(session.pinned.size,0);
-assert(session.graph().nodes.every(node=>node.kind==='project'));
+assert(session.graph().nodes.some(node=>node.id==='configured-db'),'reset restores the architecture overview with direct dependencies');
 
 const sessions=new ArchitectureSessions(), first=sessions.get('a');
 for(const key of ['b','c','d','e'])sessions.get(key);

@@ -33,6 +33,12 @@ function scalar(value, limit = 500) {
   return value.replace(/[\u0000-\u001f\u007f]/g, ' ');
 }
 
+/** Shared public label policy for portable architecture scenes. */
+export function architecturePublicLabel(value) {
+  const safe = scalar(value);
+  return typeof safe === 'string' ? safe : undefined;
+}
+
 /**
  * Copy only declared scalars, retaining finite string arrays in stable order.
  * @param {object} input Source record, never recursively copied.

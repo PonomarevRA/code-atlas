@@ -5,20 +5,62 @@ import ijson
 from .data_models import MAX_RECORD_BYTES, require
 from .data_storage import CollectionReference, pointer_token
 
+BLOCK_BYTES = 65536
+EVENT_BYTES = 8192
+
 
 class GuardedJSON:
     """Ограничивает токен и глубину перед передачей очередного блока в ijson."""
 
     def __init__(self, stream, cancelled):
-        """Лексическое состояние сохраняется между блоками, включая escape."""
+        """
+        Создаёт буфер и лексическое состояние, общее для всех входных блоков.
+
+        Args:
+            stream: Открытый двоичный поток с readinto; закрывается внешним владельцем.
+            cancelled: Проверка отмены перед каждым окном и дополнительным чтением BOM.
+        """
         self.stream, self.cancelled = stream, cancelled
         self.quoted, self.escaped, self.token, self.depth = False, False, 0, 0
         self.boundary = 0
+        self.buffer = bytearray(BLOCK_BYTES)
+        self.view = memoryview(self.buffer)
+        self.position = self.available = 0
+        self.first = True
 
     def read(self, size=-1):
-        """Не позволяет парсеру запросить весь файл или собрать гигантскую строку."""
+        """
+        Возвращает ограниченное окно переиспользуемого входного буфера.
+
+        Args:
+            size: Максимальная длина окна; отрицательное значение ограничено 64 КиБ.
+        Returns:
+            Memoryview, действительный до следующего заполнения буфера; пустой при EOF.
+        Raises:
+            DataError: Импорт отменён либо превышен предел токена или вложенности.
+        """
         require(not self.cancelled(), "CANCELLED", "Импорт отменён.", 409)
-        block = self.stream.read(min(size, 65536) if size >= 0 else 65536)
+        if size == 0:
+            return self.view[:0]
+        if self.position == self.available:
+            self.available = self.stream.readinto(self.buffer)
+            self.position = 0
+            if self.first:
+                # BOM может пересекать короткие чтения. Хранится только один буфер.
+                while 0 < self.available < 3:
+                    require(not self.cancelled(), "CANCELLED", "Импорт отменён.", 409)
+                    count = self.stream.readinto(self.view[self.available:3])
+                    if not count:
+                        break
+                    self.available += count
+                if self.available >= 3 and self.view[:3] == b'\xef\xbb\xbf':
+                    self.position = 3
+                self.first = False
+                if self.position == self.available and self.available:
+                    return self.read(size)
+        count = min(size if size >= 0 else BLOCK_BYTES, self.available - self.position)
+        block = self.view[self.position:self.position + count]
+        self.position += count
         self.boundary = 0
         for position, byte in enumerate(block):
             if self.quoted:
@@ -53,23 +95,50 @@ class GuardedJSON:
 
 
 def json_events(stream, multiple):
-    """Явно закрывает coroutine-парсер даже при лимите или отмене чтения."""
+    """
+    Выдаёт события небольшими окнами, сохраняя состояние JSON между блоками.
+
+    Args:
+        stream: GuardedJSON с границами законченных токенов и входным буфером.
+        multiple: Разрешить несколько корневых значений только для JSONL/NDJSON.
+    Yields:
+        Пары типа события и значения; Decimal и порядок исходника сохраняются.
+    Raises:
+        DataError: Превышены защитные пределы или импорт отменён.
+        ijson.JSONError: Вход содержит повреждённый или незавершённый JSON.
+    """
     pending = ijson.sendable_list()
     parser = ijson.basic_parse_coro(pending, multiple_values=multiple, use_float=False)
     closed = False
-    buffered = b""
+    buffered = bytearray()
+    native_feed = ijson.backend == 'yajl2_c'
     try:
-        while block := stream.read(65536):
+        while block := stream.read(EVENT_BYTES):
+            if native_feed:
+                # YAJL consumes borrowed buffers synchronously and retains only an
+                # unfinished token. Complete-token staging is needed by Python's
+                # lexer, not by this backend; avoid the extra copy and whitespace feed.
+                parser.send(block)
+                yield from pending
+                pending.clear()
+                continue
             boundary = len(buffered) + stream.boundary if stream.boundary else 0
-            buffered += block
+            buffered.extend(block)
             if boundary:
                 # Pure-Python ijson удерживает прошлый буфер, если каждый блок
                 # заканчивается внутри строки. Завершённые токены ограничивают
                 # и его память, и стоимость повторного копирования длинного файла.
                 # Завершающий пробел не меняет JSON и даёт Lexer явную границу
                 # также после ':'/',' — иначе резервный backend ждёт ещё блок.
-                parser.send(buffered[:boundary] + b" ")
-                buffered = buffered[boundary:]
+                # send обрабатывает окно синхронно; перед изменением bytearray
+                # освобождаем view. Пробел отдельно завершает lexer-token без копии.
+                window = memoryview(buffered)[:boundary]
+                try:
+                    parser.send(window)
+                finally:
+                    window.release()
+                parser.send(b" ")
+                del buffered[:boundary]
                 yield from pending
                 pending.clear()
         if buffered:

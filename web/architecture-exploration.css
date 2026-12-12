@@ -8,6 +8,43 @@
 .architecture-export-status { flex-basis:100%; margin:0; overflow-wrap:anywhere; }
 .architecture-pin-label { font-weight:600; }
 
+.architecture-source-layout { display:contents; }
+.architecture-source-layout:has(> .architecture-source-panel:not([hidden])) {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(14rem,44%);
+  align-items:start;
+}
+.architecture-source-panel:not([hidden]) {
+  display:flex;
+  flex-direction:column;
+  gap:.5rem;
+  min-inline-size:0;
+  max-block-size:var(--map-canvas-height,70dvh);
+  overflow:auto;
+  overflow-wrap:anywhere;
+  padding:.85rem;
+  border:1px solid var(--line);
+  background:var(--atlas-surface,Canvas);
+}
+.architecture-source-panel .source-heading { flex-wrap:wrap; gap:.5rem; }
+.architecture-source-panel :is(h3,p,pre) { margin:0; }
+.architecture-source-panel h3 { font:600 .9rem ui-monospace,monospace; }
+.architecture-source-panel pre { white-space:pre-wrap; }
+.architecture-source-panel .source-code { flex:0 1 auto; min-block-size:4rem; }
+.architecture-source-panel .source-line-number { flex-basis:3rem; }
+.architecture-source-panel :focus-visible { outline:2px solid var(--atlas-accent,Highlight); outline-offset:2px; }
+@media (max-width: 1100px) {
+  .architecture-source-layout:has(> .architecture-source-panel:not([hidden])) { grid-template-columns:minmax(0,1fr); }
+  .architecture-source-panel:not([hidden]) { max-block-size:min(34rem,80dvh); }
+}
+@media (max-width: 900px) {
+  /* The guide drawer stays open behind the excerpt so its original trigger still owns return focus. */
+  .architecture-source-panel { position:relative; z-index:41; }
+}
+@media (forced-colors: active) {
+  .architecture-source-panel .source-line-selected { outline:1px solid Highlight; outline-offset:-1px; }
+}
+
 .architecture-guide { margin-block-start: 1rem; min-inline-size: 0; overflow-wrap: anywhere; }
 .architecture-guide-content { display: grid; gap: .5rem; min-inline-size: 0; }
 .architecture-guide-current { margin: 0; padding-inline-start: .5rem; border-inline-start: .25rem solid var(--accent); }
@@ -51,4 +88,69 @@ svg .system-edge.architecture-guide-edge {
   .architecture-resource-card, .architecture-resource-cluster { --architecture-resource-ink:CanvasText; }
   .architecture-resource-type-label, .architecture-cluster-heading { fill:CanvasText; }
   .architecture-cluster-surface { fill:Canvas; stroke:CanvasText; }
+}
+
+/* Selected route remains clear without suppressing independent keyboard focus. */
+svg .architecture-route-focused .flow-edge.system-edge:not(.architecture-guide-edge):not(:focus) { opacity: .16; }
+svg .architecture-route-focused .community-edge.system-edge:not(.architecture-guide-edge):not(:focus) { opacity: .03; }
+@media (forced-colors: active) {
+  svg .architecture-route-focused .system-edge:not(.architecture-guide-edge):not(:focus) {
+    stroke: GrayText; opacity: 1;
+  }
+}
+
+.architecture-map-findings { margin-block: .5rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.architecture-map-findings > summary { cursor: pointer; }
+.architecture-map-findings-body { margin-block-start: .4rem; }
+.architecture-map-findings-body > :is(p, ul) { margin-block: .35rem; }
+.architecture-map-findings-actions { display: flex; flex-wrap: wrap; gap: .4rem .7rem; align-items: center; }
+.architecture-map-findings-actions > button { white-space: normal; }
+.architecture-finding-badges a { cursor: pointer; }
+.architecture-finding-badges circle { fill: var(--atlas-card, Canvas); stroke: var(--atlas-text, CanvasText); stroke-width: 2px; }
+.architecture-finding-badges text { fill: var(--atlas-text, CanvasText); font-weight: 700; font-size: 12px; pointer-events: none; }
+.architecture-finding-badges a:focus circle { stroke: var(--accent, CanvasText); stroke-width: 4px; }
+@media (forced-colors: active) {
+  .architecture-finding-badges circle { fill: Canvas; stroke: LinkText; }
+  .architecture-finding-badges text { fill: LinkText; }
+  .architecture-finding-badges a:focus circle { stroke: Highlight; }
+}
+
+.architecture-saved-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.architecture-saved-actions input[type="file"] {
+  max-width: 100%;
+  min-width: 0;
+}
+#architecture-saved-dialog {
+  box-sizing: border-box;
+  width: min(65rem, calc(100vw - 1rem));
+  max-height: calc(100dvh - 1rem);
+  padding: clamp(.65rem, 2vw, 1.25rem);
+  border: 1px solid GrayText;
+  border-radius: .5rem;
+  color: CanvasText;
+  background: Canvas;
+  overflow-wrap: anywhere;
+}
+#architecture-saved-dialog header {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  margin-bottom: 1rem;
+}
+#architecture-saved-title {
+  margin: 0;
+  font-size: 1.25rem;
+}
+#architecture-saved-reader {
+  box-sizing: border-box;
+  width: 100%;
+  height: min(60dvh, 42rem);
+  border: 1px solid GrayText;
 }

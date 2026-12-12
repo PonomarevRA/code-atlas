@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "repo": "fastapi/fastapi",
+      "commit": "db70c3c1a3369c2a0ae26ceb92239abaf305e17b",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "fastapi/fastapi",
+      "paths": [
+        "docs_src/first_steps/tutorial001.py",
+        "docs_src/dependencies/tutorial001.py"
+      ]
+    },
+    {
+      "repo": "redis/redis-py",
+      "commit": "01f8fd28a205d9430fbac772b39228435165a41f",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "redis/redis-py",
+      "paths": [
+        "redis/client.py",
+        "redis/asyncio/client.py"
+      ]
+    },
+    {
+      "repo": "pika/pika",
+      "commit": "e2ccddc409848ceae4e21aa84a58e1c41d7ac53c",
+      "license": "BSD-3-Clause",
+      "license_path": "LICENSE",
+      "family": "pika/pika",
+      "paths": [
+        "examples/blocking_consume.py",
+        "examples/asynchronous_consumer_example.py"
+      ]
+    },
+    {
+      "repo": "minio/minio-py",
+      "commit": "5d3f09ccb5179b4102c00fe8bddb71564bb69e86",
+      "license": "Apache-2.0",
+      "license_path": "LICENSE",
+      "family": "minio/minio-py",
+      "paths": [
+        "examples/fput_object.py",
+        "examples/get_object.py"
+      ]
+    },
+    {
+      "repo": "expressjs/express",
+      "commit": "43fca52d28a422c8be48fd489cbd4f2d6152bab6",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "expressjs/express",
+      "paths": [
+        "examples/hello-world/index.js",
+        "examples/web-service/index.js"
+      ]
+    },
+    {
+      "repo": "tulios/kafkajs",
+      "commit": "55b0b416308b9e597a5a6b97b0a6fd6b846255dc",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "tulios/kafkajs",
+      "paths": [
+        "examples/consumer.js",
+        "examples/producer.js"
+      ]
+    },
+    {
+      "repo": "rabbitmq/rabbitmq-tutorials",
+      "commit": "a44fa3c3604bb154027bd7872cc07c6028ab738a",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "rabbitmq/rabbitmq-tutorials",
+      "paths": [
+        "dotnet/NewTask/NewTask.cs",
+        "dotnet/Worker/Worker.cs"
+      ]
+    }
+  ]
+}

@@ -3,6 +3,7 @@ Hash bounded resolver configuration without importing analyzed project code.
 """
 
 from hashlib import sha256
+from heapq import heapify, heappop, heappush
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ CONFIG_NAMES = {'.gitignore', '.graphifyignore', 'package.json', 'package-lock.j
 CONFIG_SUFFIXES = {'.csproj', '.fsproj', '.vbproj', '.sln', '.slnx', '.props', '.targets'}
 SKIP_DIRECTORIES = {'.git', 'node_modules', '.venv', 'venv', '__pycache__', 'vendor',
                     'obj', 'bin', 'dist', 'build', 'outputs', '.atlas'}
-MAX_CONFIG_FILES = 4096
+MAX_CONFIG_FILES = 8192
 MAX_CONFIG_BYTES = 64 * 1024 * 1024
 MAX_DIRECTORIES = 20000
 
@@ -58,15 +59,11 @@ def configuration_state(root):
                 pending.add(path)
         if len(pending) > MAX_CONFIG_FILES:
             raise RuntimeError('Resolver configuration file budget exceeded')
-    records, visited, total_bytes = [], set(), 0
-    while pending:
-        path = min(pending)
-        pending.remove(path)
-        if path in visited:
-            continue
-        visited.add(path)
-        if len(visited) > MAX_CONFIG_FILES:
-            raise RuntimeError('Resolver configuration file budget exceeded')
+    queue = list(pending)
+    heapify(queue)
+    records, total_bytes = [], 0
+    while queue:
+        path = heappop(queue)
         digest, content = sha256(), bytearray()
         with path.open('rb') as source:
             while True:
@@ -77,7 +74,7 @@ def configuration_state(root):
                 if total_bytes > MAX_CONFIG_BYTES:
                     raise RuntimeError('Resolver configuration byte budget exceeded')
                 digest.update(block)
-                if len(content) < 1024 * 1024:
+                if path.suffix.lower() == '.json' and len(content) < 1024 * 1024:
                     content.extend(block)
         records.append({'file': path.relative_to(root).as_posix(), 'sha256': digest.hexdigest()})
         if path.suffix.lower() != '.json' or path.stat().st_size > 1024 * 1024:
@@ -115,8 +112,11 @@ def configuration_state(root):
                 resolved = resolved / 'tsconfig.json'
             elif not resolved.suffix:
                 resolved = resolved.with_suffix('.json')
-            if resolved.is_file() and not resolved.is_symlink() and resolved not in visited:
+            if resolved.is_file() and not resolved.is_symlink() and resolved not in pending:
                 pending.add(resolved)
+                if len(pending) > MAX_CONFIG_FILES:
+                    raise RuntimeError('Resolver configuration file budget exceeded')
+                heappush(queue, resolved)
     records.sort(key=lambda item: item['file'])
     encoded = json.dumps(records, sort_keys=True, separators=(',', ':')).encode()
     return {'fingerprint': sha256(encoded).hexdigest(), 'files': records,

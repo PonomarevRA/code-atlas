@@ -35,6 +35,26 @@ def name_of(label: str) -> str:
     return str(label).split("(", 1)[0].rsplit(".", 1)[-1].split("<", 1)[0].lstrip("@")
 
 
+def _roslyn_position(declaration, source: bytes, name: str):
+    """Translate the identifier token from Tree-sitter bytes to Roslyn's one-based UTF-16 position."""
+    identifier = declaration.child_by_field_name("name")
+    if declaration.type == "field_declaration":
+        # A single declaration can own several fields, each at a different column.
+        for variable in declaration.named_children:
+            if variable.type != "variable_declaration":
+                continue
+            for item in variable.named_children:
+                token = item.child_by_field_name("name")
+                if item.type == "variable_declarator" and text(token, source) == name:
+                    identifier = token
+                    break
+    if identifier is None:
+        return None
+    row, column = identifier.start_point
+    prefix = source[identifier.start_byte - column:identifier.start_byte].decode("utf-8-sig" if row == 0 else "utf-8")
+    return row + 1, len(prefix.encode("utf-16-le")) // 2 + 1
+
+
 def type_parts(value: str) -> tuple[str, list[str], bool]:
     """Разбирает вложенные generic arguments без разделения запятых внутреннего типа."""
     value = re.sub(r"\s+", "", value).replace("global::", "").removesuffix("?")
@@ -85,15 +105,18 @@ class SourceModel:
         self.types, self.methods = [], []
         self.type_index = defaultdict(list)
         self.files = {}; self.bytes = 0; self.ast_nodes = 0; self.truncated = False; self.warnings = []
-        self.nodes_by_file = defaultdict(list)
+        files = source_files(graph)
+        self.truncated |= len(files) > MAX_FILES
+        selected = set(files[:MAX_FILES])
+        self.nodes_by_name = defaultdict(list)
         self.method_owners = defaultdict(set)
         for edge in graph.get("edges", []):
             if edge.get("relation") == "method": self.method_owners[edge.get("target")].add(edge.get("source"))
         for node in graph.get("nodes", []):
-            self.nodes_by_file[str(node.get("file") or node.get("source_file") or "")].append(node)
+            file = str(node.get("file") or node.get("source_file") or "")
+            if file in selected:
+                self.nodes_by_name[file, name_of(node.get("label", ""))].append(node)
         digest = hashlib.sha256()
-        files = source_files(graph)
-        self.truncated |= len(files) > MAX_FILES
         for file in files[:MAX_FILES]:
             try:
                 source_root, relative = _source_path(root, {"file": file})
@@ -125,11 +148,12 @@ class SourceModel:
             self.type_index[(definition["qualifiedName"], len(definition["typeParameters"]))].append(definition)
 
     def _raw_id(self, file, declaration, name, *, is_type=False, owner_id=None):
-        """Точное имя плюс строка внутри объявления исключают глобальные suffix-совпадения."""
+        """Use exact Roslyn token coordinates and retain line-range matching for legacy snapshots."""
         candidates = []
-        for node in self.nodes_by_file[file]:
+        position = None
+        for node in self.nodes_by_name.get((file, name.lstrip("@")), ()):
             label = str(node.get("label", ""))
-            if name_of(label) != name or label.endswith(".cs"):
+            if label.endswith(".cs"):
                 continue
             if is_type and (label.startswith(".") or "(" in label):
                 continue
@@ -139,8 +163,17 @@ class SourceModel:
             if line is None:
                 match = re.match(r"L(\d+)", str(node.get("source_location", "")))
                 line = int(match[1]) if match else None
-            if isinstance(line, int) and declaration.start_point.row + 1 <= line <= declaration.end_point.row + 1:
-                candidates.append(node["id"])
+            if not isinstance(line, int) or not declaration.start_point.row + 1 <= line <= declaration.end_point.row + 1:
+                continue
+            roslyn = (node.get("metadata") or {}).get("roslyn")
+            if roslyn is not None:
+                if node.get("kind") != declaration.type.removesuffix("_declaration"):
+                    continue
+                if position is None:
+                    position = _roslyn_position(declaration, self.files[file], name)
+                if position != (line, roslyn.get("column")):
+                    continue
+            candidates.append(node["id"])
         return candidates[0] if len(set(candidates)) == 1 else None
 
     def _collect(self, file, source, ast):

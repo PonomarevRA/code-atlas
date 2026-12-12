@@ -43,13 +43,13 @@ def _custom_build(store, identifier, languages, names=(), suffixes=()):
     _enable(store, identifier)
 
 
-def test_gradle_has_independent_activation_and_language_mods_keep_only_maven(tmp_path):
+def test_gradle_activation_is_independent_of_maven_and_java_module_manifests(tmp_path):
     store = _store(tmp_path)
     _enable(store, 'language-java')
     language_only = active_analysis_rules(store)
     assert language_only['buildRules'] == []
     java = language_only['projectRules'][0]
-    assert java['manifestNames'] == ['pom.xml']
+    assert java['manifestNames'] == ['pom.xml', 'module-info.java']
     _enable(store, 'build-gradle')
     active = active_analysis_rules(store)
     build, = active['buildRules']

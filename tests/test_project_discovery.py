@@ -172,3 +172,76 @@ def test_posix_directory_replacement_cannot_redirect_marker_enumeration(tmp_path
         source.symlink_to(outside, target_is_directory=True)
         with os.scandir(descriptor) as listing:
             assert {entry.name for entry in listing} == {'pom.xml'}
+
+
+def _mixed_package_boundary(tmp_path):
+    """Capture two real provider claims while leaving Python and JavaScript mods absent."""
+    (tmp_path / 'package.json').write_text('{}')
+    (tmp_path / 'pyproject.toml').write_text('[project]\nname="example"')
+    rules = []
+    for language, extension in [('typescript', '.ts'), ('html', '.html')]:
+        rules.append({'id': language + '-projects', 'language': language,
+                      'extensions': [extension], 'manifestNames': ['package.json'],
+                      'manifestSuffixes': [], 'logicalFolders': True,
+                      'modId': 'language-' + language, 'modFingerprint': 'a' * 64})
+    nodes = [{'id': 'package', 'file': 'package.json'}, {'id': 'python', 'file': 'pyproject.toml'},
+             {'id': 'typed', 'file': 'app.ts'}, {'id': 'html', 'file': 'index.html'},
+             {'id': 'js', 'file': 'run.js'}, {'id': 'py', 'file': 'run.py'}]
+    return capture_project_scopes({'nodes': nodes, 'edges': []}, tmp_path, {'projectRules': rules})
+
+
+def test_complete_boundary_proof_refines_physical_paths_without_resolving_providers(tmp_path):
+    """A complete saved candidate set supports path hypotheses while both SDK claims stay ambiguous."""
+    graph = _mixed_package_boundary(tmp_path)
+    before = deepcopy(graph)
+    facts = graph['nodes'][2]['codeProjectFacts']
+    proof = facts['boundaryEvidence']
+    assert proof['complete'] is True and proof['truncated'] is False
+    assert {claim['modId'] for claim in proof['claims']} == {'language-html', 'language-typescript'}
+    assert {marker['path'] for marker in proof['manifests']} == {'package.json', 'pyproject.toml'}
+    assign_code_projects(graph['nodes'])
+    nodes = {node['id']: node for node in graph['nodes']}
+    assert nodes['js']['codeProjectId'] == nodes['package']['codeProjectId']
+    assert nodes['py']['codeProjectId'] == nodes['python']['codeProjectId']
+    assert facts['boundaryStatus'] == 'ambiguous-build-providers'
+    assert nodes['typed']['codeProjectFacts'] == before['nodes'][2]['codeProjectFacts']
+    assert 'codeProjectFacts' not in nodes['js'] and 'codeProjectFacts' not in nodes['py']
+    assert nodes['js']['codeProjectAssignment']['boundaryRefinement'] == {
+        'basis': 'typed-physical-manifest-only', 'providerAmbiguityResolved': False,
+        'evidenceFingerprint': proof['fingerprint']}
+
+
+@pytest.mark.parametrize('change', ['opaque', 'incomplete', 'truncated', 'missing-marker', 'bad-hash', 'bad-provider'])
+def test_boundary_proof_must_be_complete_and_consistent_before_navigation_refinement(tmp_path, change):
+    """Missing evidence, exhausted budgets and malformed provenance cannot weaken an explicit block."""
+    graph = _mixed_package_boundary(tmp_path)
+    for node in graph['nodes']:
+        facts = node.get('codeProjectFacts')
+        if not facts:
+            continue
+        proof = facts['boundaryEvidence']
+        if change == 'opaque':
+            facts.pop('boundaryEvidence')
+        elif change == 'incomplete':
+            proof['complete'] = False
+        elif change == 'truncated':
+            proof['truncated'] = True
+        elif change == 'missing-marker':
+            proof['manifests'].pop()
+        elif change == 'bad-hash':
+            proof['fingerprint'] = 'f' * 64
+        else:
+            proof['claims'][0]['modFingerprint'] = 'invalid'
+    assign_code_projects(graph['nodes'])
+    assert all(node['codeProjectId'] == UNASSIGNED_PROJECT for node in graph['nodes'] if node['id'] in {'js', 'py'})
+
+
+def test_boundary_proof_budget_exhaustion_remains_explicit(tmp_path, monkeypatch):
+    """A truncated candidate list is never presented as a complete disambiguation proof."""
+    from atlas import project_discovery
+    monkeypatch.setattr(project_discovery, 'MAX_BOUNDARY_CLAIMS', 1)
+    graph = _mixed_package_boundary(tmp_path)
+    evidence = graph['nodes'][2]['codeProjectFacts']['boundaryEvidence']
+    assert evidence['truncated'] is True and evidence['complete'] is False
+    assign_code_projects(graph['nodes'])
+    assert graph['nodes'][4]['codeProjectId'] == UNASSIGNED_PROJECT

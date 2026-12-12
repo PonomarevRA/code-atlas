@@ -52,7 +52,9 @@ export function architectureGuideChoices(plan, steps) {
 }
 
 /** Render a bounded, keyboard-accessible walk through the user's choice of evidence. */
-export function mountArchitectureGuide(plan, { revealEdge, openSource, canOpenSource }) {
+export function mountArchitectureGuide(plan, {
+  revealEdge, openSource, canOpenSource, initialSteps = null, onChange = () => {},
+}) {
   const root = el('section', undefined, 'architecture-guide');
   root.setAttribute('aria-label', 'Пошаговый разбор связей');
   const heading = el('h3', 'Пошаговый разбор связей');
@@ -60,7 +62,7 @@ export function mountArchitectureGuide(plan, { revealEdge, openSource, canOpenSo
   const announcement = el('p', undefined, 'small muted');
   announcement.setAttribute('role', 'status');
   root.append(heading, el('p', 'Связи из исходников. Порядок исполнения определяется во время работы системы.', 'small muted'), announcement, content);
-  const steps = plan.startingEdges.length === 1 ? [plan.startingEdges[0]] : [];
+  const steps = initialSteps ? [...initialSteps] : plan.startingEdges.length === 1 ? [plan.startingEdges[0]] : [];
 
   /** Compose one connection label from the canonical endpoints. */
   function label(edge) {
@@ -70,6 +72,7 @@ export function mountArchitectureGuide(plan, { revealEdge, openSource, canOpenSo
   /** Render one step and its source references before listing any outgoing alternatives. */
   function render(focus = false) {
     const edge = steps.at(-1);
+    onChange([...steps]);
     content.replaceChildren();
     announcement.textContent = edge ? `Шаг ${steps.length} · снимок карты ${plan.snapshotId}` : 'Выберите первое свидетельство.';
     if (edge) {
@@ -84,7 +87,7 @@ export function mountArchitectureGuide(plan, { revealEdge, openSource, canOpenSo
         if (snapshotId && canOpenSource(evidence, snapshotId)) {
           const link = el('button', `Открыть ${caption}`);
           link.type = 'button';
-          link.addEventListener('click', () => openSource(evidence, snapshotId));
+          link.addEventListener('click', () => openSource(evidence, snapshotId, {edge, relation:label(edge), trigger:link}));
           row.append(link);
         } else {
           row.append(el('span', caption));

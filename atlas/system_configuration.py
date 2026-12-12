@@ -7,6 +7,23 @@ import re
 from urllib.parse import urlsplit
 
 
+def json_configuration(text: str) -> tuple[dict, str]:
+    """Parse appsettings JSONC while preserving evidence lines and string contents.
+
+    Comments and trailing commas are blanked, never evaluated. Invalid JSON and
+    non-object roots raise ValueError so callers can report one failed file.
+    """
+    tokens = r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?\*/'
+    cleaned = re.sub(tokens, lambda match: match[0] if match[0].startswith('"') else
+                     ''.join('\n' if char == '\n' else ' ' for char in match[0]), text)
+    cleaned = re.sub(r'"(?:\\.|[^"\\])*"|,(?=\s*[}\]])',
+                     lambda match: ' ' if match[0] == ',' else match[0], cleaned)
+    document = json.loads(cleaned)
+    if not isinstance(document, dict):
+        raise ValueError('Configuration must be an object')
+    return document, cleaned
+
+
 def logical_name(value, fallback: str = "configuration") -> str:
     """Допускает короткое логическое имя, исключая URI, пары ключ=значение и пути."""
     text = str(value or "")

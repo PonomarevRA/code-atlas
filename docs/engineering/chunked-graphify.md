@@ -25,6 +25,35 @@ honor Graphify's cache-bypass policy and may be extracted again in the global pa
 The report distinguishes actual file-extractor calls from AST parse counts and
 records extraction/global phase durations.
 
+## Time limits
+
+The adapter watches a private checkpoint file for each chunked invocation.
+Every five seconds it checks for a later phase or a higher completed count in
+the current phase. The worker reports the plan, completed batches, global cache
+reads and file extractions, completed global resolution and CLI export. It
+writes only stage names and counts. Repeated messages, log output and malformed
+checkpoints cannot keep a stalled worker alive.
+
+The adapter terminates the worker after 600 seconds without progress or two
+hours overall. A single slow batch, global resolution or export can still hit
+the idle limit. The monolithic comparison mode retains its 600-second total
+limit. Only normal worker completion and validated output can publish a map.
+
+## Large snapshots
+
+The file-owner format remains the default. Above 500,000 combined rows or a
+16 MiB header, Atlas stores ordered pages in `atlas-snapshot-pages-v1`. The
+same checksummed object store holds up to 1,024 rows per page and header
+fragments. Metadata-only integration queries use a small separate projection.
+The aggregate limit is 3 GiB with at most two million rows per collection.
+Each object keeps its 16 MiB limit. Older Atlas builds need an updated reader
+before opening this format. Full reads still materialize the graph in memory.
+
+The SQLite preview streams links directly into its index. The project and
+group directory has a 16 MiB limit. Individual detail pages retain the
+1 MiB limit. See [the Runtime experiment](dotnet-runtime-pilot.md) for
+measurements, coverage gaps and the Roslyn pipeline.
+
 ## Reuse between builds
 
 `_provider-cache/atlas-provider-cache-v2/` beside snapshot output directories holds

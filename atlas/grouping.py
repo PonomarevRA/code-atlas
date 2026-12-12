@@ -11,7 +11,7 @@ from .grouping_providers import DEFAULT_ALGORITHM, get_provider
 from .project_scopes import assign_code_projects
 
 
-GROUPING_VERSION = "providers-v3"
+GROUPING_VERSION = "providers-v4"
 _SEED = 42
 _STRUCTURAL_RELATIONS = {"contains", "defines", "method", "case_of"}
 

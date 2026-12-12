@@ -23,6 +23,21 @@
   </section>
   <div id="review-result" hidden>
     <p id="review-title" class="review-title"></p>
+    <section id="review-architecture" hidden aria-labelledby="review-architecture-title">
+      <h2 id="review-architecture-title">Архитектура до и после</h2>
+      <div data-architecture-revisions></div>
+      <div class="review-architecture-modes" data-architecture-modes hidden role="group" aria-label="Версия архитектуры">
+        <button type="button" data-mode="before">До</button>
+        <button type="button" data-mode="changes">Изменения</button>
+        <button type="button" data-mode="after">После</button>
+      </div>
+      <button type="button" data-architecture-download hidden>Скачать HTML</button>
+      <p class="muted" data-architecture-status role="status"></p>
+      <div class="review-architecture-viewport" tabindex="0" aria-label="Карта архитектуры" role="region" hidden>
+        <div class="review-architecture-canvas" data-architecture-canvas></div>
+      </div>
+      <ul class="review-list" data-architecture-evidence aria-label="Связи и источники"></ul>
+    </section>
     <section id="review-map" hidden aria-labelledby="review-map-title">
       <h2 id="review-map-title">Карта изменённого кода</h2>
       <p id="review-map-scope" class="muted"></p>

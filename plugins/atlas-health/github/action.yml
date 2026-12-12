@@ -1,5 +1,10 @@
 name: Atlas Health
 description: Advisory code-health findings for the Git diff of a pull request
+inputs:
+  min-score-drop:
+    description: Minimum drop in paired readability or documentation points (1 to 100)
+    required: false
+    default: '5'
 outputs:
   report-directory:
     description: Absolute runner path to the generated Atlas Health reports
@@ -10,6 +15,7 @@ runs:
     - id: scan
       shell: bash
       env:
+        ATLAS_HEALTH_MIN_SCORE_DROP: ${{ inputs.min-score-drop }}
         ATLAS_ACTION_DIR: ${{ github.action_path }}
         ATLAS_BASE_TIP: ${{ github.event.pull_request.base.sha }}
         ATLAS_HEAD: ${{ github.event.pull_request.head.sha }}

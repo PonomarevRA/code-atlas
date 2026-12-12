@@ -43,10 +43,10 @@ const controller=new SystemArchitectureView({state,view,controls:()=>{controls++
 const load=controller.load();
 assert.equal(requests[0].url,'/api/projects/repository/system-architecture');
 assert.equal(requests[0].options.method,'POST');
-assert.deepEqual(JSON.parse(requests[0].options.body),{snapshotId:'s',relatedProjectIds:[],visitedNodeIds:[]});
+assert.deepEqual(JSON.parse(requests[0].options.body),{snapshotId:'s',relatedProjectIds:[],visitedNodeIds:[],discovery:'configuration'});
 requests[0].resolve({ok:true,json:async()=>data});await load;
 assert.ok(renders.at(-1)[0].every(node=>node.system===true));
-assert.deepEqual(controller.projection.nodes.map(node=>node.id),['p1','p2']);
+assert.deepEqual(controller.projection.nodes.map(node=>node.id),['p1','p2','http']);
 controller.select('p1');controller.select('http');assert.equal(state.selected,null);assert.equal(state.expandedId,null);assert.equal(controls,2);
 assert.ok(!element('selection').children.some(node=>node.textContent==='Открыть код проекта'));
 controller.select('p1');element('selection').children.find(node=>node.textContent==='Открыть код проекта').listeners.click();assert.deepEqual(opened,['p1']);
@@ -195,3 +195,35 @@ state.graph.metadata.snapshotId='other';controller.reset();
 oldRequest.resolve({ok:true,json:async()=>enriched});await staleRefresh;
 assert.equal(controller.data,null);assert.equal(oldRequest.options.signal.aborted,true);
 console.log('Retained scene pending/error/retry, visible feedback, searched canonical export and block labels PASS');
+
+// A real two-phase response commits the early overview; path navigation owns all later painting.
+state.graph.metadata.snapshotId='progressive';element('view-mode').value='system';controller.reset();
+const progressiveData={...data,snapshotId:'progressive',discovery:{codePending:true,phase:'configuration'}};
+const progressive=controller.load(),configurationRequest=requests.at(-1);
+configurationRequest.resolve({ok:true,json:async()=>progressiveData});
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(controller.status,'loading');
+assert.ok(controller.projection.nodes.some(node=>node.id==='http'),'configured HTTP visible before code scan finishes');
+const codeRequest=requests.at(-1);
+assert.equal(JSON.parse(codeRequest.options.body).discovery,'full');
+const earlyData=controller.data,rendersBeforePath=renders.length;
+element('view-mode').value='code';controller.cancelPending();
+codeRequest.resolve({ok:true,json:async()=>({...progressiveData,discovery:{codePending:false,phase:'full'}})});
+await progressive;
+assert.equal(codeRequest.options.signal.aborted,true);
+assert.equal(controller.data,earlyData);assert.equal(renders.length,rendersBeforePath);
+console.log('Progressive configuration/full load and path ownership PASS');
+
+// Ready means analysis ended, not that deployment/code coverage was complete.
+element('view-mode').value='system';
+const partial={...progressiveData,coverage:{readFiles:1,candidateFiles:1},exploration:{limited:true},
+ discovery:{phase:'full',codePending:false,perRepository:[{repositoryId:'repository',limited:true,omittedFactCount:7,
+ deployment:{readFiles:2,candidateFiles:3,parseErrors:1,complete:false,errors:[{file:'values-bad.yaml',code:'INVALID_YAML'}]},
+ code:{readFiles:4,candidateFiles:4,complete:true}}]}};
+controller.session.accept(partial);controller.data=partial;controller.status='ready';controller.render(false);
+const allText=node=>[node.textContent||'',...(node.children||[]).map(allText)].join(' ');
+assert.match(allText(element('system-coverage')),/карта частичная/);
+assert.match(allText(element('system-coverage')),/values-bad.yaml: INVALID_YAML/);
+assert.match(allText(element('system-coverage')),/Не показано фактов из-за лимита: 7/);
+assert.match(element('visible-count').textContent,/карта частичная/);
+console.log('Global discovery failures and omitted facts remain visible in ready UI PASS');

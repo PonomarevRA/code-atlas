@@ -6,4 +6,5 @@ include:
     file: /templates/atlas-health.yml
     inputs:
       stage: test
+      min-score-drop: '5'
       atlas-sha: REPLACE_WITH_ATLAS_COMMIT_SHA

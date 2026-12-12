@@ -7,7 +7,7 @@ import subprocess
 from threading import Event, Thread
 import time
 
-from .semantic_process import SemanticProcessError, _stop_process
+from .semantic_process import SemanticProcessError, _stop_process, analyzer_environment
 
 MAX_MESSAGE_BYTES = 1024 * 1024
 MAX_SESSION_BYTES = 8 * 1024 * 1024
@@ -35,10 +35,7 @@ class LspSession:
         self.children = {}
         self.writer = None
         self.closed = False
-        env = dict(os.environ if environment is None else environment)
-        for key in ('PYTHONPATH', 'PYTHONSTARTUP', 'NODE_OPTIONS', 'JAVA_TOOL_OPTIONS',
-                    '_JAVA_OPTIONS', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'CLIENT_PORT', 'CLIENT_HOST'):
-            env.pop(key, None)
+        env = analyzer_environment(environment)
         env.update({'GOTOOLCHAIN': 'local', 'GOPROXY': 'off', 'GOSUMDB': 'off',
                     'GOPACKAGESDRIVER': 'off', 'CGO_ENABLED': '0',
                     'DOTNET_SKIP_FIRST_TIME_EXPERIENCE': '1', 'NO_COLOR': '1'})

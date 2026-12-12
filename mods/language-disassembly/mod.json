@@ -1,0 +1,40 @@
+{
+  "apiVersion": 1,
+  "id": "language-disassembly",
+  "name": "Disassembly: GNU x86 text",
+  "version": "1.0.0",
+  "description": "Read captured GNU x86 objdump listings as functions, basic blocks and literal references; no binaries or execution.",
+  "autoActivate": {
+    "extensions": [
+      ".disasm",
+      ".objdump"
+    ]
+  },
+  "analysis": {
+    "apiVersion": 1,
+    "documentProviders": [
+      {
+        "id": "disassembly",
+        "strategy": "document-disassembly-v1",
+        "extensions": [
+          ".disasm",
+          ".objdump"
+        ],
+        "options": {
+          "maxInputBytes": 5242880,
+          "maxNodes": 100000
+        }
+      }
+    ]
+  },
+  "wiki": {
+    "section": "Explore-Code",
+    "pages": [
+      {
+        "id": "overview",
+        "title": "Дизассемблированный код: текстовый пилот",
+        "path": "wiki/Overview.md"
+      }
+    ]
+  }
+}

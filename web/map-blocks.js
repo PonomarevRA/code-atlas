@@ -9,6 +9,9 @@ import { capturePathTransition, animatePathTransition } from './path-transition.
 import { InlineMethodFacts, inlineMethodBody } from './inline-method-body.js';
 import { appendNodeActions } from './node-actions.js';
 import { renderHtmlPreview } from './html-preview.js';
+import { isFolderMember, normalizedSourcePath } from './folder-overview.js';
+import { codeBlockSummary } from './code-block-summary.js';
+import { summaryViewport } from './summary-viewport.js';
 
 /** AST callable_class описывает тип, а точка входа пути должна быть реальным методом. */
 export function executableBlock(node) {
@@ -28,7 +31,9 @@ export function blockMembers(block, nodes, communityId) {
   if (!block) return [];
   if (block.kind === 'raw') return nodes.filter(node => node.id === block.rawId);
   if (block.kind === 'project') return nodes.filter(node => codeProjectId(node) === String(block.projectId));
-  if (block.kind === 'file') return nodes.filter(node => codeProjectId(node) === String(block.projectId) && (node.file || null) === (block.file || null));
+  if (block.kind === 'folder') return nodes.filter(node => isFolderMember(node, { projectId: block.projectId, directory: block.file }));
+  if (block.kind === 'file') return nodes.filter(node => codeProjectId(node) === String(block.projectId)
+    && normalizedSourcePath(node.file || node.source_file) === normalizedSourcePath(block.file));
   if (block.groupId) return nodes.filter(node => String(node.community ?? 'ungrouped') === block.groupId
     && (!block.projectScoped || codeProjectId(node) === String(block.projectId)));
   return nodes.filter(node => communityId(node) === block.id);
@@ -70,9 +75,9 @@ export function createMapBlocks({ state, view, filteredNodes, communityId, selec
   function roots(items, overview, nodes) {
     return items.map(node => {
       if (!overview) return { id: node.id, rawId: node.id, kind: 'raw', label: node.label, node, memberIds: [node.id] };
-      const kind = node.architectureLevel === 'projects' ? 'project' : node.architectureLevel === 'files' ? 'file' : 'community';
+      const kind = node.isDirectory ? 'folder' : node.architectureLevel === 'projects' ? 'project' : node.architectureLevel === 'files' ? 'file' : 'community';
       const block = { id: String(node.id), kind, label: node.label, node, projectId: node.targetProjectId ?? node.codeProjectId,
-        file: node.targetFile ?? null, groupId: kind === 'community' ? String(node.originalCommunityId ?? node.id) : null,
+        file: node.targetFolder ?? node.targetFile ?? null, groupId: kind === 'community' ? String(node.originalCommunityId ?? node.id) : null,
         projectScoped: kind === 'community' && node.originalCommunityId != null };
       block.memberIds = blockMembers(block, nodes, communityId).map(item => item.id);
       return block;
@@ -91,7 +96,16 @@ export function createMapBlocks({ state, view, filteredNodes, communityId, selec
       bodyCache.clear(); bodyCacheKey = null;
     }
     const nodes = filteredNodes(false);
-    const scene = buildInlineHierarchy(state.graph, { roots: roots(items, overview, nodes), rawNodes: nodes,
+    const rootItems = roots(items, overview, nodes);
+    // Folder summaries are a bounded navigation surface. Enter a file before
+    // expanding methods; never reinterpret a folder as a synthetic raw symbol.
+    if (items.length && items.every(item => item.groupSummary?.navigation === 'files')) {
+      byId = new Map(rootItems.map(item => [item.id, { ...item, enter: item, totalMembers: item.memberIds.length, totalChildren: 0 }]));
+      state.inlineScene = null;
+      view.inlineSceneActive = false;
+      return false;
+    }
+    const scene = buildInlineHierarchy(state.graph, { roots: rootItems, rawNodes: nodes,
       expandedIds: state.inlineExpanded, maxItems: 320, relation: $('relation').value,
       preset: $('view-mode').value === 'architecture' ? $('architecture-preset').value : 'all' });
     const cacheKey = JSON.stringify([state.graph.metadata?.snapshotId, state.algorithm, facts.revision, [...state.inlineExpanded].sort()]);
@@ -141,7 +155,9 @@ export function createMapBlocks({ state, view, filteredNodes, communityId, selec
     const callables = members.filter(executableBlock);
     const heading = el('h2', item.label);
     const summary = item.node?.groupSummary;
-    const information = el('p', summary
+    const blockSummary = codeBlockSummary(item.node);
+    const information = el('p', blockSummary
+      ? `${blockSummary.kindLabel}. ${blockSummary.countLine}. ${blockSummary.details.join('. ')}. Состав получен из сохранённых путей; это не описание бизнес-роли.` : summary
       ? `${summary.files} файлов · ${item.totalMembers} символов. Кнопка в карточке открывает ${summary.scope === 'project' ? 'группы проекта' : 'символы группы'}. Линии показывают зависимости, не порядок выполнения.`
       : `${item.totalMembers} символов · ${item.totalChildren} внутренних блоков. Круг «+» раскрывает здесь, стрелка открывает отдельный уровень.`, 'muted');
     const button = el('button', 'Изолировать исходящую цепочку');
@@ -152,7 +168,7 @@ export function createMapBlocks({ state, view, filteredNodes, communityId, selec
       renderHtmlPreview(panel, html, {projectId: state.project?.id, snapshotId: state.graph.metadata?.snapshotId});
     }
     if (summary) {
-      const open = el('button', summary.scope === 'project' ? 'Открыть группы проекта' : 'Открыть символы группы');
+      const open = el('button', blockSummary ? blockSummary.enterText.replace(' →', '') : summary.scope === 'project' ? 'Открыть группы проекта' : 'Открыть символы группы');
       open.addEventListener('click', () => enter(item.id)); panel.append(open);
     }
     if (!callables.length) { panel.append(el('p', 'В этом блоке нет методов для точки входа.', 'muted')); return; }
@@ -188,9 +204,9 @@ export function createMapBlocks({ state, view, filteredNodes, communityId, selec
   function enter(id) {
     const item = byId.get(id), target = item?.enter;
     if (!target) return;
-    if (item.node?.groupSummary?.scope === 'project' && openGroupProject) { openGroupProject(String(item.projectId)); return; }
+    if (item.node?.groupSummary?.scope === 'project' && item.node.groupSummary.navigation !== 'files' && openGroupProject) { openGroupProject(String(item.projectId)); return; }
     checkpoint();
-    if (target.kind === 'project' || target.kind === 'file') navigate({ level: target.kind === 'project' ? 'files' : 'symbols', projectId: String(target.projectId ?? '__unassigned__'), file: target.file ?? null, page: 0 });
+    if (target.kind === 'project' || target.kind === 'file' || target.kind === 'folder') navigate({ level: target.kind === 'file' ? 'symbols' : 'files', projectId: String(target.projectId ?? '__unassigned__'), file: target.file ?? null, page: 0 });
     else if (target.kind === 'community') { reset(); openCommunity(target.groupId); }
     else if (implementationBlock(state.nodes.get(target.rawId))) analyzePath(target.rawId);
     else {
@@ -237,12 +253,14 @@ export function createMapBlocks({ state, view, filteredNodes, communityId, selec
     const item = byId.get(id); if (!item) return;
     const annotation = item.node?.kind === 'attribute';
     const summary = item.node?.groupSummary;
+    const blockSummary = codeBlockSummary(item.node);
     appendNodeActions(group, { id, label: item.label, enter: annotation ? null : () => enter(id),
-      enterLabel: summary ? `Открыть ${summary.scope === 'project' ? 'группы проекта' : 'символы группы'}: ${item.label}` : implementationBlock(item.node) ? `Просмотреть реализацию: ${item.label}` : `Войти в блок: ${item.label}`,
+      enterLabel: blockSummary ? `${blockSummary.enterText}: ${item.label}` : summary ? `Открыть ${summary.scope === 'project' ? 'группы проекта' : 'символы группы'}: ${item.label}` : implementationBlock(item.node) ? `Просмотреть реализацию: ${item.label}` : `Войти в блок: ${item.label}`,
       onToggle: !summary && (item.totalChildren || implementationBlock(item.node)) ? () => toggle(id) : null, expanded: item.expanded,
       x: bounds.right - 48, y: bounds.top + 16,
       reading: view.codeReading || annotation || summary ? { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height, compact: annotation,
-        enterText: summary ? summary.scope === 'project' ? 'Группы →' : 'Символы →' : item.rawId ? 'Схема →' : 'Внутрь →', sourceId: item.rawId,
+        textScale: summary ? summaryViewport(view).textScale : 1,
+        enterText: blockSummary ? blockSummary.enterText : summary ? summary.scope === 'project' ? 'Группы →' : 'Символы →' : item.rawId ? 'Схема →' : 'Внутрь →', sourceId: item.rawId,
         source: item.rawId && item.node?.file ? id => view.onPathSource?.(id, item.node.line) : null } : null });
   }
   /** Смена области сбрасывает локальную иерархию; история восстанавливает её отдельно. */

@@ -1,5 +1,6 @@
 """Неизменяемые виды графа: исходные факты отдельно от заметок, написанных агентом."""
 
+from bisect import insort
 from collections import deque
 from copy import deepcopy
 from .analysis_diagnostics import diagnostic_summary
@@ -16,6 +17,7 @@ from .agent_view_layout import build_layout, node_color, project_color
 from .project_scopes import assign_code_projects
 from .node_comments import COMMENT_FIELDS
 from .member_preview import member_preview
+from .search_relevance import caption_matches, match_priority, route_hint
 from .analysis_facts import matches_analysis_facts, analysis_context
 
 
@@ -28,9 +30,9 @@ class AgentViewError(RuntimeError):
 
 
 def search_nodes(graph: dict, query: str, limit: int = 120, exclude_kinds: list[str] | None = None,
-                 exclude_ids: set[str] | None = None, load_fact_index=None) -> dict:
+                 exclude_ids: set[str] | None = None, load_fact_index=None, *, include_hints=True) -> dict:
     """
-    Return a stable ID-sorted page matching the folded query, after kind/ID exclusions.
+    Return the most relevant matches after exclusions, using stable ID ties.
 
     The optional loader returns fact rows aligned with this immutable graph, or
     None for the original bounded traversal. Only selected previews are copied;
@@ -43,6 +45,7 @@ def search_nodes(graph: dict, query: str, limit: int = 120, exclude_kinds: list[
         exclude_kinds: Необязательные типы, исключаемые до поиска.
         exclude_ids: Необязательные raw-ID, исключаемые до поиска.
         load_fact_index: Ленивый загрузчик индекса текущего графа либо None.
+        include_hints: Include explicitly marked route candidates for matching controls.
     Returns:
         Страница с явными счётчиками полноты и диагностическими фактами.
     """
@@ -50,7 +53,9 @@ def search_nodes(graph: dict, query: str, limit: int = 120, exclude_kinds: list[
     excluded_node_ids = exclude_ids or set()
     needle = query.strip().casefold()
     encoded_needle = needle.encode("utf-8", "surrogatepass")
+    captions, aliases = caption_matches(graph, needle, excluded, excluded_node_ids)
     matches = []
+    total = 0
     facts, index_loaded = None, False
     for index, node in enumerate(graph.get("nodes", [])):
         if node["id"] in excluded_node_ids or str(node.get("kind", "")).casefold() in excluded:
@@ -62,14 +67,31 @@ def search_nodes(graph: dict, query: str, limit: int = 120, exclude_kinds: list[
                 facts = load_fact_index()
                 index_loaded = True
             matched = encoded_needle in facts[index] if facts is not None else matches_analysis_facts(node, needle)
-        if matched:
-            matches.append(node)
-    # Sorting only matches keeps the same stable ID order without copying every nonmatching node.
-    matches.sort(key=lambda node: node["id"])
-    return {**diagnostic_summary(graph), "nodes": [{**{key: node.get(key) for key in ("id", "label", "kind", "file", "line")},
-                       **({'analysisIssue': deepcopy(node['analysisIssue'])} if node.get('analysisIssue') else {}),
-                       **{key: deepcopy(node[key]) for key in COMMENT_FIELDS if key in node}, **member_preview(node)} for node in matches[:limit]],
-            "total": len(matches), "truncated": len(matches) > limit, "snapshotId": graph.get("metadata", {}).get("snapshotId"),
+        hint = route_hint(node, aliases) if include_hints and aliases and not matched else None
+        if not (matched or hint or node['id'] in captions):
+            continue
+        total += 1
+        # The unique input position keeps duplicate raw IDs stable without comparing dicts.
+        priority, reason = match_priority(node, needle, captions, hint)
+        if limit and (len(matches) < limit or (priority, node['id']) < matches[-1][:2]):
+            insort(matches, (priority, node['id'], index, reason, hint))
+            if len(matches) > limit:
+                matches.pop()
+    previews = []
+    for _, _, index, reason, hint in matches:
+        node = graph['nodes'][index]
+        preview = {key: node.get(key) for key in ('id', 'label', 'kind', 'file', 'line')}
+        if needle:
+            preview['matchReason'] = reason
+        if hint:
+            preview.update(hint)
+        if node.get('analysisIssue'):
+            preview['analysisIssue'] = deepcopy(node['analysisIssue'])
+        preview.update({key: deepcopy(node[key]) for key in COMMENT_FIELDS if key in node})
+        preview.update(member_preview(node))
+        previews.append(preview)
+    return {**diagnostic_summary(graph), "nodes": previews, "total": total,
+            "truncated": total > limit, "snapshotId": graph.get("metadata", {}).get("snapshotId"),
             "analysisContext": analysis_context(graph)}
 
 
@@ -85,7 +107,7 @@ def _selection(graph: dict, request: dict) -> tuple[list[str], dict]:
         if node_id not in by_id or node_id in excluded_ids or str(by_id[node_id].get("kind", "")).casefold() in excluded:
             raise AgentViewError("Явно выбранный узел отсутствует в снимке или исключён фильтром.")
     search = request.get("search") or ""
-    found = search_nodes(graph, search, 120, list(excluded), excluded_ids) if search.strip() else {"nodes": [], "truncated": False}
+    found = search_nodes(graph, search, 120, list(excluded), excluded_ids, include_hints=False) if search.strip() else {"nodes": [], "truncated": False}
     for node in found["nodes"]:
         if node["id"] not in seeds and node["id"] not in excluded_ids:
             seeds.append(node["id"])

@@ -29,9 +29,10 @@ def test_interface_edges_are_published_and_failed_enrichment_preserves_snapshot(
     monkeypatch.setattr(store, "enrich_graph", local_grouping)
     monkeypatch.setattr("atlas.graphistry_provider._run_worker", unexpected_grouping_worker)
 
-    def resolved_graph(graph, root):
+    def resolved_graph(graph, root, *, dotnet_projects=None):
         """Подменяет анализ типов, чтобы проверить отдельно атомарный контракт хранилища."""
         assert root == source_project
+        assert not dotnet_projects  # The fixture has a loose C# file and no project manifest.
         result = deepcopy(graph)
         result["nodes"].append({"id": "implementation", "label": "Run()", "kind": "symbol", "file": "Calculator.cs"})
         result["edges"].append({"source": "first", "target": "implementation", "relation": "dispatches_to",
@@ -43,7 +44,7 @@ def test_interface_edges_are_published_and_failed_enrichment_preserves_snapshot(
     app = create_app(tmp_path / "state")
     with TestClient(app, base_url="http://127.0.0.1:8765") as client:
         project_id, job = add_project(client, source_project)
-        assert job["status"] == "completed"
+        assert job["status"] == "completed", job.get("error")
         # A successful publication schedules a legitimate health overlay. Compare
         # graph responses only after that derivative has settled, as in test_jobs.
         deadline = time.monotonic() + 8
@@ -67,7 +68,7 @@ def test_interface_edges_are_published_and_failed_enrichment_preserves_snapshot(
         raw_bytes = raw_path.read_bytes()
         assert json.loads(raw_bytes)["edges"] == []
 
-        def failed_resolution(*args):
+        def failed_resolution(graph, root, *, dotnet_projects=None):
             """Воспроизводит ошибку нового анализатора при повторной сборке."""
             raise RuntimeError("interface fixture failure")
 
@@ -75,5 +76,10 @@ def test_interface_edges_are_published_and_failed_enrichment_preserves_snapshot(
         response = client.post(f"/api/projects/{project_id}/rebuild", json={})
         failed = wait_for_job(client, response.json()["job"]["id"])
         assert failed["status"] == "failed"
-        assert client.get(f"/api/projects/{project_id}/graph").json() == graph
+        assert "interface fixture failure" in failed["error"]
+        after = client.get(f"/api/projects/{project_id}/graph").json()
+        # The independently scheduled semantic probe may publish its status without changing the graph.
+        for response_graph in (after, graph):
+            response_graph["metadata"].pop("semanticEngines", None)
+        assert after == graph
         assert raw_path.read_bytes() == raw_bytes

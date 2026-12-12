@@ -202,4 +202,3 @@ def test_real_graphify_resource_cap_is_reported_without_dangling_edges(tmp_path)
         ids = {node['id'] for node in result['nodes']}
         assert all(edge['source'] in ids and edge['target'] in ids for edge in result['edges'])
     assert source_snapshot(root) == before
-

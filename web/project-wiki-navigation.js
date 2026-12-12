@@ -5,7 +5,7 @@ import {el} from './dom.js';
 
 const GROUPS = [
   {id: 'start', title: 'Начать работу', pages: ['Home', 'Installation', 'Explore-Code', 'Remote-Repositories']},
-  {id: 'study', title: 'Разобраться в проекте', pages: ['Walkthrough-Map', 'Code-Health', 'Walkthrough-Agents', 'Walkthrough-Tests', 'Test-Feedback', 'Agents-and-MCP', 'Temporary-Checkout-Maps', 'Position-Dependencies', 'Module-Experiments', 'Data-and-Updates']},
+  {id: 'study', title: 'Разобраться в проекте', pages: ['Walkthrough-Map', 'Code-Health', 'Atlas-Health-CI', 'Walkthrough-Agents', 'Walkthrough-Tests', 'Test-Feedback', 'Agents-and-MCP', 'Temporary-Checkout-Maps', 'Position-Dependencies', 'Module-Experiments', 'Data-and-Updates']},
   {id: 'patterns', title: 'Паттерны проектирования', pages: ['Code-Patterns', 'Pattern-Selection', 'Modular-Code', 'MCP-Compatible-Updates'],
     include: page => page.id.startsWith('Pattern-')},
   {id: 'develop', title: 'Развивать Atlas', pages: ['Architecture', 'Chunked-Analysis', 'Development-Guide', 'Mods-and-Wiki', 'Development-and-Releases', 'Wiki-Sync']},

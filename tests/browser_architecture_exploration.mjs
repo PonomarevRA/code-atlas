@@ -183,4 +183,3 @@ try {
   await writeFile(output + reportName, JSON.stringify({scope:'Real local synthetic fixture; no native or broad assistive-technology qualification',results}, null, 2));
 }
 console.log(JSON.stringify({status:'PASS',results}));
-

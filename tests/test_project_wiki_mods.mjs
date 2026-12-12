@@ -29,4 +29,3 @@ for (const titles of [['Example','Example','Example-2'],['Example-2','Example','
   assert.equal(headings[titles.indexOf('Example-2')].id,'wiki-heading-example-2');
 }
 console.log('Mod wiki scoped links, uppercase.MD, anchors and text-only Markdown PASS');
-

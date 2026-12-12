@@ -178,15 +178,16 @@ async def test_mcp_claim_fails_open_when_local_endpoint_is_unavailable():
     assert json.loads(result[0].text) == {'notice': None}
 
 
-def test_private_advisory_uses_only_private_listing(tmp_path):
+def test_private_advisory_uses_only_private_listing(tmp_path, monkeypatch):
     """Private installs can see public notes without being offered a public replacement."""
+    monkeypatch.setattr('atlas.release_updates._PRIVATE_RELEASES_URL', 'https://example.invalid/internal/releases')
     release = {**local_release(), 'installerAvailable': False}
     service = ReleaseUpdates(tmp_path, enabled=True, private=True, current_version=OLD, checker=lambda *_: release)
     service.check_if_due()
     notice = service.claim('en')['notice']
     assert notice['edition'] == 'private' and notice['releaseSource'] == 'public'
     assert notice['installerAvailable'] is None
-    assert notice['url'] == notice['releasesUrl'] == 'https://github.com/PonomarevRA/code-atlas-private/releases'
+    assert notice['url'] == notice['releasesUrl'] == 'https://example.invalid/internal/releases'
     assert notice['version'] == NEW and notice['notes'] == ['Check.']
 
 

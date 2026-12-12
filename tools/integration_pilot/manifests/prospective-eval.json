@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "purpose": "prospective-eval-only;never-fit-or-dev",
+  "sources": [
+    {
+      "repo": "confluentinc/confluent-kafka-python",
+      "commit": "a05ea880dec1be761b9ec0d5bb29980e7ca2528c",
+      "license": "Apache-2.0",
+      "license_path": "LICENSE",
+      "family": "confluentinc/confluent-kafka-python",
+      "paths": [
+        "examples/consumer.py",
+        "examples/producer.py"
+      ]
+    },
+    {
+      "repo": "amqp-node/amqplib",
+      "commit": "0e26d788d233f316ba25d7e4444e5349ae0df52b",
+      "license": "MIT",
+      "license_path": "LICENSE-MIT",
+      "family": "amqp-node/amqplib",
+      "paths": [
+        "examples/tutorials/send.js",
+        "examples/tutorials/receive.js"
+      ]
+    },
+    {
+      "repo": "redis/node-redis",
+      "commit": "c7b6403c4ffc9ff7e696eb1810f92ba0092e3da3",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "redis/node-redis",
+      "paths": [
+        "examples/basic-commands.ts",
+        "examples/stream-consumer-group.ts"
+      ]
+    },
+    {
+      "repo": "brianc/node-postgres",
+      "commit": "2a5850fb0db18f5e40a642bbb4a4743de412ab54",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "brianc/node-postgres",
+      "paths": [
+        "packages/pg/lib/client.js",
+        "packages/pg/lib/native/client.js"
+      ]
+    }
+  ]
+}

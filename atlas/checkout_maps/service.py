@@ -15,9 +15,10 @@ import time
 from uuid import uuid4
 
 from ..code_health_service import CodeHealthService
+from ..build_progress import progress_for
 from ..integrations.graphify.runtime import GraphifyRuntime
 from ..store import ProjectStore
-from .errors import CheckoutMapError
+from .errors import CheckoutCapacity, CheckoutMapError
 from .models import CheckoutEntry, MARKER, MAX_SESSIONS, RECLAIM_IDLE_SECONDS, SCHEMA, TTL_SECONDS
 
 
@@ -223,11 +224,15 @@ class CheckoutMaps:
         """Return visible lifetime/build facts without touching the inactivity deadline."""
         projects = entry.store.list_projects()
         project = next((item for item in projects.get('projects', []) if item.get('id') == entry.project_id), None)
+        job = projects.get('activeJob')
+        progress = progress_for(entry.store, job, include_outline=True)
+        if progress:
+            job = {**job, 'progress': progress}
         return {'sessionId': entry.session_id, 'projectId': entry.project_id, 'temporary': True,
                 'path': str(entry.path), 'checkout': entry.record['checkout'], 'ownerKey': entry.record['ownerKey'],
                 'label': entry.record['label'], 'state': entry.state, 'ttlSeconds': TTL_SECONDS,
                 'createdAt': _utc(entry.record['createdAtEpoch']), 'expiresAt': _utc(entry.record['expiresAtEpoch']),
-                'project': project, 'activeJob': projects.get('activeJob'), 'activeLeases': entry.leases,
+                'project': project, 'activeJob': job, 'activeLeases': entry.leases,
                 'cleanupError': entry.cleanup_error,
                 'reclaim': self._reclaim_status(entry, self.clock()),
                 'runtimeSelection': {'python': entry.record.get('runtimePython'),
@@ -242,6 +247,24 @@ class CheckoutMaps:
             and not entry.leases and entry.store.active_job is None
         )
         return {'idleSeconds': idle, 'minIdleSeconds': RECLAIM_IDLE_SECONDS, 'eligible': eligible}
+
+    def _capacity_error(self, attempted):
+        """Sample all slots under the admission lock without renewing or exposing any session."""
+        now = self.clock()
+        eligible = 0
+        # Readers and builders may finish at any time. Recheck within a minute at most.
+        retry = 60
+        for entry in self.entries.values():
+            status = self._reclaim_status(entry, now)
+            if status['eligible']:
+                eligible += 1
+            elif entry.state == 'active' and not entry.leases and entry.store.active_job is None:
+                seconds = RECLAIM_IDLE_SECONDS - status['idleSeconds']
+                if seconds > 0:
+                    retry = min(retry, seconds)
+        if eligible and not attempted:
+            retry = 0
+        return CheckoutCapacity(self.capacity, eligible, retry, attempted)
 
     def _reclaim_idle_slot(self):
         """Under the admission lock, remove at most the longest-idle eligible map."""
@@ -348,15 +371,7 @@ class CheckoutMaps:
             if len(self.entries) >= self.capacity and reclaim_idle:
                 reclaimed = self._reclaim_idle_slot()
             if len(self.entries) >= self.capacity:
-                recovery = (
-                    'No idle slot could be reclaimed.' if reclaim_idle else
-                    'Use ensure_checkout_map_with_reclaim to replace one eligible idle map.'
-                )
-                raise CheckoutMapError(
-                    f'Temporary checkout map limit reached ({self.capacity}). {recovery} '
-                    'Use list_checkout_maps to inspect inactivity and expiry.',
-                    429, 'checkout_map_capacity',
-                )
+                raise self._capacity_error(reclaim_idle)
             identifier, token = uuid4().hex, uuid4().hex
             path = self.root / identifier
             path.mkdir()
@@ -397,6 +412,10 @@ class CheckoutMaps:
     def status(self, session_id):
         """Read status including pending cleanup; never extend TTL or revive IDs."""
         with self.lock:
+            entry = self.entries.get(session_id)
+            # A live poll should neither rewrite the registry nor scan other sessions for deletion.
+            if entry is not None and entry.state == 'active' and self.clock() < entry.deadline:
+                return self._metadata(entry)
             self.sweep()
             entry = self.entries.get(session_id)
             if entry is None:

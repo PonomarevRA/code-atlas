@@ -7,6 +7,9 @@ import { isSystemMode, systemScale } from './view-modes.js';
 import { solutionArchitecture } from './solution-architecture.js';
 import { $, el } from './dom.js';
 import { architectureEdgeKey, architectureGuidePlan, matchingArchitectureEdges, mountArchitectureGuide } from './architecture-guide.js';
+import {ArchitectureMapFindings} from './architecture-map-findings.js';
+import {ArchitectureSavedControls} from './architecture-saved-controls.js';
+import {forgetSavedArchitecture, getSavedArchitecture, putSavedArchitecture, saveArchitectureView, savedGuideEdges} from './architecture-saved-model.js';
 export const SYSTEM_KIND_LABELS = { project: 'Проект', 'external-project': 'Внешний проект', http: 'HTTP', database: 'БД', kafka: 'Kafka', rabbit: 'RabbitMQ', package: 'Пакет', 'code-scope': 'Область кода' };
 /**
  * Проецирует только проекты и внешние зависимости; фильтры символов здесь не переосмысливаются.
@@ -76,10 +79,12 @@ export class SystemArchitectureView {
    * Общий GraphView используется только для отображения, переход в код выполняется явно.
    */
   constructor({ state, view, controls, openProjectCode, getRelatedIds = () => [], onDocumentation = () => {}, onInspect = () => {},
-    openEvidenceSource = () => {}, canOpenEvidenceSource = () => false, fetcher = (...args) => fetch(...args) }) {
+    openEvidenceSource = () => {}, canOpenEvidenceSource = () => false, closeEvidenceSource = () => {},
+    fetcher = (...args) => fetch(...args) }) {
     this.onInspect = onInspect;
     this.openEvidenceSource = openEvidenceSource;
     this.canOpenEvidenceSource = canOpenEvidenceSource;
+    this.closeEvidenceSource = closeEvidenceSource;
     this.state = state;
     this.view = view;
     this.controls = controls;
@@ -91,6 +96,10 @@ export class SystemArchitectureView {
     this.revision = 0;
     this.page = 0;
     this.status = 'idle';
+    this.savedControls = new ArchitectureSavedControls(this);
+    // These are wrapping status/provenance columns, not fixed-width form fields.
+    $('selection').setAttribute('data-ag-width', 'content');
+    $('selection').setAttribute('data-ag-width-min-em', '6');
     for (const id of ['system-systems', 'system-packages', 'solution-kind']) $(id).addEventListener('change', () => { this.page = 0; this.render(true); });
     $('system-scale').addEventListener('change', () => {
       this.page = 0;
@@ -120,6 +129,7 @@ export class SystemArchitectureView {
    */
   suspend() {
     this.clearGuide();
+    this.architectureFindings?.hide();
     const camera = this.view.camera;
     if (this.renderedSession && camera && [camera.x, camera.y, camera.scale].every(Number.isFinite)) {
       this.renderedSession.cameras.set(this.renderedLayout, {...camera});
@@ -135,6 +145,16 @@ export class SystemArchitectureView {
     const changed = session.visit(id);
     if (changed && isSystemMode($('view-mode').value)) void this.load();
     return changed;
+  }
+  /** Отменяет только запрос архитектуры этого окна при явном переходе к пути. */
+  cancelPending() {
+    this.controller?.abort();
+    this.controller = null;
+    this.revision++;
+    if (this.status === 'loading') {
+      this.status = this.data ? 'ready' : 'idle';
+      this.message = this.data?.warning || '';
+    }
   }
   /**
    * Отменяет транспорт, сохраняя bounded сессию при возвращении в тот же scope.
@@ -159,6 +179,10 @@ export class SystemArchitectureView {
    */
   resetExploration() {
     this.session ||= this.sessions.get(this.contextKey()); this.session.clearExploration();
+    this.pendingSavedResume = null;
+    this.savedResumeKey = this.contextKey();
+    forgetSavedArchitecture(this.savedControls.storage, this.state.project?.id);
+    this.savedControls.notice('');
     this.selectedNodeId = null; this.selectedEdge = null; this.page = 0;
     void this.load();
   }
@@ -178,7 +202,11 @@ export class SystemArchitectureView {
       const limited = this.projection?.omittedNodes || this.projection?.omittedEdges || this.canonicalRevealed?.sceneLimits?.omittedNodes || this.canonicalRevealed?.sceneLimits?.omittedEdges;
       status.textContent = `Посещено ${session?.visited.size || 0}/64 · закреплено ${session?.pinned.size || 0}/24 · область до 240 узлов/1500 связей${limited ? ' · достигнут лимит проекции' : ''}${session?.limitMessage ? ' · ' + session.limitMessage : ''}`;
     }
-    const button = $('architecture-export'); if (button) button.disabled = !this.data || this.data.architectureVersion !== 2 || !this.projection?.allNodes.length;
+    const disabled = !this.data || this.data.architectureVersion !== 2 || !this.projection?.allNodes.length;
+    for (const id of ['architecture-export','architecture-save-view']) {
+      const button = $(id);
+      if (button) button.disabled = disabled;
+    }
   }
   /**
    * POST всегда даёт canonical federated ID даже при пустом related/visited наборе.
@@ -190,25 +218,39 @@ export class SystemArchitectureView {
     if (!project || !snapshotId) return;
     this.controller?.abort(); this.controller = new AbortController();
     const revision = ++this.revision, key = this.contextKey();
-    const session = this.sessions.get(key), visitRevision = session.visitRevision;
+    const session = this.sessions.get(key);
+    const saved = this.readSavedResume(key, project.id, snapshotId, session);
+    const visitRevision = session.visitRevision;
     this.key = key; this.session = session; this.data = session.data;
     this.status = 'loading'; this.message = 'Дополняем архитектуру; открытая карта остаётся доступной…'; this.render(false);
     try {
-      const data = await requestJson(`/api/projects/${encodeURIComponent(project.id)}/system-architecture`, {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, signal: this.controller.signal,
-        body: JSON.stringify({snapshotId, relatedProjectIds: [...this.getRelatedIds()], visitedNodeIds: [...session.visited]}),
-      }, {fetcher: this.fetcher, timeoutMs: 120000});
-      if (revision !== this.revision || key !== this.contextKey()) return;
-      if (data.snapshotId !== snapshotId || !Array.isArray(data.nodes) || !Array.isArray(data.edges)) throw new Error('Снимок архитектуры изменился. Обновите карту.');
-      this.clearGuide();
-      session.accept(data, visitRevision); this.data = session.data; this.status = 'ready';
-      this.message = data.architectureVersion === 2 ? data.warning || 'Статические основания; runtime не наблюдался.'
-        : 'Сервер не поддерживает накопление посещений. Нужна актуальная версия API; показан базовый индекс.';
+      const phases = this.data ? ['full'] : ['configuration', 'full'];
+      for (const discovery of phases) {
+        const data = await requestJson(`/api/projects/${encodeURIComponent(project.id)}/system-architecture`, {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, signal: this.controller.signal,
+          body: JSON.stringify({snapshotId, relatedProjectIds: [...this.getRelatedIds()], visitedNodeIds: [...session.visited], discovery}),
+        }, {fetcher: this.fetcher, timeoutMs: 120000});
+        if (revision !== this.revision || key !== this.contextKey()) return;
+        if (data.snapshotId !== snapshotId || !Array.isArray(data.nodes) || !Array.isArray(data.edges)) throw new Error('Снимок архитектуры изменился. Обновите карту.');
+        this.clearGuide();
+        session.accept(data, visitRevision); this.data = session.data;
+        this.status = discovery === 'configuration' && data.discovery?.codePending ? 'loading' : 'ready';
+        this.message = data.architectureVersion === 2 ? data.warning || 'Статические основания; runtime не наблюдался.'
+          : 'Сервер не поддерживает накопление посещений. Нужна актуальная версия API; показан базовый индекс.';
+        if (this.status === 'loading') {
+          this.message = 'Конфигурации загружены. Ищем зависимости в коде; карту уже можно исследовать…';
+          if (isSystemMode($('view-mode').value)) this.render(false);
+        } else break;
+      }
     } catch (error) {
       if (error.name === 'AbortError' || revision !== this.revision || key !== this.contextKey()) return;
       this.status = 'error'; this.message = error.status === 422 ? 'Сервер не поддерживает новый контракт архитектуры. Обновите приложение и повторите запрос.' : error.message;
     }
-    if (isSystemMode($('view-mode').value)) this.render(false);
+    if (!isSystemMode($('view-mode').value)) return;
+    const resumed = saved && this.status === 'ready' && this.restoreSavedSettings(saved);
+    if (saved && this.status === 'ready') this.pendingSavedResume = null;
+    this.render(false);
+    if (resumed) this.restoreSavedGuide(saved.view);
   }
   /**
    * Рисует только синтетические узлы и точные межузловые факты с явными лимитами.
@@ -235,13 +277,28 @@ export class SystemArchitectureView {
         if (coverage[key]) limitations.append(el('p', `${label}: ${coverage[key]}`));
       }
       const repositories = new Map((this.data.repositories || []).map(repository => [repository.id, repository.name]));
+      let discoveryMessages = 0, discoveryLimited = Boolean(this.data.exploration?.limited);
+      for (const item of this.data.discovery?.perRepository || []) {
+        const deployment = item.deployment || {}, code = item.code || {};
+        const name = repositories.get(item.repositoryId) || item.repositoryId;
+        const incomplete = deployment.complete === false || code.complete === false || item.limited;
+        discoveryLimited ||= Boolean(incomplete);
+        discoveryMessages += (deployment.parseErrors || 0) + (deployment.unavailableFiles || 0)
+          + (deployment.unavailableDirectories || 0) + (deployment.unsupportedFiles || 0)
+          + (code.parseErrors || 0) + (code.unavailableFiles || 0);
+        limitations.append(el('p', `${name}: deployment-файлов ${deployment.readFiles ?? 0}/${deployment.candidateFiles ?? 0}; код ${code.readFiles ?? 0}/${code.candidateFiles ?? 0}${incomplete ? ' · покрытие частичное' : ''}`, 'small muted'));
+        if (deployment.unresolvedTemplateFiles) limitations.append(el('p', `Шаблоны без полного разрешения: ${deployment.unresolvedTemplateFiles}. Значения окружения не выбирались автоматически.`, 'small muted'));
+        if (item.omittedFactCount) limitations.append(el('p', `Не показано фактов из-за лимита: ${item.omittedFactCount}. Сузьте область исследования.`, 'small muted'));
+        for (const issue of deployment.errors || []) limitations.append(el('p', `${issue.file}: ${issue.code}`, 'path-location'));
+      }
       for (const item of coverage.perRepository || []) {
         const name = repositories.get(item.repositoryId) || item.repositoryId;
         const partial = item.limited || item.discoveryLimited ? ' · частичное покрытие' : '';
         limitations.append(el('p', `${name}: прочитано ${item.readFiles ?? '—'}, пропущено ${item.skippedFiles ?? '—'}, ошибок разбора ${item.parseErrors ?? '—'}${partial}`));
       }
-      const limited = coverage.limited || coverage.discoveryLimited;
-      const summary = el('p', `Файлов ${coverage.readFiles ?? '—'} из ${coverage.candidateFiles ?? '—'} · пропущено ${coverage.skippedFiles ?? '—'}${coverage.parseErrors ? ` · ошибок разбора ${coverage.parseErrors}` : ''}${coverage.ambiguousFiles ? ` · неоднозначных ${coverage.ambiguousFiles}` : ''}${limited ? ' · достигнут лимит, карта частичная' : ''}`);
+      const limited = coverage.limited || coverage.discoveryLimited || discoveryLimited;
+      this.coverageNotice = limited ? ` · карта частичная${discoveryMessages ? ' · замечаний анализаторов ' + discoveryMessages : ''}` : '';
+      const summary = el('p', `Файлов ${coverage.readFiles ?? '—'} из ${coverage.candidateFiles ?? '—'} · пропущено ${coverage.skippedFiles ?? '—'}${coverage.parseErrors ? ` · ошибок разбора ${coverage.parseErrors}` : ''}${coverage.ambiguousFiles ? ` · неоднозначных ${coverage.ambiguousFiles}` : ''}${discoveryMessages ? ` · замечаний анализаторов ${discoveryMessages}` : ''}${limited ? ' · карта частичная' : ''}`);
       $('system-coverage').replaceChildren(summary,limitations);
       const statusItems = [];
       if (this.status === 'loading' || this.status === 'error') statusItems.unshift(el('p', this.message, this.status === 'error' ? 'error-text' : ''));
@@ -263,6 +320,7 @@ export class SystemArchitectureView {
     $('results').replaceChildren();
     $('more').hidden = true;
     if (!this.data) {
+      this.architectureFindings?.hide();
       this.view.renderOverview([], [], null);
       $('node-count').textContent = '—';
       $('graph-stats').textContent = this.status === 'loading' ? 'Индекс загружается…' : 'Индекс недоступен';
@@ -323,11 +381,19 @@ export class SystemArchitectureView {
     if (this.guideEdge) this.highlightGuideEdge(this.guideEdge);
     if (camera) { this.view.camera = {...camera}; this.view.transform?.(); }
     else this.view.fit();
+    const status = $('system-status');
+    if (status?.ownerDocument && this.view.viewport?.namespaceURI === 'http://www.w3.org/2000/svg') {
+      this.architectureFindings ||= new ArchitectureMapFindings(status, this.view.viewport, this.fetcher);
+      this.architectureFindings.update(this.state.project?.id, this.data.snapshotId, nodes, this.view.positions);
+    }
     this.renderedSession = this.session; this.renderedLayout = layoutKey;
     this.updateExplorationControls();
     $('node-count').textContent = String(projection.totalNodes);
     $('graph-stats').textContent = `${projection.totalNodes} проектов/внешних узлов · ${projection.totalEdges} направленных связей · ${this.data.repositories?.length || 1} репозиториев`;
-    $('visible-count').textContent = `${nodes.length} из ${projection.totalNodes} узлов · ${edges.length} из ${projection.totalEdges} связей · страница ${projection.page + 1}/${projection.pageCount}${$('system-search').value.trim() ? ` · поиск: ${projection.matchedNodes} совпадений и их прямые зависимости` : ''}`;
+    $('visible-count').textContent = `${nodes.length} из ${projection.totalNodes} узлов · ${edges.length} из ${projection.totalEdges} связей · страница ${projection.page + 1}/${projection.pageCount}${$('system-search').value.trim() ? ` · поиск: ${projection.matchedNodes} совпадений и их прямые зависимости` : ''}${this.coverageNotice || ''}`;
+    const caption = el('span', $('visible-count').textContent);
+    caption.setAttribute('data-ag-width', 'content'); caption.setAttribute('data-ag-width-min-em', '6');
+    $('visible-count').replaceChildren(caption);
     $('results-count').textContent = 'Проекты и внешние зависимости';
     $('system-previous').disabled = this.page === 0;
     $('system-next').disabled = this.page + 1 >= projection.pageCount;
@@ -394,7 +460,8 @@ export class SystemArchitectureView {
     if (node.identityScope === 'endpoint-host') panel.append(el('p', 'Узел объединён по адресу endpoint. Совпадение адреса не доказывает, что это один сервис или одна база данных: пути и другие параметры не входят в идентичность.', 'small muted'));
     if (node.logicalNames?.length) panel.append(el('p', `Имена в конфигурациях: ${node.logicalNames.join(', ')}`));
     if (node.resourceBlock) {
-      panel.append(el('p', 'Логическая группа владельца. Связь с конкретным сервером/брокером не установлена; конфигурации остаются альтернативами.', 'small muted'));
+      panel.append(el('p', node.bindingSummary, 'small muted'));
+      for (const file of (node.sourceFiles || []).slice(0, 12)) panel.append(el('p', `Источник: ${file}`, 'path-location'));
       const toggle = el('button', this.session.expandedBlocks.has(id) ? 'Свернуть ресурсы' : 'Раскрыть ресурсы');
       toggle.type = 'button'; toggle.setAttribute('data-architecture-toggle', id); toggle.setAttribute('aria-expanded', String(this.session.expandedBlocks.has(id)));
       toggle.addEventListener('click', () => {
@@ -404,6 +471,12 @@ export class SystemArchitectureView {
       for (const child of (node.children || []).slice(0, 64)) {
         const item = el('details'); item.append(el('summary', `${child.resourceKind}: ${child.label}`));
         item.append(el('p', `Статус имени: ${child.status || 'unknown'} · runtime неизвестен`, 'small muted'));
+        if (child.configurationKey) item.append(el('p', `Ключ: ${child.configurationKey}`, 'path-location'));
+        if (child.deploymentContext || child.configVariant) item.append(el('p', `Вариант: ${child.deploymentContext || child.configVariant} · активное окружение неизвестно`, 'small muted'));
+        if (child.configurationReference) {
+          const reference = child.configurationReference;
+          item.append(el('p', `${reference.kind}: ${reference.name || 'неизвестно'}${reference.key ? ' · ' + reference.key : ''} · ${reference.resolved ? 'статическая ссылка разрешена' : 'значение не разрешено'}`, 'path-location'));
+        }
         for (const edge of this.data.edges.filter(edge => edge.source === child.id || edge.target === child.id)) item.append(this.evidence(edge));
         panel.append(item);
       }
@@ -487,6 +560,7 @@ export class SystemArchitectureView {
     this.selectedNodeId = null;
     this.beginSelection();
     this.selectedEdge = edge;
+    this.guideTrigger = null;
     const panel = $('selection');
     const evidence = this.evidence(edge);
     evidence.open = true;
@@ -495,34 +569,177 @@ export class SystemArchitectureView {
       const start = el('button', 'Пройти от этой связи');
       start.type = 'button';
       start.addEventListener('click', () => this.openGuide(edge, start));
+      this.guideTrigger = start;
       panel.append(start);
     }
     panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  /** Capture the portable view with canonical evidence and its current displayed layout. */
+  captureCurrentArchitecture() {
+    const {graph, options} = this.exportModel();
+    return saveArchitectureView({
+      graph, options, display:this.projection,
+      route:(this.guideSteps || []).map(architectureEdgeKey),
+      startKeys:(this.guideStarts || []).slice(0, 32).map(architectureEdgeKey),
+    });
+  }
+
+  /** Persist only one bounded view per project, retaining private filter text locally. */
+  saveCurrentArchitecture(capture = this.captureCurrentArchitecture()) {
+    const session = this.session;
+    const layout = session.layout(this.renderedLayout);
+    const pinAnchors = [];
+    for (const id of session.pinned) {
+      const point = layout.pinnedPositions?.get(id) || layout.get(id);
+      if (point) pinAnchors.push([id, point]);
+    }
+    putSavedArchitecture(this.savedControls.storage, capture.view, {
+      scale:$('system-scale').value, display:this.view.displayProvider, kind:$('solution-kind').value,
+      camera:this.view.camera, systems:$('system-systems').checked, packages:$('system-packages').checked,
+      query:$('system-search').value, projectIds:this.state.codeProjectIds, relatedIds:[...this.getRelatedIds()],
+      visits:[...session.visited], expanded:[...session.expandedBlocks].slice(0, ARCHITECTURE_LIMITS.nodes),
+      revealed:[...session.revealed].slice(0, ARCHITECTURE_LIMITS.nodes),
+      pinned:[...session.pinned], pinAnchors,
+      page:this.page, isolatedRoot:this.state.isolatedRoot, repositories:this.data.repositories || [],
+    });
+    return capture;
+  }
+
+  /** Recover a local slot once, while only primary raw visits are safe to replay before indexing. */
+  readSavedResume(key, projectId, snapshotId, session) {
+    if (!this.savedControls.storage) return null;
+    if (this.savedResumeKey === key) return this.pendingSavedResume;
+    this.savedResumeKey = key;
+    this.pendingSavedResume = null;
+    this.savedControls.notice('');
+    const saved = getSavedArchitecture(this.savedControls.storage, projectId);
+    if (!saved) return null;
+    const related = [...this.getRelatedIds()].sort();
+    if (saved.view.graph.snapshotId !== snapshotId || JSON.stringify(saved.settings.relatedIds) !== JSON.stringify(related)) {
+      this.savedControls.notice('Снимок или связанные репозитории изменились. Прежнюю схему можно открыть для чтения.');
+      return null;
+    }
+    for (const id of saved.settings.visits) session.visit(id);
+    this.pendingSavedResume = saved;
+    return saved;
+  }
+
+  /** Restore filters, camera and anchored layout only after every repository revision matches. */
+  restoreSavedSettings({view, settings}) {
+    const versions = (this.data.repositories || []).map(repository => [repository.id, repository.snapshotId]).sort();
+    if (JSON.stringify(versions) !== JSON.stringify(settings.repositories)) {
+      this.savedControls.notice('Связанный снимок изменился. Прежняя схема доступна для чтения.');
+      return false;
+    }
+    const ids = this.session.canonicalIds();
+    const nodes = new Set(this.data.nodes.map(node => node.id));
+    for (const id of settings.revealed) if (nodes.has(id)) this.session.revealed.add(id);
+    for (const id of settings.expanded) if (ids.has(id)) this.session.expandedBlocks.add(id);
+    for (const id of settings.pinned || view.graph.pinnedIds) if (ids.has(id)) this.session.pinned.add(id);
+    $('system-scale').value = settings.scale;
+    $('solution-kind').value = settings.kind;
+    $('system-systems').checked = settings.systems;
+    $('system-packages').checked = settings.packages;
+    $('system-search').value = settings.query;
+    this.state.codeProjectIds = settings.projectIds;
+    this.state.isolatedRoot = ids.has(settings.isolatedRoot) ? settings.isolatedRoot : null;
+    this.page = settings.page;
+    $('display-provider').value = settings.display;
+    this.view.setDisplayProvider?.(settings.display);
+    const scale = systemScale($('view-mode').value, settings.scale);
+    const layoutKey = scale + ':' + settings.display;
+    const layout = this.session.layout(layoutKey);
+    for (const [id, position] of Object.entries(view.graph.positions)) {
+      if (ids.has(id)) layout.set(id, {...position, width:100, height:70});
+    }
+    layout.pinnedPositions ||= new Map();
+    for (const [id, position] of settings.pinAnchors) {
+      if (!this.session.pinned.has(id)) continue;
+      layout.pinnedPositions.set(id, {...position});
+      // A progressive render may already have registered a different initial center.
+      if (layout.has(id)) layout.set(id, {...position});
+    }
+    if (settings.camera) {
+      this.session.cameras.set(layoutKey, {...settings.camera});
+      if (this.renderedSession === this.session && this.renderedLayout === layoutKey) {
+        this.view.camera = {...settings.camera};
+      }
+    }
+    this.savedControls.notice('Сохранённая схема восстановлена.');
+    return true;
+  }
+
+  /** Resume only a route whose full ordered sequence still exists in the active projection. */
+  restoreSavedGuide(view) {
+    if (!view.startKeys.length) return;
+    try {
+      const {graph} = this.exportModel();
+      const lookupRoute = view.route.length ? view.route : view.startKeys.slice(0, 1);
+      const archivedStart = savedGuideEdges(graph, lookupRoute, view.startKeys)[0];
+      const projected = matchingArchitectureEdges(archivedStart, this.projection.allEdges);
+      if (projected.length !== 1) throw new Error('Projection changed');
+      this.selectEdge(projected[0]);
+      const start = this.guideTrigger;
+      if (!start || !this.openGuide(projected[0], start, view.route, false)) throw new Error('Route changed');
+    } catch {
+      this.savedControls.notice('Связи сохранённого разбора не подтверждены текущей областью. Доступна архивная схема.');
+    }
+  }
+
+  /** Require a local canonical edge, then let the source viewer verify exact file bytes. */
+  savedSourceTarget(edge, item, graph) {
+    if (this.state.project?.id !== graph.projectId || this.data?.snapshotId !== graph.snapshotId) return null;
+    if (!/^[a-f0-9]{64}$/i.test(item.sourceHash || '')) return null;
+    const savedRevision = graph.repositories.find(repository => repository.id === item.repositoryId)?.snapshotId;
+    const activeRevision = this.data.repositories?.find(repository => repository.id === item.repositoryId)?.snapshotId;
+    if (!savedRevision || savedRevision !== activeRevision) return null;
+    const canonical = this.data.edges.find(candidate => architectureEdgeKey(candidate) === architectureEdgeKey(edge));
+    const evidence = canonical?.evidence?.find(candidate => candidate.file === item.file && candidate.line === item.line
+      && candidate.repositoryId === item.repositoryId && candidate.sourceHash === item.sourceHash);
+    return evidence && this.canOpenEvidenceSource(evidence, activeRevision) ? evidence : null;
+  }
+
   /** Open the route on the same filtered canonical facts used by architecture export. */
-  openGuide(edge, start) {
+  openGuide(edge, start, route = null, focus = true) {
     const matches = matchingArchitectureEdges(edge, this.projection?.allEdges || []);
     if (matches.length !== 1) {
       start.replaceWith(el('p', 'Состав связи изменился. Выберите её на текущей карте.', 'small muted'));
-      return;
+      return false;
     }
     const {graph} = this.exportModel();
     const plan = architectureGuidePlan(graph, matches[0]);
     if (!plan.startingEdges.length) {
       start.replaceWith(el('p', 'Для этой связи нет исходных свидетельств в текущей области.', 'small muted'));
-      return;
+      return false;
     }
+    const initialSteps = route ? savedGuideEdges(graph, route, plan.startingEdges.map(architectureEdgeKey)) : null;
+    const restoring = Boolean(route);
+    this.guideStarts = plan.startingEdges;
+    let initialRender = true;
     this.guide = mountArchitectureGuide(plan, {
       revealEdge: current => this.highlightGuideEdge(current),
       canOpenSource: this.canOpenEvidenceSource,
-      openSource: this.openEvidenceSource,
+      openSource: (evidence, snapshotId, selection) => this.openEvidenceSource(evidence, snapshotId, {
+        ...selection, resolveFocus: () => this.evidenceReturnTarget(selection.edge),
+      }),
+      initialSteps,
+      onChange: steps => {
+        this.closeEvidenceSource();
+        this.guideSteps = steps;
+        if (this.savedControls.storage && !(restoring && initialRender)) {
+          try { this.saveCurrentArchitecture(); }
+          catch (error) { this.savedControls.notice(error.message); }
+        }
+        initialRender = false;
+      },
     });
     this.guideStarter = start;
     start.hidden = true;
     start.after(this.guide);
     this.guide.tabIndex = -1;
-    this.guide.focus({preventScroll: true});
+    if (focus) this.guide.focus({preventScroll: true});
+    return true;
   }
 
   /** Highlight only the single visible renderer edge corresponding to the current fact. */
@@ -536,13 +753,29 @@ export class SystemArchitectureView {
       path.classList.toggle('architecture-guide-edge', current);
       highlighted ||= current;
     }
+    this.view.viewport?.classList?.toggle('architecture-route-focused', highlighted);
     return highlighted;
+  }
+
+  /** Locate the same guide fact in the current SVG if its original source button was replaced. */
+  evidenceReturnTarget(edge) {
+    const visible = matchingArchitectureEdges(edge, this.projection?.edges || []);
+    if (visible.length === 1) {
+      const key = architectureEdgeKey(visible[0]);
+      for (const path of this.view.viewport?.querySelectorAll('[data-architecture-edge]') || []) {
+        if (path.getAttribute('data-architecture-edge') === key) return path;
+      }
+    }
+    return this.guide?.querySelector('.architecture-guide-current') || $('graph');
   }
 
   /** Release current facts and graph emphasis whenever the architecture scope changes. */
   clearGuide() {
+    this.closeEvidenceSource();
     this.guide?.remove();
     this.guide = null;
+    this.guideSteps = [];
+    this.guideStarts = [];
     if (this.guideStarter) this.guideStarter.hidden = false;
     this.guideStarter = null;
     if (this.guideEdge) this.highlightGuideEdge(null);

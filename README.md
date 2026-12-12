@@ -16,6 +16,9 @@ Atlas помогает понять незнакомый проект: найт�
 [Устройство](#как-устроен-atlas) · [Библиотеки](#сторонние-библиотеки) ·
 [Документация](#документация)
 
+Для незнакомого кода доступен [отдельный запуск в песочнице](docs/analysis-sandbox.md).
+На macOS можно обойтись без Docker. Обычная карта приложения работает с правами пользователя.
+
 ## Что можно делать
 
 | Задача | Возможность Atlas |
@@ -339,7 +342,7 @@ Native-релиз дополнительно проверяется `python pack
 - [Устройство проекта и пример запроса](docs/architecture.md).
 - [Использование карты](docs/wiki/Explore-Code.md), [тесты и данные](docs/wiki/Walkthrough-Tests.md).
 - [MCP для агентов](docs/wiki/Agents-and-MCP.md), [здоровье и планирование](docs/code-health.md).
-- [Atlas Health для GitLab и GitHub](plugins/atlas-health/README.md) показывает метрики и замечания по изменённому коду без блокировки merge.
+- [Atlas Health в CI](plugins/atlas-health/README.md) сравнивает читаемость и документацию изменённых методов и отмечает строки для ревью. Проверка рекомендательная. [GitHub Actions](plugins/atlas-health/github/atlas-health.example.yml) · [GitLab CI](plugins/atlas-health/gitlab/local.example.yml) · [Как читать отчёт](docs/wiki/Atlas-Health-CI.md)
 - [Документы и логи](docs/document-maps.md), [семантический поиск](docs/semantic-search.md).
 - [Моды и независимый Graphify](docs/mods-and-graphify.md), [правила анализа](docs/analysis-mods.md).
 - [Обновление установки](packaging/UPDATING.md), [сторонние библиотеки](docs/third-party.md).

@@ -9,6 +9,7 @@ import subprocess
 import threading
 
 from ...runtime_paths import resource_root, worker_executable, worker_creation_flags
+from ...semantic_process import analyzer_environment, outside_checkout
 
 ADAPTER_VERSION = 'graphify-adapter-v1'
 _ACTIVE = ContextVar('atlas_graphify_runtime', default=None)
@@ -28,7 +29,7 @@ def probe(python: str | None) -> dict:
     script = "import json; from importlib.metadata import version; print(json.dumps({'version':version('graphifyy')}))"
     try:
         result = subprocess.run([str(path), '-I', '-c', script], capture_output=True, timeout=8,
-                                creationflags=worker_creation_flags(), check=False)
+                                creationflags=worker_creation_flags(), check=False, env=analyzer_environment())
         if result.returncode or len(result.stdout) > 8192:
             raise ValueError('The selected runtime must contain graphifyy[mcp]')
         vendor = json.loads(result.stdout)['version']
@@ -97,6 +98,9 @@ def command(module: str, arguments: list[str]) -> list[str]:
     return [worker_executable(), '-m', 'atlas.offline_runner', module, *arguments]
 
 
-def current_info() -> dict:
+def current_info(project_path=None) -> dict:
     """Attach integration provenance to newly normalized snapshots."""
-    return probe(_ACTIVE.get() or os.environ.get('ATLAS_GRAPHIFY_PYTHON'))
+    python = _ACTIVE.get() or os.environ.get('ATLAS_GRAPHIFY_PYTHON')
+    if python and project_path and not outside_checkout(python, project_path):
+        return {'mode': 'external', 'available': False, 'error': 'checkout-engine-blocked'}
+    return probe(python)

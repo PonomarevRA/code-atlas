@@ -160,6 +160,11 @@ def test_agent_mcp_real_stdio_create_and_get(atlas_server):
                 found=unpack(await session.call_tool('search_nodes',{'projectId':'legacy-fixture','query':'Handle'}))
                 assert found['snapshotId']=='first'
                 assert next(node for node in found['nodes'] if node['id']=='a')['comment']=='Возвращает итог расходов.'
+                compact=unpack(await session.call_tool('search_nodes', {'projectId':'legacy-fixture', 'query':'Handle', 'compact':True}))
+                assert compact['snapshotId']==found['snapshotId']
+                assert [node['id'] for node in compact['nodes']]==[node['id'] for node in found['nodes']]
+                assert compact['projection']['next']=='describe_node'
+                assert 'comment' not in next(node for node in compact['nodes'] if node['id']=='a')
                 metadata_found=unpack(await session.call_tool('search_nodes',{'projectId':'legacy-fixture','query':'agent-contract-tag'}))
                 assert metadata_found['nodes'][0]['id']=='a'
                 assert metadata_found['nodes'][0]['analysisFacts']['test']['framework']=='xunit'

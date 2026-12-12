@@ -31,19 +31,20 @@ def _known_call(syntax, callee: str) -> bool:
     return bool(re.fullmatch(r'(?:httpClient|_httpClient|client)\.(?:GetAsync|PostAsync|PutAsync|DeleteAsync|PatchAsync|GetStringAsync)', callee))
 
 
-def http_facts(source: dict) -> list[dict]:
+def http_facts(source: dict, *, syntax=None) -> list[dict]:
     """
     Extract bounded known HTTP calls from one already-budgeted source.
 
     Args:
         source: Trusted already-budgeted source-viewer DTO with file/text/sourceByteHash.
+        syntax: Optional same-source parsed syntax, reused by the shared infrastructure index.
     Returns:
         Host-only candidate facts; paths, credentials and query are discarded, with no network I/O.
     Raises:
         ImportError: A required grammar is unavailable.
         ValueError: The bounded source cannot be parsed or exceeds the AST node budget.
     """
-    syntax = parse(source)
+    syntax = syntax if syntax is not None else parse(source)
     if syntax is None:
         return []
     result = []

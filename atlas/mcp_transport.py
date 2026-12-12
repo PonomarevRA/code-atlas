@@ -1,14 +1,67 @@
 """Bounded loopback HTTP transport shared for one MCP server lifespan."""
 
+import asyncio
 from contextlib import asynccontextmanager
+from copy import deepcopy
 import json
 import os
+import re
 from uuid import uuid4
 
 import httpx
 from .browser_errors import BrowserSessionError
 
 MAX_HTTP_RESPONSE_BYTES = 16 * 1024 * 1024
+
+
+def _retired_checkout_status(method, path, status, content):
+    """Translate only a confirmed missing session on a status poll into a terminal lifecycle state."""
+    if method != 'GET' or status != 410 or not re.fullmatch('/api/checkout-sessions/[0-9a-f]{32}', path):
+        return None
+    try:
+        payload = json.loads(content)
+    except ValueError:
+        return None
+    if not isinstance(payload, dict) or payload.get('code') != 'checkout_map_gone':
+        return None
+    return {
+        'sessionId': path.rsplit('/', 1)[1], 'temporary': True,
+        'state': 'gone', 'mapState': 'unavailable', 'code': 'checkout_map_gone',
+        'instruction': 'Stop polling this ID. Use the original checkout and ownerKey to ensure a map again.',
+        'nextCalls': [{'tool': 'ensure_checkout_map', 'requires': ['checkout', 'ownerKey']}],
+    }
+
+
+class CheckoutSlotsFull(ValueError):
+    """Signal a recognized capacity conflict to checkout admission tools alone."""
+
+    def __init__(self, capacity, eligible, wait):
+        """Keep bounded counters only. The client owns the retry arguments."""
+        super().__init__('Temporary checkout catalog full.')
+        self.capacity = capacity
+        self.eligible = eligible
+        self.wait = wait
+
+
+def _checkout_capacity(method, path, status, content):
+    """Reject malformed or unrelated 429s, including throttling by other Atlas operations."""
+    base = '/api/checkout-sessions'
+    if status != 429 or method != 'POST' or path not in (base, base + '/ensure-with-reclaim'):
+        return None
+    try:
+        data = json.loads(content)
+    except ValueError:
+        return None
+    if (not isinstance(data, dict) or data.get('code') != 'checkout_map_capacity'
+            or data.get('state') != 'capacity'):
+        return None
+    capacity, eligible, wait = (data.get(key) for key in ('capacity', 'eligibleCount', 'retryAfterMs'))
+    if (type(capacity) is not int or not 1 <= capacity <= 8
+            or type(eligible) is not int or not 0 <= eligible <= capacity
+            or type(wait) is not int or not 0 <= wait <= 60_000
+            or (wait == 0) != (path == base and eligible > 0)):
+        return None
+    return CheckoutSlotsFull(capacity, eligible, wait)
 
 
 class CheckoutBuildPending(ValueError):
@@ -38,8 +91,33 @@ def _checkout_build_pending(method, path, body, status, content):
     for key in ('projectId', 'jobId'):
         if not isinstance(payload.get(key), str) or not 1 <= len(payload[key]) <= 128:
             return None
-    return {key: payload[key] for key in ('code', 'state', 'checkoutSessionId', 'projectId',
-                                          'buildStatus', 'jobId', 'retryAfterMs')}
+    details = {key: payload[key] for key in ('code', 'state', 'checkoutSessionId', 'projectId',
+                                            'buildStatus', 'jobId', 'retryAfterMs')}
+    previous = payload.get('previousSnapshotId')
+    if isinstance(previous, str) and len(previous) == 32 and all(c in '0123456789abcdef' for c in previous):
+        details['previousSnapshotId'] = previous
+    progress = payload.get('buildProgress')
+    if isinstance(progress, dict):
+        clean = _pending_progress(progress)
+        if clean:
+            details['buildProgress'] = clean
+    return details
+
+
+def _pending_progress(progress):
+    """Only carry bounded timing fields from a 409. Never forward arbitrary error contents."""
+    stage, elapsed = progress.get('stage'), progress.get('elapsedMs')
+    if stage not in ('queued', 'inventory', 'extraction', 'enrichment', 'publication'):
+        return None
+    if type(elapsed) is not int or not 0 <= elapsed <= 2**53:
+        return None
+    clean = {'stage': stage, 'elapsedMs': elapsed, 'eta': None}
+    eta = progress.get('eta')
+    if isinstance(eta, dict) and eta.get('basis') in ('previous-build', 'inventory-heuristic'):
+        low, high = eta.get('minSeconds'), eta.get('maxSeconds')
+        if type(low) is int and type(high) is int and 0 <= low <= high <= 2**31:
+            clean['eta'] = {'minSeconds': low, 'maxSeconds': high, 'basis': eta['basis']}
+    return clean
 
 
 def _error_message(content: bytes) -> str:
@@ -71,8 +149,10 @@ class LoopbackTransport:
     """Reuse connections during stdio service; direct tool calls use a closed temporary client."""
 
     def __init__(self, port: int):
+        """Keep pending reads private to this local server session."""
         self.base = f"http://127.0.0.1:{port}"
         self.client = None
+        self._searches = {}
         self.activity_session = uuid4().hex
         configured_client = os.environ.get("ATLAS_MCP_CLIENT_KIND", "unknown")
         self.activity_client = configured_client if configured_client in {"codex", "cursor", "claude"} else "unknown"
@@ -92,6 +172,39 @@ class LoopbackTransport:
                 yield
             finally:
                 self.client = None
+                pending = list(self._searches.values())
+                self._searches.clear()
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+
+    async def search_nodes(self, path: str, body: dict) -> dict:
+        """Share only overlapping pinned searches within the current stdio session.
+
+        The full request includes the project, snapshot, scope, query and filters.
+        Unpinned calls can observe a new build or initiate recovery on the server.
+        """
+        if not body.get('snapshotId'):
+            return await self.request('POST', path, body)
+        key = (path, json.dumps(body, sort_keys=True))
+
+        def forget(completed):
+            """Release the flight even if every waiter left before an HTTP failure."""
+            if self._searches.get(key) is completed:
+                del self._searches[key]
+            if not completed.cancelled():
+                completed.exception()
+
+        # No await between lookup and publication on the stdio event loop.
+        task = self._searches.get(key)
+        if task is None or task.done():
+            task = asyncio.create_task(self.request('POST', path, body))
+            self._searches[key] = task
+            task.add_done_callback(forget)
+        # Cancelling one MCP call must not cancel another caller's HTTP read.
+        result = await asyncio.shield(task)
+        return deepcopy(result)
 
     async def request(self, method: str, path: str, body: dict | None = None, timeout: float = 30) -> dict:
         """Read bounded decoded bytes from the fixed origin with an explicit per-call timeout."""
@@ -124,6 +237,12 @@ class LoopbackTransport:
                 if path.startswith('/api/browser-sessions'):
                     # Never parse page-dependent error text or reflect remote recovery fields.
                     raise BrowserSessionError('Browser request rejected by Atlas', response.status_code)
+                retired = _retired_checkout_status(method, path, response.status_code, content)
+                if retired is not None:
+                    return retired
+                full = _checkout_capacity(method, path, response.status_code, content)
+                if full is not None:
+                    raise full
                 pending = _checkout_build_pending(method, path, body, response.status_code, content)
                 if pending is not None:
                     raise CheckoutBuildPending(pending)

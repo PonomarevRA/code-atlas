@@ -214,7 +214,7 @@ def _signature_text(signature):
     return (signature[0] + f"`{signature[1]}(" + ",".join((modifier + " " if modifier else "") + value for modifier, value in signature[2]) + ")")[:700]
 
 
-def enrich_interface_dispatch(graph: dict, project_root) -> dict:
+def enrich_interface_dispatch(graph: dict, project_root, *, dotnet_projects=None) -> dict:
     """Возвращает новый граф с existing raw IDs; captured AST — кандидаты, не доказательство DI."""
     model = SourceModel(project_root, graph)
     nodes = {node["id"]: node for node in graph.get("nodes", [])}
@@ -222,6 +222,10 @@ def enrich_interface_dispatch(graph: dict, project_root) -> dict:
     existing = {(edge.get("source"), edge.get("target"), edge.get("relation"), edge.get("source_location")) for edge in graph.get("edges", [])}
     seen_dispatch = {(edge.get("source"), edge.get("target")) for edge in graph.get("edges", []) if edge.get("relation") == "dispatches_to"}
     ambiguous_ids = {identifier for identifier in {definition["id"] for definition in model.types if definition["id"]} if len({(definition["qualifiedName"], len(definition["typeParameters"])) for definition in model.types if definition["id"] == identifier}) > 1}
+    di_pairs = defaultdict(set) if dotnet_projects else None
+    if di_pairs is not None:
+        from .dotnet_di import captured_file_matcher, enrich_dotnet_di
+        matching_hash = captured_file_matcher(graph, model)
     collapsed_types = defaultdict(list)
     for definition in model.types:
         collapsed_types[(definition["file"], definition["qualifiedName"])].append(definition)
@@ -258,8 +262,15 @@ def enrich_interface_dispatch(graph: dict, project_root) -> dict:
                         candidates.append(candidate)
                     if len(candidates) == 1: selected = candidates[0]; break
                     if candidates: break
-                if not selected or selected["id"] == method["id"] or (method["id"], selected["id"]) in seen_dispatch: continue
-                seen_dispatch.add((method["id"], selected["id"]))
+                if not selected or selected["id"] == method["id"]:
+                    continue
+                pair = (method["id"], selected["id"])
+                if di_pairs is not None and all(matching_hash(file) for file in (
+                        interface['file'], implementation['file'], selected['owner']['file'])):
+                    di_pairs[pair].add((interface["qualifiedName"], implementation["qualifiedName"]))
+                if pair in seen_dispatch:
+                    continue
+                seen_dispatch.add(pair)
                 additions.append({"source": method["id"], "target": selected["id"], "relation": "dispatches_to", "confidence": "INFERRED", "_origin": "interface-dispatch", "source_file": interface["file"], "source_location": f"L{method['ast'].start_point.row + 1}", "lineKind": "working-tree-ast", "evidence": {"kind": "interface-implementation", "interfaceType": interface["qualifiedName"], "implementationType": implementation["qualifiedName"], "signature": _signature_text(expected), "sourceKind": "working-tree-ast", "file": selected["owner"]["file"], "line": selected["ast"].start_point.row + 1, "implementationProjectId": nodes.get(implementation["id"], {}).get("codeProjectId"), "runtimeSelectionKnown": False}})
     for method in model.methods:
         if not method["id"] or method["constructor"]: continue
@@ -275,4 +286,7 @@ def enrich_interface_dispatch(graph: dict, project_root) -> dict:
     additions = additions[:MAX_DERIVED_EDGES]
     metadata = {**graph.get("metadata", {}), "interfaceDispatch": {"version": MODULE_VERSION, "sourceKind": "working-tree-ast", "capturedAt": datetime.now(timezone.utc).isoformat(), "sourceFingerprint": model.fingerprint, "files": len(model.files), "bytes": model.bytes, "astNodes": model.ast_nodes, "derivedCalls": sum(edge["relation"] == "calls" for edge in additions), "derivedDispatch": sum(edge["relation"] == "dispatches_to" for edge in additions), "ambiguousTypeIds": len(ambiguous_ids), "truncated": truncated, "warnings": ((["Достигнут бюджет AST/derived edges, исходник содержит ошибки или часть файлов недоступна."] if truncated else []) + (["Merged raw IDs разных generic types не разрешены по догадке."] if ambiguous_ids else []) + model.warnings)[:10], "limits": {"maxFiles": MAX_FILES, "maxBytes": MAX_BYTES, "maxAstNodes": MAX_AST_NODES, "maxDerivedEdges": MAX_DERIVED_EDGES}}}
     result = {**graph, "nodes": list(graph.get("nodes", [])), "edges": [*graph.get("edges", []), *additions], "metadata": metadata}
-    return enrich_source_structure(result, model, ambiguous_ids)
+    result = enrich_source_structure(result, model, ambiguous_ids)
+    if di_pairs is not None:
+        result = enrich_dotnet_di(result, model, dotnet_projects, di_pairs, matching_hash)
+    return result

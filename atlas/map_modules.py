@@ -1,7 +1,10 @@
 """Подключаемые модули карты: навыки и записи agent-memory рядом с кодом."""
 
+import json
 from pathlib import Path
 from posixpath import normpath
+
+import yaml
 
 
 SKILL_ROOTS = ("skills", ".cursor/skills", ".agents/skills", ".claude/skills")
@@ -81,16 +84,18 @@ def contribute_skills(root: Path) -> dict:
 
 
 def contribute_memory(root: Path) -> dict:
-    """Берёт только object-файлы agent-memory. Реестры в карту не попадают."""
+    """Читает JSON и прежние YAML object-файлы agent-memory; реестры не становятся узлами."""
     directory = root / "docs" / "agent-memory"
     nodes = []
     edges = []
     if not directory.is_dir():
         return {"nodes": nodes, "edges": edges}
-    for path in sorted(directory.rglob("*.a2a.yaml")):
-        if not path.is_file() or path.name == "registry.a2a.yaml":
+    paths = [*directory.rglob("*.a2a.yaml"), *directory.rglob("*.a2a.json")]
+    for path in sorted(paths):
+        if not path.is_file() or path.name in {"registry.a2a.yaml", "registry.a2a.json"}:
             continue
-        document = _parse_yaml(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        document = json.loads(text) if path.suffix == ".json" else yaml.load(text, Loader=_MemoryYamlLoader)
         if not isinstance(document, dict) or not _is_memory_object(document):
             continue
         object_id = document.get("id")
@@ -107,6 +112,16 @@ def contribute_memory(root: Path) -> dict:
         for ref in _source_refs(document.get("sources")):
             edges.append({"source": node_id, "target": ref, "relation": "documents"})
     return {"nodes": nodes, "edges": edges}
+
+
+class _MemoryYamlLoader(yaml.SafeLoader):
+    """Read full YAML scalars while rejecting aliases, which A2A memory does not use."""
+
+    def compose_node(self, parent, index):
+        """Reject references before they can create cycles in nested payloads."""
+        if self.check_event(yaml.AliasEvent):
+            raise ValueError("Записи agent-memory не поддерживают YAML-ссылки")
+        return super().compose_node(parent, index)
 
 
 def _modules() -> tuple:

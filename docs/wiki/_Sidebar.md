@@ -16,6 +16,7 @@
 - [Совместимость MCP обновлений](MCP-Compatible-Updates.md)
 - [Работа с картой](Explore-Code.md)
 - [Оценки и здоровье кода](Code-Health.md)
+- [Atlas Health в CI](Atlas-Health-CI.md)
 - [Установка](Installation.md)
 - [Репозитории Git](Remote-Repositories.md)
 - [Агенты и MCP](Agents-and-MCP.md)

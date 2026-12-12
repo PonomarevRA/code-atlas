@@ -11,16 +11,31 @@ export const EXAMPLE_RULES = {
 };
 const STATUS = {passed:'passed · Правило соблюдено',violated:'violated · Есть нарушение',unknown:'unknown · Недостаточно данных'};
 
+/** A proof link binds a retained run to the project and snapshot in the map. */
+function savedRunLink(search) {
+  const query = new URLSearchParams(search || '');
+  const projectId = query.get('repo'), snapshotId = query.get('snapshot');
+  const runId = query.get('run'), findingId = query.get('finding');
+  if (!projectId || !snapshotId || !/^[a-f0-9]{32}$/u.test(runId || '')) return null;
+  if (findingId && !/^[a-f0-9]{64}$/u.test(findingId)) return null;
+  return {projectId, snapshotId, runId, findingId};
+}
+
+
 /** Own one request generation and one source dialog; project changes invalidate all async delivery. */
 export class ArchitecturePage {
   constructor(document, {request=requestJson, storage=globalThis.localStorage} = {}) {
     this.document=document; this.request=request; this.storage=storage;
+    this.pendingRun=savedRunLink(globalThis.location?.search);
     this.projects=[]; this.drafts=new Map(); this.project=null; this.run=null; this.proof=null; this.revision=0;
     this.$=id=>document.getElementById('architecture-'+id);
     this.focus=new DialogFocus(this.$('source'), {onClose:()=>this.closeSource(),initialFocus:()=>this.$('source-close')});
     this.$('source-close').addEventListener('click',()=>this.closeSource());
     this.$('source').addEventListener('cancel',event=>{event.preventDefault();this.closeSource();});
     this.$('project').addEventListener('change',()=>this.selectProject());
+    this.fileGeneration=0;
+    this.$('file').addEventListener('change',()=>this.previewRules(this.$('file').files[0]));
+    this.$('restore').addEventListener('click',()=>this.restoreRules());
     this.$('run').addEventListener('click',()=>this.execute());
     this.$('reload').addEventListener('click',()=>this.loadProjects());
     this.$('more-rules').addEventListener('click',()=>this.loadCollection('rules',this.rulesCursor));
@@ -28,8 +43,55 @@ export class ArchitecturePage {
     this.$('more-edges').addEventListener('click',()=>this.openProof(this.proof.findingId,this.proof.nextOffset));
     this.$('rules').addEventListener('input',()=>{
       this.saveRules();
+      this.describeRules();
       if(this.run) this.$('status').textContent='Правила изменены. Показан предыдущий запуск; проверьте заново.';
     });
+  }
+
+  /** Identify the actual input separately from the retained run and its fingerprint. */
+  describeRules() {
+    this.$('rules').readOnly=Boolean(this.localRules);
+    this.$('restore').hidden=!this.localRules;
+    if(this.localRules){
+      this.$('origin').textContent='Локальный файл '+this.localRules.name+' · только чтение. Проверка запускается вручную.';
+    }else{
+      const example=this.$('rules').value===JSON.stringify(EXAMPLE_RULES,null,2);
+      this.$('origin').textContent=example?'Встроенный пример. Выберите architecture-rules.json своего проекта.':'Черновик выбранного проекта.';
+    }
+  }
+
+  /** Read an explicitly selected local JSON file without changing the saved draft or launching a check. */
+  async previewRules(file) {
+    if(!this.project || !file)return;
+    const generation=++this.fileGeneration, revision=this.revision;
+    this.$('file').value='';
+    try{
+      if(file.size>65536)throw Error('Размер файла превышает 64 КиБ.');
+      const text=await file.text();
+      if(revision!==this.revision || generation!==this.fileGeneration)return;
+      const data=JSON.parse(text);
+      if(data?.version!=='atlas-architecture-v1'||!Array.isArray(data.layers)||!Array.isArray(data.rules)){
+        throw Error('Нужен файл с правилами atlas-architecture-v1.');
+      }
+      const original=this.localRules?.original??this.$('rules').value;
+      this.localRules={name:file.name,original};
+      this.$('rules').value=text;
+      this.describeRules();
+      this.$('status').textContent='Открыто правил — '+data.rules.length+'. Новая проверка не запускалась.';
+    }catch(error){
+      if(revision!==this.revision || generation!==this.fileGeneration)return;
+      this.$('status').textContent=error instanceof SyntaxError?'В файле некорректный JSON.':error.message;
+    }
+  }
+
+  /** Return to exactly the draft displayed before file selection, cancelling late reads. */
+  restoreRules() {
+    this.fileGeneration++;
+    if(!this.localRules)return;
+    this.$('rules').value=this.localRules.original;
+    this.localRules=null;
+    this.describeRules();
+    this.$('status').textContent='Редактор восстановлен. Новая проверка не запускалась.';
   }
 
   /** Literal text prevents names/rules/source from becoming executable markup. */
@@ -37,7 +99,7 @@ export class ArchitecturePage {
   base() { return `/api/projects/${encodeURIComponent(this.project.id)}/architecture-checks`; }
   /** Session drafts survive unavailable browser storage;32 bounded project drafts are retained. */
   saveRules() {
-    if(!this.project) return;
+    if(!this.project || this.localRules) return;
     const draft=this.$('rules').value;
     if(draft.length>65536) return;
     this.drafts.delete(this.project.id); this.drafts.set(this.project.id,draft);
@@ -60,6 +122,7 @@ export class ArchitecturePage {
   busy(value) {
     for(const button of this.document.querySelectorAll('.architecture-page button')) button.disabled=value;
     this.$('rules').disabled=value;
+    this.$('file').disabled=value||!this.project;
     this.$('run').disabled=value || !this.project?.snapshotId;
     this.$('reload').disabled=value;
   }
@@ -76,7 +139,9 @@ export class ArchitecturePage {
     this.$('snapshot').textContent=this.project?.snapshotId ? `Снимок: ${this.project.snapshotId}` : 'У проекта ещё нет готовой карты.';
     let saved=this.drafts.get(this.project?.id);
     if(saved===undefined) {try {saved=this.storage?.getItem('atlas-architecture:'+this.project?.id);} catch {}}
+    this.localRules=null;
     this.$('rules').value=saved ?? JSON.stringify(EXAMPLE_RULES,null,2);
+    this.describeRules();
     this.$('status').textContent=this.project ? 'Готово к проверке.' : 'Добавьте проект на странице карты.';
     this.busy(false);
   }
@@ -90,6 +155,42 @@ export class ArchitecturePage {
       if(this.projects.some(item=>item.id===previous)) this.$('project').value=previous;
       this.selectProject();
     });
+    const saved = this.pendingRun;
+    this.pendingRun = null;
+    if (saved && this.projects.length) await this.loadSavedRun(saved);
+  }
+
+  /** Open a retained result without recomputing it or promoting a stale proof. */
+  async loadSavedRun(saved) {
+    if (this.project?.id !== saved.projectId || this.project.snapshotId !== saved.snapshotId) {
+      this.$('status').textContent='Сохранённая проверка устарела. Запустите проверку для текущего снимка.';
+      return;
+    }
+    let loaded = false;
+    await this.perform(async(request,current)=>{
+      const result=await request(`${this.base()}/${saved.runId}`);
+      if (!current()) return;
+      if (result.runId !== saved.runId || result.snapshotId !== saved.snapshotId || result.projectId !== saved.projectId) {
+        throw new Error('Результат не соответствует выбранному снимку и запуску.');
+      }
+      await this.showRun(result,request,current);
+      loaded = current();
+    });
+    if (loaded && saved.findingId) await this.openProof(saved.findingId,0);
+  }
+
+  /** Present the same immutable result for a new check and for an existing proof link. */
+  async showRun(result,request,current) {
+    this.run=result; this.proof=null;
+    for(const name of ['results','findings','edges','map']) this.$(name).replaceChildren();
+    this.$('more-edges').hidden=true; this.$('proof-status').textContent='Выберите нарушение.';
+    this.$('summary').textContent=`${STATUS[result.status]} · passed ${result.counts.passed}, violated ${result.counts.violated}, unknown ${result.counts.unknown}`;
+    this.$('context').textContent=`Снимок ${result.snapshotId} · исходники ${result.sourceFingerprint} · правила ${result.rulesFingerprint}`;
+    this.renderCollection(result,'rules');
+    this.findingsCursor=0; this.$('more-findings').hidden=false;
+    const findings=await request(`${this.base()}/${result.runId}?collection=findings&limit=20`);
+    if(!current()) return;
+    this.renderCollection(findings,'findings'); this.$('status').textContent='Результат — сохранённое наблюдение исходников.';
   }
 
   /** Preserve the chosen rules and identifiers; refresh projects explicitly after a409. */
@@ -99,16 +200,7 @@ export class ArchitecturePage {
       const rules=JSON.parse(this.$('rules').value);
       const result=await request(this.base(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({snapshotId:this.project.snapshotId,rules})});
       if(!current()) return;
-      this.run=result; this.proof=null;
-      for(const name of ['results','findings','edges','map']) this.$(name).replaceChildren();
-      this.$('more-edges').hidden=true; this.$('proof-status').textContent='Выберите нарушение.';
-      this.$('summary').textContent=`${STATUS[result.status]} · passed ${result.counts.passed}, violated ${result.counts.violated}, unknown ${result.counts.unknown}`;
-      this.$('context').textContent=`Снимок ${result.snapshotId} · исходники ${result.sourceFingerprint} · правила ${result.rulesFingerprint}`;
-      this.renderCollection(result,'rules');
-      this.findingsCursor=0; this.$('more-findings').hidden=false;
-      const findings=await request(`${this.base()}/${result.runId}?collection=findings&limit=20`);
-      if(!current()) return;
-      this.renderCollection(findings,'findings'); this.$('status').textContent='Проверка завершена. Результат — сохранённое наблюдение исходников.';
+      await this.showRun(result,request,current);
     });
   }
 

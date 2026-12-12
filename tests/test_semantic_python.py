@@ -213,3 +213,10 @@ def test_utf16_query_does_not_split_non_bmp_characters():
     assert python_worker.column(text, 0, 6) == 5
     with pytest.raises(UnicodeDecodeError):
         python_worker.column(text, 0, 2)
+
+
+@pytest.mark.parametrize('row,column', [(0,-1),(-1,0),(True,0),(0,False),(0,1.5),(1.0,0)])
+def test_worker_rejects_non_integer_and_negative_coordinates(row, column):
+    """Malformed protocol positions cannot wrap or coerce to a different source location."""
+    with pytest.raises(ValueError, match='invalid-query-coordinate'):
+        python_worker.column('abc\n', row, column)

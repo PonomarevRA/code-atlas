@@ -6,7 +6,7 @@ ID: `contract-qualification` · версия: `1.0.0` · статус карто
 
 Content hash: `d1e24a0edb00daf5f84f65c1661fbee5c9f4bbd3737c023b72aa2a7004ec51c8`.
 
-Catalog version: `3b1765c0fa5449368237cddb8631362e34807809260037307e3e8e95780f3fa5`.
+Catalog version: `ac84f68dfc9445b120b23c40baded78bb6b7137916a0766f5afb2cf82aca9223`.
 
 Квалификация применения в проекте: **not-assessed**. Чтение карточки не подтверждает внедрение.
 

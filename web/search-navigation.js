@@ -6,7 +6,7 @@ export function createSearchNavigation({ getScope, getNode, ensureGraph, navigat
     const requested = ++revision, scope = { ...getScope() };
     if (signal?.aborted || !scope.projectId || !scope.snapshotId) return false;
     try {
-      await ensureGraph(scope);
+      await ensureGraph(scope, { isCurrent: () => !signal?.aborted && requested === revision });
       const current = getScope();
       if (signal?.aborted || requested !== revision || current.projectId !== scope.projectId || current.snapshotId !== scope.snapshotId) return false;
       const node = getNode(id);

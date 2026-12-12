@@ -1,9 +1,11 @@
 """Orchestrate safe position resolution, observed dependencies and bounded source facts."""
 
+from .call_evidence import call_coverage
 from .graph import bound, index, traverse, bounded_value
 from .models import VERSION, PositionContextError, PositionContextInput
 from .source import resolve
 from .evidence import callers
+from .compact import compact_context
 
 
 def build(project_path, graph, body):
@@ -16,8 +18,11 @@ def build(project_path, graph, body):
             raise PositionContextError('Graph snapshot differs from request', 409, 'position_snapshot_changed')
     selection = resolve(project_path, graph, body, nodes)
     analysis, descriptions = selection.pop('_analysis'), selection.pop('_descriptions')
+    if body.view == 'compact':
+        return compact_context(graph, nodes, selection, analysis, body)
     caller_evidence = callers(graph, nodes, selection['anchorId'], analysis, descriptions, body.direction)
     selected_nodes, edges, sections, coverage = traverse(graph, nodes, selection['anchorId'], body)
+    coverage['calls'] = call_coverage(selection, analysis, nodes, selection['anchorId'])
     description = selection.pop('sourceEvidence')
     evidence, limited = bounded_value({'events': description.get('events', []),
                                        'guards': (description.get('controlFlow') or {}).get('branches', []),

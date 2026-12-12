@@ -7,6 +7,7 @@ from .entrypoints import build_entrypoints
 from .system_architecture import build_system_architecture
 from .system_federation import build_federated_architecture
 from .architecture_enrichment import enrich_architecture
+from .architecture_overview import ArchitectureOverviewInput, build_overview, overview_page
 from .node_description import build_node_description
 from .execution_path import ExecutionPathError, build_execution_path
 from .git_compare import GitCompareError, compare_graph
@@ -32,10 +33,13 @@ class SourceFilesInput(BaseModel):
 def register_graph_analysis_routes(app: FastAPI, store: ProjectStore, *,
                                    entrypoints_builder=build_entrypoints,
                                    federation_builder=build_federated_architecture,
+                                   federation_revision=None,
+                                   architecture_reads_shared_graph: bool = False,
                                    systems_builder=build_system_architecture,
                                    description_builder=build_node_description,
                                    description_reads_shared_graph: bool = False,
                                    path_builder=build_execution_path,
+                                   path_reads_shared_graph: bool = False,
                                    comparison_builder=compare_graph,
                                    source_reader=read_node_source) -> None:
     """
@@ -49,11 +53,15 @@ def register_graph_analysis_routes(app: FastAPI, store: ProjectStore, *,
         store: Общее хранилище и владелец границ snapshot/maintenance.
         entrypoints_builder: Анализатор входов для закреплённого графа.
         federation_builder: Сборщик согласованной федерации проектов.
+        federation_revision: Необязательная версия заменяемого адаптера для общего кэша.
+        architecture_reads_shared_graph: Доверенные сборщики читают компактную immutable-проекцию.
         systems_builder: Сборщик системной архитектуры.
         description_builder: Сборщик описания выбранного raw-узла.
         description_reads_shared_graph: Явное согласие проверенного адаптера на
             чтение общего графа без изменений. Произвольные адаптеры получают копию.
         path_builder: Сборщик статического пути выполнения.
+        path_reads_shared_graph: Доверенный адаптер читает общий граф без изменений;
+            по умолчанию заменяемый сборщик получает собственную копию снимка.
         comparison_builder: Анализатор ограниченного сравнения Git.
         source_reader: Защищённый читатель исходного файла.
     Returns:
@@ -158,15 +166,30 @@ def register_graph_analysis_routes(app: FastAPI, store: ProjectStore, *,
         Ошибки StoreError: 404 для неизвестных raw IDs, 409 для смены snapshot/исходника;
         структурные бюджеты остаются внутри существующих доверенных анализаторов.
         """
-        snapshots = store.federation_snapshots(project_id, body.snapshotId, body.relatedProjectIds)
-        result = federation_builder(snapshots, body.snapshotId)
-        primary = next(item for item in snapshots if item['id'] == project_id)
+        if architecture_reads_shared_graph:
+            snapshots = store.federation_snapshots(project_id, body.snapshotId, body.relatedProjectIds,
+                                                   architecture_only=True)
+        else:
+            snapshots = store.federation_snapshots(project_id, body.snapshotId, body.relatedProjectIds)
+        # The overview reuses this reader with a stricter, extended DTO; ordinary
+        # system-architecture requests retain the existing FederationInput contract.
+        continuation = {}
+        if isinstance(body, ArchitectureOverviewInput):
+            continuation = {'code_offset': body.codeOffset, 'expected_code_revision': body.expectedCodeRevision}
         try:
-            result = enrich_architecture(result, primary, body.visitedNodeIds)
+            result = build_overview(snapshots, body.snapshotId, body.visitedNodeIds, project_id,
+                                    body.discovery, federation_builder=federation_builder, enricher=enrich_architecture,
+                                    adapter_revision=federation_revision() if federation_revision else None,
+                                    **continuation)
         except ExecutionPathError as error:
             raise StoreError(str(error), error.status) from error
         store.assert_snapshots({item["id"]: item["snapshotId"] for item in snapshots})
         return result
+
+    @app.post('/api/projects/{project_id}/architecture-overview')
+    def architecture_overview(project_id: str, body: ArchitectureOverviewInput):
+        """Expose the same architecture as bounded agent pages with explicit source revision."""
+        return overview_page(federated_system_architecture(project_id, body), body)
 
     @app.get("/api/projects/{project_id}/system-architecture")
     def system_architecture(project_id: str, snapshotId: str = Query(min_length=1, max_length=128)):
@@ -273,13 +296,40 @@ def register_graph_analysis_routes(app: FastAPI, store: ProjectStore, *,
 
     @app.post("/api/projects/{project_id}/execution-path")
     def execution_path(project_id: str, body: ExecutionPathInput):
-        """Строит отдельный ограниченный статический путь для закреплённого снимка."""
-        project_path, snapshot = store.comparison_snapshot(project_id)
-        if snapshot["metadata"]["snapshotId"] != body.snapshotId:
-            raise StoreError("Карта обновилась. Загрузите её перед анализом пути.", 409)
+        """
+        Build a pinned path, copying only its output for an audited read-only adapter.
+
+        Shared input remains owned by the store. Analysis and response copying run
+        outside its registry lock; arbitrary adapters keep the private-copy default.
+        A changed pinned revision during analysis or copying rejects this response.
+
+        Args:
+            project_id: Registered project whose snapshot is pinned for this request.
+            body: Expected revision, raw root node and existing traversal budgets.
+        Returns:
+            Bounded path facts; a changed revision raises the existing StoreError409.
+        """
+        def read_path(project_path, snapshot):
+            """
+            Check captured metadata before invoking the selected path adapter.
+
+            Args:
+                project_path: Checkout root pinned by the store.
+                snapshot: Selected shared or private graph of the expected revision.
+            Returns:
+                Path facts from the adapter, ready for the caller's ownership checks.
+            """
+            if snapshot["metadata"]["snapshotId"] != body.snapshotId:
+                raise StoreError("Карта обновилась. Загрузите её перед анализом пути.", 409)
+            return path_builder(project_path, snapshot, body.nodeId, body.snapshotId,
+                                body.maxDepth, body.maxNodes)
+
         try:
-            result = path_builder(project_path, snapshot, body.nodeId, body.snapshotId,
-                                          body.maxDepth, body.maxNodes)
+            if path_reads_shared_graph:
+                result = store._read_snapshot_analysis(project_id, body.snapshotId, read_path)
+            else:
+                project_path, snapshot = store.comparison_snapshot(project_id)
+                result = read_path(project_path, snapshot)
         except ExecutionPathError as error:
             raise StoreError(str(error), error.status) from error
         store.assert_snapshot(project_id, body.snapshotId)

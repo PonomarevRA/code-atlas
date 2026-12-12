@@ -7,7 +7,7 @@ import sys
 from urllib.parse import quote
 
 from .semantic_engine_settings import FIELDS
-from .semantic_process import discover_executable, discover_node_executable
+from .semantic_process import discover_executable, discover_node_executable, outside_checkout
 from .semantic_provider_registry import create_semantic_provider
 from .store import StoreError
 
@@ -61,11 +61,9 @@ def _existing(values):
 
 
 def _typescript(root):
-    """Inspect the same fixed project/global TS locations as the source-only provider."""
+    """Suggest host installations only, matching the TypeScript provider."""
     node = discover_node_executable()
     values = [os.environ.get('ATLAS_TYPESCRIPT_PATH')]
-    if root is not None:
-        values.append(root / 'node_modules/typescript/lib/typescript.js')
     if node is not None:
         values.append(node.parent.parent / 'lib/node_modules/typescript/lib/typescript.js')
     return {'nodePath': _existing([node]), 'enginePath': _existing(values)}
@@ -74,9 +72,6 @@ def _typescript(root):
 def _python(root):
     """List existing known interpreters without importing Jedi or any project module."""
     values = [os.environ.get('ATLAS_JEDI_PYTHON')]
-    if root is not None:
-        values.extend(root / relative for relative in ('.venv/bin/python', 'venv/bin/python',
-                                                       '.venv/Scripts/python.exe', 'venv/Scripts/python.exe'))
     if not getattr(sys, 'frozen', False):
         values.append(sys.executable)
     values.extend((discover_executable('python3'), discover_executable('python')))
@@ -133,6 +128,9 @@ def engine_diagnostics(store, settings, mod_id, project_id=None):
     try:
         paths = settings.read().get(mod_id, {})
         candidates = _candidates(declaration, root)
+        if root is not None:
+            for name, values in candidates.items():
+                candidates[name] = [path for path in values if outside_checkout(path, root)]
     except (OSError, ValueError, AttributeError) as error:
         raise StoreError('Диагностика путей недоступна. Проверьте настройки и установленные файлы.', 409) from error
     fields = FIELDS[declaration['strategy']]

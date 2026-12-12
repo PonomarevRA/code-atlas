@@ -69,7 +69,8 @@ def test_real_host_controls_order_boundaries_and_async(tmp_path):
     assert [s['kind'] for s in steps][-4:] == ['loop', 'loop', 'call', 'return']
     assert [s['label'] for s in steps[-3]['condition']] == ['pending()']
     assert {t['kind'] for t in result['controlFlow']['terminals']} == {'continue', 'break', 'return'}
-    assert result['parameterFacts']['status'] == result['attributeFacts']['status'] == 'unavailable'
+    assert result['parameterFacts']['status'] == 'declaration-only'
+    assert result['attributeFacts']['status'] == 'unavailable'
     assert 'C#' not in result['parameterFacts']['warning']
     call_rows = [s for s in walk(steps) if s['kind'] == 'call']
     assert len(call_rows) == len(result['events'])
@@ -393,3 +394,42 @@ def test_exact_representative_tree(tmp_path):
             ['branch','skip()', [('true',[['continue','continue']],None), ('false',[],'skip')]],
             ['call','work()'], ['break','break']], []],
         ['return','return x']]
+
+
+def test_parameter_roles_defaults_are_lexical_and_bounded():
+    """Declaration roles are useful without running defaults or claiming parameter dataflow."""
+    result = direct('def run(a, /, b: int = dangerous(), *items, required, flag=False, **options):\n    return b\n')
+    facts = result['parameterFacts']
+    assert facts['status'] == 'declaration-only'
+    assert facts['conditionsStatus'] == 'unavailable'
+    assert [p['parameterKind'] for p in facts['parameters']] == [
+        'positional-only', 'positional-or-keyword', 'variadic-positional',
+        'keyword-only', 'keyword-only', 'variadic-keyword']
+    assert [p['defaultValue'] for p in facts['parameters']] == [None, 'dangerous()', None, None, 'False', None]
+    assert [p['required'] for p in facts['parameters']] == [True, False, False, True, False, False]
+    assert names(result) == []
+    assert not facts['truncated']
+    crowded = direct('def run(' + ','.join('p' + str(i) for i in range(45)) + '):\n    pass\n')
+    assert len(crowded['parameterFacts']['parameters']) == 40
+    assert crowded['parameterFacts']['truncated']
+
+
+def test_await_named_expression_marks_only_the_selected_value():
+    """Assignment returns its RHS value; argument calls are not themselves awaited."""
+    result = direct('async def run(flag):\n    await (pending := load(inner()))\n    await ((other := yes()) if flag else no())\n')
+    events = {event['callee']: event for event in result['events']}
+    assert not events['inner']['awaited']
+    assert events['load']['awaited']
+    assert events['yes']['awaited'] and events['no']['awaited']
+    assert events['yes']['branchIds'] != events['no']['branchIds']
+    assert all(not event['parallel'] for event in events.values())
+
+
+def test_compact_parameters_share_the_explicit_declaration_limit():
+    """The legacy list must not bypass the declaration fact cap on high-arity functions."""
+    result = direct('def run(' + ','.join('p' + str(i) for i in range(80)) + '):\n    return p0\n')
+    assert len(result['parameters']) == 40
+    assert result['parametersTruncated']
+    assert [item['name'] for item in result['parameters']] == [item['name'] for item in result['parameterFacts']['parameters']]
+    small = direct('def run(a, /, *, flag=False):\n    return a\n')
+    assert len(small['parameters']) == 2 and not small['parametersTruncated']

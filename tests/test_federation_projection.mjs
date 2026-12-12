@@ -21,8 +21,8 @@ element('view-mode').value='system';element('system-scale').value='projects';ele
 let related=['two'];const requests=[],opened=[];
 const state={project:{id:'one'},graph:{metadata:{snapshotId:'s'},codeProjects:[]},codeProjectIds:null,answerRevision:0};
 const controller=new SystemArchitectureView({state,view:{renderOverview:()=>{},fit:()=>{}},controls:()=>{},openProjectCode:(...ids)=>opened.push(ids),getRelatedIds:()=>related,fetcher:(url,options)=>new Promise(resolve=>requests.push({url,options,resolve}))});
-const first=controller.load();assert.equal(requests[0].options.method,'POST');assert.deepEqual(JSON.parse(requests[0].options.body),{snapshotId:'s',relatedProjectIds:['two'],visitedNodeIds:[]});
-related=[];const second=controller.load();assert.equal(requests[1].options.method,'POST');assert.deepEqual(JSON.parse(requests[1].options.body),{snapshotId:'s',relatedProjectIds:[],visitedNodeIds:[]});
+const first=controller.load();assert.equal(requests[0].options.method,'POST');assert.deepEqual(JSON.parse(requests[0].options.body),{snapshotId:'s',relatedProjectIds:['two'],visitedNodeIds:[],discovery:'configuration'});
+related=[];const second=controller.load();assert.equal(requests[1].options.method,'POST');assert.deepEqual(JSON.parse(requests[1].options.body),{snapshotId:'s',relatedProjectIds:[],visitedNodeIds:[],discovery:'configuration'});
 requests[1].resolve({ok:true,json:async()=>({...data,nodes:[],edges:[]})});await second;
 requests[0].resolve({ok:true,json:async()=>data});await first;assert.equal(controller.data.nodes.length,0);
 related=['two'];const third=controller.load();requests[2].resolve({ok:true,json:async()=>data});await third;

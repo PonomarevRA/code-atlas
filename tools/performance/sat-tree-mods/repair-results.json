@@ -1,0 +1,5506 @@
+{
+  "bundled_manifests": 47,
+  "pysat": "1.9.dev22",
+  "python": "3.13.2",
+  "repeats": 120,
+  "cases": [
+    {
+      "case": "python",
+      "variables": {
+        "bench-nunit-provider": 1,
+        "bench-python-provider": 2,
+        "build-gradle": 3,
+        "framework-allure": 4,
+        "framework-fastapi": 5,
+        "framework-fastmcp": 6,
+        "framework-junit4": 7,
+        "framework-junit5": 8,
+        "framework-mstest": 9,
+        "framework-nunit": 10,
+        "framework-testng": 11,
+        "framework-xunit": 12,
+        "language-cpp": 13,
+        "language-csharp": 14,
+        "language-go": 15,
+        "language-html": 16,
+        "language-java": 17,
+        "language-javascript": 18,
+        "language-kotlin": 19,
+        "language-php": 20,
+        "language-python": 21,
+        "language-rust": 22,
+        "language-swift": 23,
+        "language-typescript": 24
+      },
+      "candidate_switches": [
+        "bench-python-provider",
+        "language-python"
+      ],
+      "initial_on": [
+        "bench-python-provider",
+        "build-gradle",
+        "framework-allure",
+        "framework-fastapi",
+        "framework-fastmcp",
+        "framework-junit4",
+        "framework-junit5",
+        "framework-mstest",
+        "framework-nunit",
+        "framework-testng",
+        "framework-xunit",
+        "language-cpp",
+        "language-csharp",
+        "language-go",
+        "language-html",
+        "language-java",
+        "language-javascript",
+        "language-kotlin",
+        "language-php",
+        "language-python",
+        "language-rust",
+        "language-swift",
+        "language-typescript"
+      ],
+      "rules": [
+        {
+          "clause": [
+            -1,
+            14
+          ],
+          "kind": "dependency",
+          "detail": "bench-nunit-provider requires language-csharp",
+          "sources": [
+            {
+              "manifest": "generated:bench-nunit-provider/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-csharp",
+              "copied_from": "mods/framework-nunit/mod.json"
+            }
+          ]
+        },
+        {
+          "clause": [
+            -4,
+            17
+          ],
+          "kind": "dependency",
+          "detail": "framework-allure requires language-java",
+          "sources": [
+            {
+              "manifest": "mods/framework-allure/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-java",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -5,
+            21
+          ],
+          "kind": "dependency",
+          "detail": "framework-fastapi requires language-python",
+          "sources": [
+            {
+              "manifest": "mods/framework-fastapi/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-python",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -6,
+            21
+          ],
+          "kind": "dependency",
+          "detail": "framework-fastmcp requires language-python",
+          "sources": [
+            {
+              "manifest": "mods/framework-fastmcp/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-python",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -7,
+            17
+          ],
+          "kind": "dependency",
+          "detail": "framework-junit4 requires language-java",
+          "sources": [
+            {
+              "manifest": "mods/framework-junit4/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-java",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -8,
+            17
+          ],
+          "kind": "dependency",
+          "detail": "framework-junit5 requires language-java",
+          "sources": [
+            {
+              "manifest": "mods/framework-junit5/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-java",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -9,
+            14
+          ],
+          "kind": "dependency",
+          "detail": "framework-mstest requires language-csharp",
+          "sources": [
+            {
+              "manifest": "mods/framework-mstest/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-csharp",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -10,
+            14
+          ],
+          "kind": "dependency",
+          "detail": "framework-nunit requires language-csharp",
+          "sources": [
+            {
+              "manifest": "mods/framework-nunit/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-csharp",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -11,
+            17
+          ],
+          "kind": "dependency",
+          "detail": "framework-testng requires language-java",
+          "sources": [
+            {
+              "manifest": "mods/framework-testng/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-java",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -12,
+            14
+          ],
+          "kind": "dependency",
+          "detail": "framework-xunit requires language-csharp",
+          "sources": [
+            {
+              "manifest": "mods/framework-xunit/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-csharp",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -1,
+            -10
+          ],
+          "kind": "provider",
+          "detail": "Conflicting analysis annotation providers for NUnit.Framework.TestAttribute",
+          "sources": [
+            {
+              "manifest": "generated:bench-nunit-provider/mod.json",
+              "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+              "value": "NUnit.Framework.TestAttribute",
+              "copied_from": "mods/framework-nunit/mod.json"
+            },
+            {
+              "manifest": "mods/framework-nunit/mod.json",
+              "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+              "value": "NUnit.Framework.TestAttribute",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -2,
+            -21
+          ],
+          "kind": "provider",
+          "detail": "Conflicting analysis project providers for .py",
+          "sources": [
+            {
+              "manifest": "generated:bench-python-provider/mod.json",
+              "pointer": "/analysis/projectRules/0/extensions/0",
+              "value": ".py",
+              "copied_from": "mods/language-python/mod.json"
+            },
+            {
+              "manifest": "mods/language-python/mod.json",
+              "pointer": "/analysis/projectRules/0/extensions/0",
+              "value": ".py",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -1
+          ],
+          "kind": "pinned",
+          "detail": "bench-nunit-provider=off",
+          "sources": []
+        },
+        {
+          "clause": [
+            3
+          ],
+          "kind": "pinned",
+          "detail": "build-gradle=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            4
+          ],
+          "kind": "pinned",
+          "detail": "framework-allure=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            5
+          ],
+          "kind": "pinned",
+          "detail": "framework-fastapi=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            6
+          ],
+          "kind": "pinned",
+          "detail": "framework-fastmcp=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            7
+          ],
+          "kind": "pinned",
+          "detail": "framework-junit4=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            8
+          ],
+          "kind": "pinned",
+          "detail": "framework-junit5=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            9
+          ],
+          "kind": "pinned",
+          "detail": "framework-mstest=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            10
+          ],
+          "kind": "pinned",
+          "detail": "framework-nunit=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            11
+          ],
+          "kind": "pinned",
+          "detail": "framework-testng=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            12
+          ],
+          "kind": "pinned",
+          "detail": "framework-xunit=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            13
+          ],
+          "kind": "pinned",
+          "detail": "language-cpp=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            14
+          ],
+          "kind": "pinned",
+          "detail": "language-csharp=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            15
+          ],
+          "kind": "pinned",
+          "detail": "language-go=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            16
+          ],
+          "kind": "pinned",
+          "detail": "language-html=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            17
+          ],
+          "kind": "pinned",
+          "detail": "language-java=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            18
+          ],
+          "kind": "pinned",
+          "detail": "language-javascript=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            19
+          ],
+          "kind": "pinned",
+          "detail": "language-kotlin=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            20
+          ],
+          "kind": "pinned",
+          "detail": "language-php=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            22
+          ],
+          "kind": "pinned",
+          "detail": "language-rust=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            23
+          ],
+          "kind": "pinned",
+          "detail": "language-swift=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            24
+          ],
+          "kind": "pinned",
+          "detail": "language-typescript=on",
+          "sources": []
+        }
+      ],
+      "budget_clauses": [
+        [
+          [
+            2
+          ],
+          [
+            21
+          ]
+        ],
+        [
+          [
+            2,
+            21
+          ]
+        ],
+        []
+      ],
+      "order": [
+        3,
+        13,
+        15,
+        16,
+        18,
+        19,
+        20,
+        22,
+        23,
+        24,
+        2,
+        4,
+        5,
+        6,
+        21,
+        7,
+        8,
+        9,
+        11,
+        17,
+        12,
+        1,
+        10,
+        14
+      ],
+      "setup_ns": {
+        "budgets": 12833,
+        "factors": 93709,
+        "order": 191583
+      },
+      "disjoint_lower_bound": {
+        "conditions": 2,
+        "hard_rule_indexes": [
+          11
+        ],
+        "manifest_fields": [
+          {
+            "manifest": "generated:bench-python-provider/mod.json",
+            "pointer": "/analysis/projectRules/0/extensions/0",
+            "value": ".py",
+            "copied_from": "mods/language-python/mod.json"
+          },
+          {
+            "manifest": "mods/language-python/mod.json",
+            "pointer": "/analysis/projectRules/0/extensions/0",
+            "value": ".py",
+            "copied_from": null
+          }
+        ],
+        "lower_bound": 1,
+        "disjoint_movable_groups": [
+          [
+            2,
+            21
+          ]
+        ]
+      },
+      "results": {
+        "glucose": {
+          "optimum": 1,
+          "active": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "lower": {
+            "core": [
+              2,
+              11,
+              15,
+              34,
+              35
+            ]
+          },
+          "calls": [
+            {
+              "budget": 0,
+              "unsat": true
+            }
+          ],
+          "changes": [
+            "bench-python-provider"
+          ],
+          "explanation": {
+            "conditions": 4,
+            "hard_rule_indexes": [
+              2,
+              11,
+              15
+            ],
+            "manifest_fields": [
+              {
+                "manifest": "generated:bench-python-provider/mod.json",
+                "pointer": "/analysis/projectRules/0/extensions/0",
+                "value": ".py",
+                "copied_from": "mods/language-python/mod.json"
+              },
+              {
+                "manifest": "mods/framework-fastapi/mod.json",
+                "pointer": "/requires/0",
+                "value": "language-python",
+                "copied_from": null
+              },
+              {
+                "manifest": "mods/language-python/mod.json",
+                "pointer": "/analysis/projectRules/0/extensions/0",
+                "value": ".py",
+                "copied_from": null
+              }
+            ],
+            "budget_clauses_in_core": 2,
+            "grouped_trimmed": {
+              "conditions": 2,
+              "hard_rule_indexes": [
+                11
+              ],
+              "manifest_fields": [
+                {
+                  "manifest": "generated:bench-python-provider/mod.json",
+                  "pointer": "/analysis/projectRules/0/extensions/0",
+                  "value": ".py",
+                  "copied_from": "mods/language-python/mod.json"
+                },
+                {
+                  "manifest": "mods/language-python/mod.json",
+                  "pointer": "/analysis/projectRules/0/extensions/0",
+                  "value": ".py",
+                  "copied_from": null
+                }
+              ]
+            },
+            "unit_replay": "PASS"
+          }
+        },
+        "sat-tree": {
+          "optimum": 1,
+          "active": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "lower": {
+            "core": [
+              11,
+              34,
+              35
+            ],
+            "proof": {
+              "tree": {
+                "bags": [
+                  {
+                    "variable": 3,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 13,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 15,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 16,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 18,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 19,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 20,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 22,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 23,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 24,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 4,
+                    "interface": [
+                      17
+                    ],
+                    "parent": 17
+                  },
+                  {
+                    "variable": 5,
+                    "interface": [
+                      21
+                    ],
+                    "parent": 21
+                  },
+                  {
+                    "variable": 6,
+                    "interface": [
+                      21
+                    ],
+                    "parent": 21
+                  },
+                  {
+                    "variable": 7,
+                    "interface": [
+                      17
+                    ],
+                    "parent": 17
+                  },
+                  {
+                    "variable": 8,
+                    "interface": [
+                      17
+                    ],
+                    "parent": 17
+                  },
+                  {
+                    "variable": 9,
+                    "interface": [
+                      14
+                    ],
+                    "parent": null
+                  },
+                  {
+                    "variable": 11,
+                    "interface": [
+                      17
+                    ],
+                    "parent": 17
+                  },
+                  {
+                    "variable": 17,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 12,
+                    "interface": [
+                      14
+                    ],
+                    "parent": null
+                  },
+                  {
+                    "variable": 2,
+                    "interface": [
+                      21
+                    ],
+                    "parent": 21
+                  },
+                  {
+                    "variable": 21,
+                    "interface": [],
+                    "parent": null
+                  }
+                ],
+                "root_interface": [
+                  1,
+                  10,
+                  14
+                ]
+              },
+              "tree_metrics": {
+                "initial_active_clauses": 25,
+                "residual_clauses": 1,
+                "residual_variables": 0,
+                "projected_variables": 21,
+                "max_interface": 1,
+                "pairs": 2,
+                "archive_rows": 38,
+                "seconds": 0.0004199999966658652,
+                "Boolean_assignment_enumeration": false,
+                "SAT_value_branching": false
+              },
+              "status": "UNSAT_PROOF",
+              "stage": "tree",
+              "row_proof": [
+                {
+                  "clause": [
+                    -2,
+                    -21
+                  ],
+                  "input_index": 11
+                },
+                {
+                  "clause": [
+                    2
+                  ],
+                  "input_index": 34
+                },
+                {
+                  "clause": [
+                    21
+                  ],
+                  "input_index": 35
+                },
+                {
+                  "clause": [
+                    -21
+                  ],
+                  "parents": [
+                    1,
+                    0
+                  ],
+                  "pivot": 2
+                },
+                {
+                  "clause": [],
+                  "parents": [
+                    2,
+                    3
+                  ],
+                  "pivot": 21
+                }
+              ],
+              "empty_clause_row": 4
+            }
+          },
+          "changes": [
+            "bench-python-provider"
+          ],
+          "explanation": {
+            "conditions": 2,
+            "hard_rule_indexes": [
+              11
+            ],
+            "manifest_fields": [
+              {
+                "manifest": "generated:bench-python-provider/mod.json",
+                "pointer": "/analysis/projectRules/0/extensions/0",
+                "value": ".py",
+                "copied_from": "mods/language-python/mod.json"
+              },
+              {
+                "manifest": "mods/language-python/mod.json",
+                "pointer": "/analysis/projectRules/0/extensions/0",
+                "value": ".py",
+                "copied_from": null
+              }
+            ],
+            "budget_clauses_in_core": 2,
+            "grouped_trimmed": {
+              "conditions": 2,
+              "hard_rule_indexes": [
+                11
+              ],
+              "manifest_fields": [
+                {
+                  "manifest": "generated:bench-python-provider/mod.json",
+                  "pointer": "/analysis/projectRules/0/extensions/0",
+                  "value": ".py",
+                  "copied_from": "mods/language-python/mod.json"
+                },
+                {
+                  "manifest": "mods/language-python/mod.json",
+                  "pointer": "/analysis/projectRules/0/extensions/0",
+                  "value": ".py",
+                  "copied_from": null
+                }
+              ]
+            },
+            "unit_replay": "PASS"
+          }
+        },
+        "hybrid": {
+          "optimum": 1,
+          "active": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "lower": {
+            "core": [
+              2,
+              11,
+              15,
+              34,
+              35
+            ],
+            "traces": [
+              [
+                {
+                  "clause": [
+                    -2,
+                    -21
+                  ],
+                  "input_index": 11
+                }
+              ],
+              [
+                {
+                  "clause": [
+                    -5,
+                    21
+                  ],
+                  "input_index": 2
+                },
+                {
+                  "clause": [
+                    5
+                  ],
+                  "input_index": 15
+                },
+                {
+                  "clause": [
+                    21
+                  ],
+                  "parents": [
+                    1,
+                    0
+                  ],
+                  "pivot": 5
+                }
+              ]
+            ],
+            "residual_core": [
+              [
+                -2,
+                -21
+              ],
+              [
+                21
+              ]
+            ],
+            "residual_budget": [
+              [
+                2
+              ],
+              [
+                21
+              ]
+            ]
+          },
+          "calls": [
+            {
+              "budget": 0,
+              "unsat": true
+            }
+          ],
+          "projection": {
+            "projected": 22,
+            "residual_clauses": 2,
+            "residual_variables": 2,
+            "glucose_calls": 2
+          },
+          "changes": [
+            "bench-python-provider"
+          ],
+          "explanation": {
+            "conditions": 4,
+            "hard_rule_indexes": [
+              2,
+              11,
+              15
+            ],
+            "manifest_fields": [
+              {
+                "manifest": "generated:bench-python-provider/mod.json",
+                "pointer": "/analysis/projectRules/0/extensions/0",
+                "value": ".py",
+                "copied_from": "mods/language-python/mod.json"
+              },
+              {
+                "manifest": "mods/framework-fastapi/mod.json",
+                "pointer": "/requires/0",
+                "value": "language-python",
+                "copied_from": null
+              },
+              {
+                "manifest": "mods/language-python/mod.json",
+                "pointer": "/analysis/projectRules/0/extensions/0",
+                "value": ".py",
+                "copied_from": null
+              }
+            ],
+            "budget_clauses_in_core": 2,
+            "grouped_trimmed": {
+              "conditions": 2,
+              "hard_rule_indexes": [
+                11
+              ],
+              "manifest_fields": [
+                {
+                  "manifest": "generated:bench-python-provider/mod.json",
+                  "pointer": "/analysis/projectRules/0/extensions/0",
+                  "value": ".py",
+                  "copied_from": "mods/language-python/mod.json"
+                },
+                {
+                  "manifest": "mods/language-python/mod.json",
+                  "pointer": "/analysis/projectRules/0/extensions/0",
+                  "value": ".py",
+                  "copied_from": null
+                }
+              ]
+            },
+            "unit_replay": "PASS"
+          }
+        },
+        "dense": {
+          "optimum": 1,
+          "active": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "changes": [
+            "bench-python-provider"
+          ],
+          "comparison": {
+            "messages": 24,
+            "nonempty_interfaces": 11,
+            "max_width": 2,
+            "interface_dense_cells": 24,
+            "interface_payload_slots": 24,
+            "compressed_interfaces": 0,
+            "compressed_nonzero_interfaces": 0
+          }
+        },
+        "squares": {
+          "optimum": 1,
+          "active": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "changes": [
+            "bench-python-provider"
+          ],
+          "comparison": {
+            "messages": 24,
+            "nonempty_interfaces": 11,
+            "max_width": 2,
+            "interface_dense_cells": 24,
+            "interface_payload_slots": 20,
+            "compressed_interfaces": 1,
+            "compressed_nonzero_interfaces": 0
+          }
+        }
+      },
+      "timings": {
+        "glucose": {
+          "samples_ns": [
+            67958,
+            67875,
+            70625,
+            70833,
+            59542,
+            87292,
+            78958,
+            74750,
+            78083,
+            65292,
+            69333,
+            63333,
+            67375,
+            96541,
+            76000,
+            76625,
+            55709,
+            113459,
+            82458,
+            62458,
+            80458,
+            59000,
+            64083,
+            86542,
+            85292,
+            63000,
+            63333,
+            71292,
+            69083,
+            91208,
+            74667,
+            57041,
+            63708,
+            56208,
+            79042,
+            74916,
+            56667,
+            110125,
+            71292,
+            90959,
+            69084,
+            76000,
+            70625,
+            70750,
+            103292,
+            72208,
+            135000,
+            61416,
+            62042,
+            65167,
+            67625,
+            87125,
+            63084,
+            87083,
+            59917,
+            80542,
+            70334,
+            68583,
+            73584,
+            86458,
+            78708,
+            74208,
+            66708,
+            74250,
+            57208,
+            59042,
+            59833,
+            64291,
+            61833,
+            116541,
+            57084,
+            61375,
+            75041,
+            66958,
+            60709,
+            72166,
+            57458,
+            69208,
+            54000,
+            67291,
+            67708,
+            59416,
+            66416,
+            76875,
+            102167,
+            61667,
+            54708,
+            56959,
+            54667,
+            75625,
+            77750,
+            63292,
+            73167,
+            55500,
+            53500,
+            56417,
+            54750,
+            74209,
+            53917,
+            76334,
+            71959,
+            56709,
+            56375,
+            58250,
+            61542,
+            54417,
+            84500,
+            102542,
+            60292,
+            53000,
+            72375,
+            72375,
+            81584,
+            58042,
+            53959,
+            53042,
+            56375,
+            74292,
+            56834,
+            58958
+          ],
+          "median_us": 67.9165,
+          "p95_us": 102.167
+        },
+        "sat-tree": {
+          "samples_ns": [
+            859500,
+            846542,
+            1052500,
+            779167,
+            987375,
+            901958,
+            1048875,
+            849084,
+            806417,
+            896583,
+            901333,
+            885208,
+            917083,
+            915417,
+            833417,
+            824125,
+            755625,
+            868250,
+            802500,
+            777583,
+            851125,
+            780208,
+            836916,
+            846833,
+            878709,
+            782333,
+            880875,
+            792958,
+            1193916,
+            959000,
+            907500,
+            960167,
+            926125,
+            1052333,
+            900583,
+            954708,
+            831083,
+            857917,
+            1029458,
+            797291,
+            822625,
+            785042,
+            804500,
+            814666,
+            955333,
+            964666,
+            1043708,
+            1039125,
+            794917,
+            794041,
+            902125,
+            972250,
+            799125,
+            845500,
+            943500,
+            848916,
+            839791,
+            1011541,
+            930584,
+            900291,
+            1018750,
+            945083,
+            912167,
+            956916,
+            780125,
+            777458,
+            884084,
+            825500,
+            886458,
+            785458,
+            792625,
+            910583,
+            857833,
+            782458,
+            790709,
+            869041,
+            777792,
+            798042,
+            829125,
+            794917,
+            857625,
+            808917,
+            916833,
+            945167,
+            1065792,
+            799000,
+            793791,
+            816750,
+            769500,
+            828042,
+            800833,
+            788000,
+            831333,
+            759833,
+            789958,
+            750959,
+            775417,
+            807042,
+            809583,
+            902750,
+            917583,
+            792458,
+            769125,
+            945875,
+            781125,
+            799708,
+            915084,
+            1012291,
+            970917,
+            765875,
+            915000,
+            933250,
+            782709,
+            788042,
+            748333,
+            764250,
+            767125,
+            791084,
+            922625,
+            833792
+          ],
+          "median_us": 846.021,
+          "p95_us": 1039.125
+        },
+        "hybrid": {
+          "samples_ns": [
+            455958,
+            527875,
+            465792,
+            582917,
+            515958,
+            527583,
+            472000,
+            527833,
+            414875,
+            492500,
+            484125,
+            621333,
+            570583,
+            525417,
+            502834,
+            413792,
+            406000,
+            401375,
+            461417,
+            432750,
+            626833,
+            434500,
+            464250,
+            560125,
+            460583,
+            415917,
+            524708,
+            516708,
+            424250,
+            535667,
+            463459,
+            466792,
+            427083,
+            474000,
+            535250,
+            506417,
+            500084,
+            492084,
+            502209,
+            531083,
+            449917,
+            424750,
+            445541,
+            445000,
+            432333,
+            496500,
+            555292,
+            484292,
+            411833,
+            588875,
+            551625,
+            464792,
+            415083,
+            421792,
+            440167,
+            531500,
+            519125,
+            433250,
+            419000,
+            547500,
+            523917,
+            496167,
+            436583,
+            509000,
+            430250,
+            417709,
+            476041,
+            480959,
+            472834,
+            458416,
+            412875,
+            640625,
+            456292,
+            417083,
+            418458,
+            416375,
+            414791,
+            415583,
+            455917,
+            546375,
+            430834,
+            439083,
+            417167,
+            435208,
+            446375,
+            428708,
+            429791,
+            415208,
+            418250,
+            474583,
+            426375,
+            461167,
+            433084,
+            409500,
+            417541,
+            402083,
+            406375,
+            407000,
+            430292,
+            600500,
+            494458,
+            414083,
+            413500,
+            412000,
+            443333,
+            411791,
+            509959,
+            516334,
+            520833,
+            415334,
+            498916,
+            517791,
+            464750,
+            474750,
+            405292,
+            415750,
+            454417,
+            418541,
+            465458,
+            516583
+          ],
+          "median_us": 459.4995,
+          "p95_us": 570.583
+        },
+        "dense": {
+          "samples_ns": [
+            147959,
+            149958,
+            184541,
+            152833,
+            179000,
+            154000,
+            143458,
+            140375,
+            153917,
+            176583,
+            174917,
+            155125,
+            139500,
+            167625,
+            139125,
+            133208,
+            135500,
+            213375,
+            145417,
+            139583,
+            168875,
+            155000,
+            213250,
+            159458,
+            144084,
+            138791,
+            161250,
+            164084,
+            177167,
+            137625,
+            177375,
+            133875,
+            132917,
+            170583,
+            145291,
+            181750,
+            140000,
+            159833,
+            156792,
+            139708,
+            181500,
+            142167,
+            141375,
+            144875,
+            171292,
+            172666,
+            176000,
+            187000,
+            144583,
+            130042,
+            173333,
+            141042,
+            131042,
+            137542,
+            133709,
+            149083,
+            150167,
+            139750,
+            185834,
+            139459,
+            154166,
+            162458,
+            142750,
+            137875,
+            168375,
+            132500,
+            147000,
+            152791,
+            142458,
+            149833,
+            132500,
+            160250,
+            140666,
+            149708,
+            132542,
+            142084,
+            129042,
+            143583,
+            138083,
+            131250,
+            149042,
+            132500,
+            137958,
+            171958,
+            252000,
+            132459,
+            139333,
+            141125,
+            137208,
+            190083,
+            138916,
+            137875,
+            132542,
+            134125,
+            173292,
+            135542,
+            134583,
+            132583,
+            139625,
+            162542,
+            170292,
+            149083,
+            137542,
+            133625,
+            139084,
+            146000,
+            141750,
+            173958,
+            159000,
+            131458,
+            155458,
+            142167,
+            140291,
+            131166,
+            136000,
+            135334,
+            144875,
+            132083,
+            140625,
+            164208
+          ],
+          "median_us": 143.8335,
+          "p95_us": 184.541
+        },
+        "squares": {
+          "samples_ns": [
+            214125,
+            201958,
+            325541,
+            202375,
+            210792,
+            259084,
+            223000,
+            259375,
+            257291,
+            221917,
+            264125,
+            263666,
+            224625,
+            256625,
+            279208,
+            212250,
+            206625,
+            239000,
+            218167,
+            213875,
+            212958,
+            208583,
+            225375,
+            211708,
+            230333,
+            207958,
+            259625,
+            247084,
+            272625,
+            303125,
+            242458,
+            210250,
+            207792,
+            234958,
+            274791,
+            259291,
+            275458,
+            223209,
+            236416,
+            207292,
+            229458,
+            218667,
+            233583,
+            214458,
+            222875,
+            251125,
+            276166,
+            219041,
+            231291,
+            204458,
+            262083,
+            225458,
+            198417,
+            258167,
+            219958,
+            222166,
+            212958,
+            226791,
+            227833,
+            221833,
+            244500,
+            248500,
+            219584,
+            228750,
+            215209,
+            206667,
+            214625,
+            207375,
+            236667,
+            212209,
+            211667,
+            201083,
+            209875,
+            215166,
+            199167,
+            208500,
+            205250,
+            194792,
+            221334,
+            217667,
+            210166,
+            206125,
+            201334,
+            228417,
+            237250,
+            210500,
+            208666,
+            210833,
+            211125,
+            221708,
+            209667,
+            205791,
+            219250,
+            194334,
+            202667,
+            201291,
+            204958,
+            204584,
+            201667,
+            216041,
+            215625,
+            208500,
+            199875,
+            205208,
+            225458,
+            225959,
+            261166,
+            276917,
+            206000,
+            238042,
+            231250,
+            208208,
+            281667,
+            212375,
+            197292,
+            210208,
+            215917,
+            204708,
+            211667,
+            242125
+          ],
+          "median_us": 217.917,
+          "p95_us": 275.458
+        }
+      }
+    },
+    {
+      "case": "nunit",
+      "variables": {
+        "bench-nunit-provider": 1,
+        "bench-python-provider": 2,
+        "build-gradle": 3,
+        "framework-allure": 4,
+        "framework-fastapi": 5,
+        "framework-fastmcp": 6,
+        "framework-junit4": 7,
+        "framework-junit5": 8,
+        "framework-mstest": 9,
+        "framework-nunit": 10,
+        "framework-testng": 11,
+        "framework-xunit": 12,
+        "language-cpp": 13,
+        "language-csharp": 14,
+        "language-go": 15,
+        "language-html": 16,
+        "language-java": 17,
+        "language-javascript": 18,
+        "language-kotlin": 19,
+        "language-php": 20,
+        "language-python": 21,
+        "language-rust": 22,
+        "language-swift": 23,
+        "language-typescript": 24
+      },
+      "candidate_switches": [
+        "bench-nunit-provider",
+        "framework-nunit"
+      ],
+      "initial_on": [
+        "bench-nunit-provider",
+        "build-gradle",
+        "framework-allure",
+        "framework-fastapi",
+        "framework-fastmcp",
+        "framework-junit4",
+        "framework-junit5",
+        "framework-mstest",
+        "framework-nunit",
+        "framework-testng",
+        "framework-xunit",
+        "language-cpp",
+        "language-csharp",
+        "language-go",
+        "language-html",
+        "language-java",
+        "language-javascript",
+        "language-kotlin",
+        "language-php",
+        "language-python",
+        "language-rust",
+        "language-swift",
+        "language-typescript"
+      ],
+      "rules": [
+        {
+          "clause": [
+            -1,
+            14
+          ],
+          "kind": "dependency",
+          "detail": "bench-nunit-provider requires language-csharp",
+          "sources": [
+            {
+              "manifest": "generated:bench-nunit-provider/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-csharp",
+              "copied_from": "mods/framework-nunit/mod.json"
+            }
+          ]
+        },
+        {
+          "clause": [
+            -4,
+            17
+          ],
+          "kind": "dependency",
+          "detail": "framework-allure requires language-java",
+          "sources": [
+            {
+              "manifest": "mods/framework-allure/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-java",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -5,
+            21
+          ],
+          "kind": "dependency",
+          "detail": "framework-fastapi requires language-python",
+          "sources": [
+            {
+              "manifest": "mods/framework-fastapi/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-python",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -6,
+            21
+          ],
+          "kind": "dependency",
+          "detail": "framework-fastmcp requires language-python",
+          "sources": [
+            {
+              "manifest": "mods/framework-fastmcp/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-python",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -7,
+            17
+          ],
+          "kind": "dependency",
+          "detail": "framework-junit4 requires language-java",
+          "sources": [
+            {
+              "manifest": "mods/framework-junit4/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-java",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -8,
+            17
+          ],
+          "kind": "dependency",
+          "detail": "framework-junit5 requires language-java",
+          "sources": [
+            {
+              "manifest": "mods/framework-junit5/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-java",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -9,
+            14
+          ],
+          "kind": "dependency",
+          "detail": "framework-mstest requires language-csharp",
+          "sources": [
+            {
+              "manifest": "mods/framework-mstest/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-csharp",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -10,
+            14
+          ],
+          "kind": "dependency",
+          "detail": "framework-nunit requires language-csharp",
+          "sources": [
+            {
+              "manifest": "mods/framework-nunit/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-csharp",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -11,
+            17
+          ],
+          "kind": "dependency",
+          "detail": "framework-testng requires language-java",
+          "sources": [
+            {
+              "manifest": "mods/framework-testng/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-java",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -12,
+            14
+          ],
+          "kind": "dependency",
+          "detail": "framework-xunit requires language-csharp",
+          "sources": [
+            {
+              "manifest": "mods/framework-xunit/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-csharp",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -1,
+            -10
+          ],
+          "kind": "provider",
+          "detail": "Conflicting analysis annotation providers for NUnit.Framework.TestAttribute",
+          "sources": [
+            {
+              "manifest": "generated:bench-nunit-provider/mod.json",
+              "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+              "value": "NUnit.Framework.TestAttribute",
+              "copied_from": "mods/framework-nunit/mod.json"
+            },
+            {
+              "manifest": "mods/framework-nunit/mod.json",
+              "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+              "value": "NUnit.Framework.TestAttribute",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -2,
+            -21
+          ],
+          "kind": "provider",
+          "detail": "Conflicting analysis project providers for .py",
+          "sources": [
+            {
+              "manifest": "generated:bench-python-provider/mod.json",
+              "pointer": "/analysis/projectRules/0/extensions/0",
+              "value": ".py",
+              "copied_from": "mods/language-python/mod.json"
+            },
+            {
+              "manifest": "mods/language-python/mod.json",
+              "pointer": "/analysis/projectRules/0/extensions/0",
+              "value": ".py",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -2
+          ],
+          "kind": "pinned",
+          "detail": "bench-python-provider=off",
+          "sources": []
+        },
+        {
+          "clause": [
+            3
+          ],
+          "kind": "pinned",
+          "detail": "build-gradle=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            4
+          ],
+          "kind": "pinned",
+          "detail": "framework-allure=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            5
+          ],
+          "kind": "pinned",
+          "detail": "framework-fastapi=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            6
+          ],
+          "kind": "pinned",
+          "detail": "framework-fastmcp=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            7
+          ],
+          "kind": "pinned",
+          "detail": "framework-junit4=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            8
+          ],
+          "kind": "pinned",
+          "detail": "framework-junit5=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            9
+          ],
+          "kind": "pinned",
+          "detail": "framework-mstest=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            11
+          ],
+          "kind": "pinned",
+          "detail": "framework-testng=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            12
+          ],
+          "kind": "pinned",
+          "detail": "framework-xunit=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            13
+          ],
+          "kind": "pinned",
+          "detail": "language-cpp=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            14
+          ],
+          "kind": "pinned",
+          "detail": "language-csharp=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            15
+          ],
+          "kind": "pinned",
+          "detail": "language-go=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            16
+          ],
+          "kind": "pinned",
+          "detail": "language-html=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            17
+          ],
+          "kind": "pinned",
+          "detail": "language-java=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            18
+          ],
+          "kind": "pinned",
+          "detail": "language-javascript=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            19
+          ],
+          "kind": "pinned",
+          "detail": "language-kotlin=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            20
+          ],
+          "kind": "pinned",
+          "detail": "language-php=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            21
+          ],
+          "kind": "pinned",
+          "detail": "language-python=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            22
+          ],
+          "kind": "pinned",
+          "detail": "language-rust=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            23
+          ],
+          "kind": "pinned",
+          "detail": "language-swift=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            24
+          ],
+          "kind": "pinned",
+          "detail": "language-typescript=on",
+          "sources": []
+        }
+      ],
+      "budget_clauses": [
+        [
+          [
+            1
+          ],
+          [
+            10
+          ]
+        ],
+        [
+          [
+            1,
+            10
+          ]
+        ],
+        []
+      ],
+      "order": [
+        3,
+        13,
+        15,
+        16,
+        18,
+        19,
+        20,
+        22,
+        23,
+        24,
+        2,
+        4,
+        5,
+        6,
+        21,
+        7,
+        8,
+        9,
+        11,
+        17,
+        12,
+        1,
+        10,
+        14
+      ],
+      "setup_ns": {
+        "budgets": 6875,
+        "factors": 85000,
+        "order": 214125
+      },
+      "disjoint_lower_bound": {
+        "conditions": 2,
+        "hard_rule_indexes": [
+          10
+        ],
+        "manifest_fields": [
+          {
+            "manifest": "generated:bench-nunit-provider/mod.json",
+            "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+            "value": "NUnit.Framework.TestAttribute",
+            "copied_from": "mods/framework-nunit/mod.json"
+          },
+          {
+            "manifest": "mods/framework-nunit/mod.json",
+            "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+            "value": "NUnit.Framework.TestAttribute",
+            "copied_from": null
+          }
+        ],
+        "lower_bound": 1,
+        "disjoint_movable_groups": [
+          [
+            1,
+            10
+          ]
+        ]
+      },
+      "results": {
+        "glucose": {
+          "optimum": 1,
+          "active": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "lower": {
+            "core": [
+              10,
+              34,
+              35
+            ]
+          },
+          "calls": [
+            {
+              "budget": 0,
+              "unsat": true
+            }
+          ],
+          "changes": [
+            "bench-nunit-provider"
+          ],
+          "explanation": {
+            "conditions": 2,
+            "hard_rule_indexes": [
+              10
+            ],
+            "manifest_fields": [
+              {
+                "manifest": "generated:bench-nunit-provider/mod.json",
+                "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                "value": "NUnit.Framework.TestAttribute",
+                "copied_from": "mods/framework-nunit/mod.json"
+              },
+              {
+                "manifest": "mods/framework-nunit/mod.json",
+                "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                "value": "NUnit.Framework.TestAttribute",
+                "copied_from": null
+              }
+            ],
+            "budget_clauses_in_core": 2,
+            "grouped_trimmed": {
+              "conditions": 2,
+              "hard_rule_indexes": [
+                10
+              ],
+              "manifest_fields": [
+                {
+                  "manifest": "generated:bench-nunit-provider/mod.json",
+                  "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                  "value": "NUnit.Framework.TestAttribute",
+                  "copied_from": "mods/framework-nunit/mod.json"
+                },
+                {
+                  "manifest": "mods/framework-nunit/mod.json",
+                  "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                  "value": "NUnit.Framework.TestAttribute",
+                  "copied_from": null
+                }
+              ]
+            },
+            "unit_replay": "PASS"
+          }
+        },
+        "sat-tree": {
+          "optimum": 1,
+          "active": [
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "lower": {
+            "core": [
+              10,
+              34,
+              35
+            ],
+            "proof": {
+              "tree": {
+                "bags": [
+                  {
+                    "variable": 3,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 13,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 15,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 16,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 18,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 19,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 20,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 22,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 23,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 24,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 2,
+                    "interface": [
+                      21
+                    ],
+                    "parent": 21
+                  },
+                  {
+                    "variable": 4,
+                    "interface": [
+                      17
+                    ],
+                    "parent": 17
+                  },
+                  {
+                    "variable": 5,
+                    "interface": [
+                      21
+                    ],
+                    "parent": 21
+                  },
+                  {
+                    "variable": 6,
+                    "interface": [
+                      21
+                    ],
+                    "parent": 21
+                  },
+                  {
+                    "variable": 21,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 7,
+                    "interface": [
+                      17
+                    ],
+                    "parent": 17
+                  },
+                  {
+                    "variable": 8,
+                    "interface": [
+                      17
+                    ],
+                    "parent": 17
+                  },
+                  {
+                    "variable": 9,
+                    "interface": [
+                      14
+                    ],
+                    "parent": 14
+                  },
+                  {
+                    "variable": 11,
+                    "interface": [
+                      17
+                    ],
+                    "parent": 17
+                  },
+                  {
+                    "variable": 17,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 12,
+                    "interface": [
+                      14
+                    ],
+                    "parent": 14
+                  },
+                  {
+                    "variable": 14,
+                    "interface": [
+                      1,
+                      10
+                    ],
+                    "parent": 1
+                  },
+                  {
+                    "variable": 1,
+                    "interface": [
+                      10
+                    ],
+                    "parent": 10
+                  },
+                  {
+                    "variable": 10,
+                    "interface": [],
+                    "parent": null
+                  }
+                ],
+                "root_interface": []
+              },
+              "tree_metrics": {
+                "initial_active_clauses": 25,
+                "residual_clauses": 1,
+                "residual_variables": 0,
+                "projected_variables": 24,
+                "max_interface": 2,
+                "pairs": 2,
+                "archive_rows": 38,
+                "seconds": 0.0004015829908894375,
+                "Boolean_assignment_enumeration": false,
+                "SAT_value_branching": false
+              },
+              "status": "UNSAT_PROOF",
+              "stage": "tree",
+              "row_proof": [
+                {
+                  "clause": [
+                    -1,
+                    -10
+                  ],
+                  "input_index": 10
+                },
+                {
+                  "clause": [
+                    1
+                  ],
+                  "input_index": 34
+                },
+                {
+                  "clause": [
+                    10
+                  ],
+                  "input_index": 35
+                },
+                {
+                  "clause": [
+                    -10
+                  ],
+                  "parents": [
+                    1,
+                    0
+                  ],
+                  "pivot": 1
+                },
+                {
+                  "clause": [],
+                  "parents": [
+                    2,
+                    3
+                  ],
+                  "pivot": 10
+                }
+              ],
+              "empty_clause_row": 4
+            }
+          },
+          "changes": [
+            "framework-nunit"
+          ],
+          "explanation": {
+            "conditions": 2,
+            "hard_rule_indexes": [
+              10
+            ],
+            "manifest_fields": [
+              {
+                "manifest": "generated:bench-nunit-provider/mod.json",
+                "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                "value": "NUnit.Framework.TestAttribute",
+                "copied_from": "mods/framework-nunit/mod.json"
+              },
+              {
+                "manifest": "mods/framework-nunit/mod.json",
+                "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                "value": "NUnit.Framework.TestAttribute",
+                "copied_from": null
+              }
+            ],
+            "budget_clauses_in_core": 2,
+            "grouped_trimmed": {
+              "conditions": 2,
+              "hard_rule_indexes": [
+                10
+              ],
+              "manifest_fields": [
+                {
+                  "manifest": "generated:bench-nunit-provider/mod.json",
+                  "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                  "value": "NUnit.Framework.TestAttribute",
+                  "copied_from": "mods/framework-nunit/mod.json"
+                },
+                {
+                  "manifest": "mods/framework-nunit/mod.json",
+                  "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                  "value": "NUnit.Framework.TestAttribute",
+                  "copied_from": null
+                }
+              ]
+            },
+            "unit_replay": "PASS"
+          }
+        },
+        "hybrid": {
+          "optimum": 1,
+          "active": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "lower": {
+            "core": [
+              10,
+              34,
+              35
+            ],
+            "traces": [
+              [
+                {
+                  "clause": [
+                    -1,
+                    -10
+                  ],
+                  "input_index": 10
+                }
+              ]
+            ],
+            "residual_core": [
+              [
+                -1,
+                -10
+              ]
+            ],
+            "residual_budget": [
+              [
+                1
+              ],
+              [
+                10
+              ]
+            ]
+          },
+          "calls": [
+            {
+              "budget": 0,
+              "unsat": true
+            }
+          ],
+          "projection": {
+            "projected": 22,
+            "residual_clauses": 1,
+            "residual_variables": 2,
+            "glucose_calls": 2
+          },
+          "changes": [
+            "bench-nunit-provider"
+          ],
+          "explanation": {
+            "conditions": 2,
+            "hard_rule_indexes": [
+              10
+            ],
+            "manifest_fields": [
+              {
+                "manifest": "generated:bench-nunit-provider/mod.json",
+                "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                "value": "NUnit.Framework.TestAttribute",
+                "copied_from": "mods/framework-nunit/mod.json"
+              },
+              {
+                "manifest": "mods/framework-nunit/mod.json",
+                "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                "value": "NUnit.Framework.TestAttribute",
+                "copied_from": null
+              }
+            ],
+            "budget_clauses_in_core": 2,
+            "grouped_trimmed": {
+              "conditions": 2,
+              "hard_rule_indexes": [
+                10
+              ],
+              "manifest_fields": [
+                {
+                  "manifest": "generated:bench-nunit-provider/mod.json",
+                  "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                  "value": "NUnit.Framework.TestAttribute",
+                  "copied_from": "mods/framework-nunit/mod.json"
+                },
+                {
+                  "manifest": "mods/framework-nunit/mod.json",
+                  "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                  "value": "NUnit.Framework.TestAttribute",
+                  "copied_from": null
+                }
+              ]
+            },
+            "unit_replay": "PASS"
+          }
+        },
+        "dense": {
+          "optimum": 1,
+          "active": [
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "changes": [
+            "framework-nunit"
+          ],
+          "comparison": {
+            "messages": 24,
+            "nonempty_interfaces": 11,
+            "max_width": 2,
+            "interface_dense_cells": 24,
+            "interface_payload_slots": 24,
+            "compressed_interfaces": 0,
+            "compressed_nonzero_interfaces": 0
+          }
+        },
+        "squares": {
+          "optimum": 1,
+          "active": [
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "changes": [
+            "framework-nunit"
+          ],
+          "comparison": {
+            "messages": 24,
+            "nonempty_interfaces": 11,
+            "max_width": 2,
+            "interface_dense_cells": 24,
+            "interface_payload_slots": 22,
+            "compressed_interfaces": 1,
+            "compressed_nonzero_interfaces": 0
+          }
+        }
+      },
+      "timings": {
+        "glucose": {
+          "samples_ns": [
+            66375,
+            59709,
+            68625,
+            64458,
+            57333,
+            65209,
+            65333,
+            63375,
+            56084,
+            127625,
+            60375,
+            87000,
+            70292,
+            94166,
+            70875,
+            89334,
+            85375,
+            119333,
+            92000,
+            62625,
+            59416,
+            56667,
+            62125,
+            104041,
+            75167,
+            67875,
+            60834,
+            58500,
+            57542,
+            71333,
+            59666,
+            55667,
+            75584,
+            68208,
+            71875,
+            57833,
+            59000,
+            98125,
+            56667,
+            92333,
+            71541,
+            75875,
+            75666,
+            89083,
+            76292,
+            138500,
+            63958,
+            72500,
+            81166,
+            67042,
+            72834,
+            91209,
+            79750,
+            57500,
+            55875,
+            72458,
+            72375,
+            67417,
+            81667,
+            73667,
+            87417,
+            56042,
+            58875,
+            60208,
+            57458,
+            79750,
+            58083,
+            58041,
+            58041,
+            100542,
+            62041,
+            85250,
+            59708,
+            91209,
+            78042,
+            68792,
+            60541,
+            102542,
+            76125,
+            78250,
+            60625,
+            56000,
+            57292,
+            59500,
+            131417,
+            67458,
+            56292,
+            59042,
+            67708,
+            59000,
+            109792,
+            80667,
+            89833,
+            74166,
+            67500,
+            104292,
+            78292,
+            76875,
+            65208,
+            110417,
+            63292,
+            71416,
+            59125,
+            60459,
+            59417,
+            58417,
+            87166,
+            70833,
+            74916,
+            64459,
+            73500,
+            94334,
+            68250,
+            94584,
+            87208,
+            69667,
+            74666,
+            104417,
+            67875,
+            81375
+          ],
+          "median_us": 69.9795,
+          "p95_us": 104.417
+        },
+        "sat-tree": {
+          "samples_ns": [
+            958625,
+            818375,
+            811833,
+            788584,
+            783167,
+            788750,
+            873375,
+            1073292,
+            822041,
+            810416,
+            796500,
+            799208,
+            799625,
+            889125,
+            933417,
+            789959,
+            950834,
+            1083375,
+            790750,
+            784042,
+            782625,
+            778750,
+            908708,
+            1055709,
+            830709,
+            880166,
+            959250,
+            806750,
+            878958,
+            804458,
+            791750,
+            776708,
+            768416,
+            805250,
+            774917,
+            886209,
+            800125,
+            838208,
+            790333,
+            815584,
+            852333,
+            898209,
+            980291,
+            989916,
+            851625,
+            1134041,
+            803416,
+            964083,
+            915084,
+            1088375,
+            913667,
+            855709,
+            954416,
+            776292,
+            786208,
+            775458,
+            895459,
+            911792,
+            829000,
+            796333,
+            791042,
+            884041,
+            840500,
+            786833,
+            816042,
+            987459,
+            915334,
+            1072834,
+            1001417,
+            921833,
+            863125,
+            921250,
+            1080916,
+            935625,
+            920583,
+            914583,
+            865625,
+            941333,
+            845333,
+            824417,
+            852250,
+            776875,
+            776917,
+            970042,
+            846958,
+            767667,
+            839792,
+            806584,
+            798792,
+            913459,
+            1007833,
+            838875,
+            965375,
+            962708,
+            1023625,
+            838292,
+            971667,
+            968459,
+            977208,
+            1012709,
+            874333,
+            898958,
+            826792,
+            770084,
+            786500,
+            854458,
+            791458,
+            781209,
+            816208,
+            799417,
+            844208,
+            847875,
+            856875,
+            807875,
+            814833,
+            963000,
+            799958,
+            1098209,
+            1006625,
+            877417
+          ],
+          "median_us": 849.75,
+          "p95_us": 1072.834
+        },
+        "hybrid": {
+          "samples_ns": [
+            457209,
+            426000,
+            535291,
+            409667,
+            412416,
+            409666,
+            461625,
+            489875,
+            516875,
+            487042,
+            421584,
+            584167,
+            408791,
+            535042,
+            501750,
+            526334,
+            446417,
+            531250,
+            428667,
+            408625,
+            418334,
+            408042,
+            405833,
+            496833,
+            482333,
+            493834,
+            481375,
+            434375,
+            416875,
+            449000,
+            455708,
+            398708,
+            469833,
+            460541,
+            436917,
+            445791,
+            417542,
+            426792,
+            411792,
+            515084,
+            448542,
+            563333,
+            452958,
+            526042,
+            470833,
+            484209,
+            403625,
+            494625,
+            474958,
+            558083,
+            493709,
+            484125,
+            405791,
+            403333,
+            399417,
+            414125,
+            584542,
+            502333,
+            427125,
+            495166,
+            445750,
+            436417,
+            443000,
+            454708,
+            412833,
+            549917,
+            420958,
+            516083,
+            511375,
+            456417,
+            460917,
+            427667,
+            530417,
+            507500,
+            494208,
+            409875,
+            444833,
+            626250,
+            491667,
+            417041,
+            410833,
+            395792,
+            402458,
+            414542,
+            413000,
+            396333,
+            447834,
+            413875,
+            478125,
+            416417,
+            542208,
+            409417,
+            413667,
+            477459,
+            461333,
+            564917,
+            448334,
+            499250,
+            502625,
+            506750,
+            462542,
+            490458,
+            487125,
+            404708,
+            407458,
+            411292,
+            424333,
+            422042,
+            477250,
+            496417,
+            409667,
+            443959,
+            420542,
+            536542,
+            425542,
+            508750,
+            419708,
+            574042,
+            508625,
+            523167
+          ],
+          "median_us": 453.833,
+          "p95_us": 558.083
+        },
+        "dense": {
+          "samples_ns": [
+            145583,
+            140833,
+            149417,
+            137792,
+            138916,
+            140666,
+            145625,
+            154125,
+            169750,
+            166167,
+            146083,
+            134542,
+            127917,
+            172917,
+            145625,
+            178917,
+            162584,
+            250541,
+            143292,
+            137791,
+            133083,
+            146834,
+            179666,
+            175417,
+            146958,
+            163959,
+            136959,
+            142875,
+            142916,
+            144000,
+            146000,
+            132958,
+            133583,
+            134083,
+            155542,
+            139333,
+            131500,
+            139292,
+            141375,
+            144167,
+            178250,
+            190792,
+            181250,
+            148125,
+            146959,
+            140042,
+            133167,
+            167167,
+            151875,
+            151959,
+            151875,
+            167500,
+            162041,
+            141500,
+            133291,
+            133625,
+            138792,
+            137292,
+            180416,
+            140542,
+            152750,
+            144500,
+            136917,
+            137167,
+            142375,
+            133959,
+            144250,
+            134292,
+            144250,
+            178458,
+            164875,
+            143000,
+            132458,
+            185791,
+            149625,
+            144250,
+            137417,
+            176167,
+            148250,
+            137292,
+            136416,
+            130958,
+            139000,
+            141167,
+            178000,
+            136208,
+            141750,
+            134959,
+            150583,
+            139584,
+            181000,
+            167959,
+            142958,
+            173750,
+            161167,
+            164625,
+            181084,
+            149041,
+            181625,
+            175250,
+            147250,
+            153666,
+            175125,
+            135583,
+            142875,
+            140750,
+            133291,
+            148042,
+            136500,
+            193291,
+            139500,
+            145458,
+            159792,
+            184375,
+            137250,
+            164708,
+            145500,
+            182791,
+            147209,
+            192750
+          ],
+          "median_us": 145.5415,
+          "p95_us": 182.791
+        },
+        "squares": {
+          "samples_ns": [
+            223709,
+            203417,
+            202333,
+            198917,
+            208959,
+            201458,
+            220959,
+            223708,
+            205083,
+            215375,
+            210875,
+            218875,
+            210542,
+            241708,
+            260167,
+            258042,
+            276917,
+            226500,
+            243416,
+            209083,
+            207709,
+            203500,
+            201958,
+            268250,
+            249875,
+            213958,
+            234583,
+            206125,
+            221417,
+            200583,
+            225041,
+            205167,
+            211750,
+            232041,
+            217166,
+            219166,
+            209667,
+            240334,
+            207916,
+            260833,
+            320917,
+            232916,
+            238834,
+            253333,
+            271375,
+            231834,
+            211417,
+            224291,
+            279083,
+            283875,
+            235958,
+            261292,
+            220208,
+            207209,
+            206792,
+            214625,
+            200750,
+            232083,
+            222666,
+            209375,
+            206916,
+            241334,
+            237333,
+            227875,
+            203500,
+            221959,
+            210625,
+            266875,
+            253666,
+            267875,
+            266292,
+            252959,
+            242708,
+            254333,
+            253834,
+            256542,
+            252334,
+            250500,
+            268375,
+            215167,
+            212541,
+            203584,
+            203500,
+            207584,
+            214750,
+            223958,
+            210584,
+            206959,
+            218375,
+            246959,
+            265458,
+            250542,
+            226208,
+            256000,
+            265167,
+            291417,
+            218167,
+            260167,
+            245042,
+            355375,
+            229458,
+            203500,
+            238084,
+            208375,
+            206666,
+            193166,
+            211583,
+            223500,
+            198375,
+            223833,
+            220666,
+            246500,
+            217833,
+            223666,
+            199333,
+            260459,
+            310416,
+            289084,
+            281250,
+            245667
+          ],
+          "median_us": 223.771,
+          "p95_us": 281.25
+        }
+      }
+    },
+    {
+      "case": "both",
+      "variables": {
+        "bench-nunit-provider": 1,
+        "bench-python-provider": 2,
+        "build-gradle": 3,
+        "framework-allure": 4,
+        "framework-fastapi": 5,
+        "framework-fastmcp": 6,
+        "framework-junit4": 7,
+        "framework-junit5": 8,
+        "framework-mstest": 9,
+        "framework-nunit": 10,
+        "framework-testng": 11,
+        "framework-xunit": 12,
+        "language-cpp": 13,
+        "language-csharp": 14,
+        "language-go": 15,
+        "language-html": 16,
+        "language-java": 17,
+        "language-javascript": 18,
+        "language-kotlin": 19,
+        "language-php": 20,
+        "language-python": 21,
+        "language-rust": 22,
+        "language-swift": 23,
+        "language-typescript": 24
+      },
+      "candidate_switches": [
+        "bench-nunit-provider",
+        "bench-python-provider",
+        "framework-nunit",
+        "language-python"
+      ],
+      "initial_on": [
+        "bench-nunit-provider",
+        "bench-python-provider",
+        "build-gradle",
+        "framework-allure",
+        "framework-fastapi",
+        "framework-fastmcp",
+        "framework-junit4",
+        "framework-junit5",
+        "framework-mstest",
+        "framework-nunit",
+        "framework-testng",
+        "framework-xunit",
+        "language-cpp",
+        "language-csharp",
+        "language-go",
+        "language-html",
+        "language-java",
+        "language-javascript",
+        "language-kotlin",
+        "language-php",
+        "language-python",
+        "language-rust",
+        "language-swift",
+        "language-typescript"
+      ],
+      "rules": [
+        {
+          "clause": [
+            -1,
+            14
+          ],
+          "kind": "dependency",
+          "detail": "bench-nunit-provider requires language-csharp",
+          "sources": [
+            {
+              "manifest": "generated:bench-nunit-provider/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-csharp",
+              "copied_from": "mods/framework-nunit/mod.json"
+            }
+          ]
+        },
+        {
+          "clause": [
+            -4,
+            17
+          ],
+          "kind": "dependency",
+          "detail": "framework-allure requires language-java",
+          "sources": [
+            {
+              "manifest": "mods/framework-allure/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-java",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -5,
+            21
+          ],
+          "kind": "dependency",
+          "detail": "framework-fastapi requires language-python",
+          "sources": [
+            {
+              "manifest": "mods/framework-fastapi/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-python",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -6,
+            21
+          ],
+          "kind": "dependency",
+          "detail": "framework-fastmcp requires language-python",
+          "sources": [
+            {
+              "manifest": "mods/framework-fastmcp/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-python",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -7,
+            17
+          ],
+          "kind": "dependency",
+          "detail": "framework-junit4 requires language-java",
+          "sources": [
+            {
+              "manifest": "mods/framework-junit4/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-java",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -8,
+            17
+          ],
+          "kind": "dependency",
+          "detail": "framework-junit5 requires language-java",
+          "sources": [
+            {
+              "manifest": "mods/framework-junit5/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-java",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -9,
+            14
+          ],
+          "kind": "dependency",
+          "detail": "framework-mstest requires language-csharp",
+          "sources": [
+            {
+              "manifest": "mods/framework-mstest/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-csharp",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -10,
+            14
+          ],
+          "kind": "dependency",
+          "detail": "framework-nunit requires language-csharp",
+          "sources": [
+            {
+              "manifest": "mods/framework-nunit/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-csharp",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -11,
+            17
+          ],
+          "kind": "dependency",
+          "detail": "framework-testng requires language-java",
+          "sources": [
+            {
+              "manifest": "mods/framework-testng/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-java",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -12,
+            14
+          ],
+          "kind": "dependency",
+          "detail": "framework-xunit requires language-csharp",
+          "sources": [
+            {
+              "manifest": "mods/framework-xunit/mod.json",
+              "pointer": "/requires/0",
+              "value": "language-csharp",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -1,
+            -10
+          ],
+          "kind": "provider",
+          "detail": "Conflicting analysis annotation providers for NUnit.Framework.TestAttribute",
+          "sources": [
+            {
+              "manifest": "generated:bench-nunit-provider/mod.json",
+              "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+              "value": "NUnit.Framework.TestAttribute",
+              "copied_from": "mods/framework-nunit/mod.json"
+            },
+            {
+              "manifest": "mods/framework-nunit/mod.json",
+              "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+              "value": "NUnit.Framework.TestAttribute",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            -2,
+            -21
+          ],
+          "kind": "provider",
+          "detail": "Conflicting analysis project providers for .py",
+          "sources": [
+            {
+              "manifest": "generated:bench-python-provider/mod.json",
+              "pointer": "/analysis/projectRules/0/extensions/0",
+              "value": ".py",
+              "copied_from": "mods/language-python/mod.json"
+            },
+            {
+              "manifest": "mods/language-python/mod.json",
+              "pointer": "/analysis/projectRules/0/extensions/0",
+              "value": ".py",
+              "copied_from": null
+            }
+          ]
+        },
+        {
+          "clause": [
+            3
+          ],
+          "kind": "pinned",
+          "detail": "build-gradle=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            4
+          ],
+          "kind": "pinned",
+          "detail": "framework-allure=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            5
+          ],
+          "kind": "pinned",
+          "detail": "framework-fastapi=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            6
+          ],
+          "kind": "pinned",
+          "detail": "framework-fastmcp=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            7
+          ],
+          "kind": "pinned",
+          "detail": "framework-junit4=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            8
+          ],
+          "kind": "pinned",
+          "detail": "framework-junit5=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            9
+          ],
+          "kind": "pinned",
+          "detail": "framework-mstest=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            11
+          ],
+          "kind": "pinned",
+          "detail": "framework-testng=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            12
+          ],
+          "kind": "pinned",
+          "detail": "framework-xunit=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            13
+          ],
+          "kind": "pinned",
+          "detail": "language-cpp=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            14
+          ],
+          "kind": "pinned",
+          "detail": "language-csharp=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            15
+          ],
+          "kind": "pinned",
+          "detail": "language-go=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            16
+          ],
+          "kind": "pinned",
+          "detail": "language-html=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            17
+          ],
+          "kind": "pinned",
+          "detail": "language-java=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            18
+          ],
+          "kind": "pinned",
+          "detail": "language-javascript=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            19
+          ],
+          "kind": "pinned",
+          "detail": "language-kotlin=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            20
+          ],
+          "kind": "pinned",
+          "detail": "language-php=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            22
+          ],
+          "kind": "pinned",
+          "detail": "language-rust=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            23
+          ],
+          "kind": "pinned",
+          "detail": "language-swift=on",
+          "sources": []
+        },
+        {
+          "clause": [
+            24
+          ],
+          "kind": "pinned",
+          "detail": "language-typescript=on",
+          "sources": []
+        }
+      ],
+      "budget_clauses": [
+        [
+          [
+            1
+          ],
+          [
+            2
+          ],
+          [
+            10
+          ],
+          [
+            21
+          ]
+        ],
+        [
+          [
+            1,
+            2
+          ],
+          [
+            1,
+            10
+          ],
+          [
+            1,
+            21
+          ],
+          [
+            2,
+            10
+          ],
+          [
+            2,
+            21
+          ],
+          [
+            10,
+            21
+          ]
+        ],
+        [
+          [
+            1,
+            2,
+            10
+          ],
+          [
+            1,
+            2,
+            21
+          ],
+          [
+            1,
+            10,
+            21
+          ],
+          [
+            2,
+            10,
+            21
+          ]
+        ],
+        [
+          [
+            1,
+            2,
+            10,
+            21
+          ]
+        ],
+        []
+      ],
+      "order": [
+        3,
+        13,
+        15,
+        16,
+        18,
+        19,
+        20,
+        22,
+        23,
+        24,
+        2,
+        4,
+        5,
+        6,
+        21,
+        7,
+        8,
+        9,
+        11,
+        17,
+        12,
+        1,
+        10,
+        14
+      ],
+      "setup_ns": {
+        "budgets": 5709,
+        "factors": 67584,
+        "order": 173583
+      },
+      "disjoint_lower_bound": {
+        "conditions": 3,
+        "hard_rule_indexes": [
+          10,
+          11
+        ],
+        "manifest_fields": [
+          {
+            "manifest": "generated:bench-nunit-provider/mod.json",
+            "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+            "value": "NUnit.Framework.TestAttribute",
+            "copied_from": "mods/framework-nunit/mod.json"
+          },
+          {
+            "manifest": "generated:bench-python-provider/mod.json",
+            "pointer": "/analysis/projectRules/0/extensions/0",
+            "value": ".py",
+            "copied_from": "mods/language-python/mod.json"
+          },
+          {
+            "manifest": "mods/framework-nunit/mod.json",
+            "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+            "value": "NUnit.Framework.TestAttribute",
+            "copied_from": null
+          },
+          {
+            "manifest": "mods/language-python/mod.json",
+            "pointer": "/analysis/projectRules/0/extensions/0",
+            "value": ".py",
+            "copied_from": null
+          }
+        ],
+        "lower_bound": 2,
+        "disjoint_movable_groups": [
+          [
+            1,
+            10
+          ],
+          [
+            2,
+            21
+          ]
+        ]
+      },
+      "results": {
+        "glucose": {
+          "optimum": 2,
+          "active": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "lower": {
+            "core": [
+              2,
+              10,
+              11,
+              14,
+              32,
+              33,
+              34,
+              35,
+              36,
+              37
+            ]
+          },
+          "calls": [
+            {
+              "budget": 0,
+              "unsat": true
+            },
+            {
+              "budget": 1,
+              "unsat": true
+            }
+          ],
+          "changes": [
+            "bench-nunit-provider",
+            "bench-python-provider"
+          ],
+          "explanation": {
+            "conditions": 5,
+            "hard_rule_indexes": [
+              2,
+              10,
+              11,
+              14
+            ],
+            "manifest_fields": [
+              {
+                "manifest": "generated:bench-nunit-provider/mod.json",
+                "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                "value": "NUnit.Framework.TestAttribute",
+                "copied_from": "mods/framework-nunit/mod.json"
+              },
+              {
+                "manifest": "generated:bench-python-provider/mod.json",
+                "pointer": "/analysis/projectRules/0/extensions/0",
+                "value": ".py",
+                "copied_from": "mods/language-python/mod.json"
+              },
+              {
+                "manifest": "mods/framework-fastapi/mod.json",
+                "pointer": "/requires/0",
+                "value": "language-python",
+                "copied_from": null
+              },
+              {
+                "manifest": "mods/framework-nunit/mod.json",
+                "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                "value": "NUnit.Framework.TestAttribute",
+                "copied_from": null
+              },
+              {
+                "manifest": "mods/language-python/mod.json",
+                "pointer": "/analysis/projectRules/0/extensions/0",
+                "value": ".py",
+                "copied_from": null
+              }
+            ],
+            "budget_clauses_in_core": 6,
+            "grouped_trimmed": {
+              "conditions": 5,
+              "hard_rule_indexes": [
+                2,
+                10,
+                11,
+                14
+              ],
+              "manifest_fields": [
+                {
+                  "manifest": "generated:bench-nunit-provider/mod.json",
+                  "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                  "value": "NUnit.Framework.TestAttribute",
+                  "copied_from": "mods/framework-nunit/mod.json"
+                },
+                {
+                  "manifest": "generated:bench-python-provider/mod.json",
+                  "pointer": "/analysis/projectRules/0/extensions/0",
+                  "value": ".py",
+                  "copied_from": "mods/language-python/mod.json"
+                },
+                {
+                  "manifest": "mods/framework-fastapi/mod.json",
+                  "pointer": "/requires/0",
+                  "value": "language-python",
+                  "copied_from": null
+                },
+                {
+                  "manifest": "mods/framework-nunit/mod.json",
+                  "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                  "value": "NUnit.Framework.TestAttribute",
+                  "copied_from": null
+                },
+                {
+                  "manifest": "mods/language-python/mod.json",
+                  "pointer": "/analysis/projectRules/0/extensions/0",
+                  "value": ".py",
+                  "copied_from": null
+                }
+              ]
+            },
+            "unit_replay": "PASS"
+          }
+        },
+        "sat-tree": {
+          "optimum": 2,
+          "active": [
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "lower": {
+            "core": [
+              2,
+              10,
+              11,
+              14,
+              32,
+              35
+            ],
+            "proof": {
+              "tree": {
+                "bags": [
+                  {
+                    "variable": 3,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 13,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 15,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 16,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 18,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 19,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 20,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 22,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 23,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 24,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 4,
+                    "interface": [
+                      17
+                    ],
+                    "parent": 17
+                  },
+                  {
+                    "variable": 7,
+                    "interface": [
+                      17
+                    ],
+                    "parent": 17
+                  },
+                  {
+                    "variable": 8,
+                    "interface": [
+                      17
+                    ],
+                    "parent": 17
+                  },
+                  {
+                    "variable": 9,
+                    "interface": [
+                      14
+                    ],
+                    "parent": 14
+                  },
+                  {
+                    "variable": 11,
+                    "interface": [
+                      17
+                    ],
+                    "parent": 17
+                  },
+                  {
+                    "variable": 17,
+                    "interface": [],
+                    "parent": null
+                  },
+                  {
+                    "variable": 12,
+                    "interface": [
+                      14
+                    ],
+                    "parent": 14
+                  },
+                  {
+                    "variable": 5,
+                    "interface": [
+                      21
+                    ],
+                    "parent": 21
+                  },
+                  {
+                    "variable": 6,
+                    "interface": [
+                      21
+                    ],
+                    "parent": 21
+                  },
+                  {
+                    "variable": 14,
+                    "interface": [
+                      1,
+                      10
+                    ],
+                    "parent": 1
+                  },
+                  {
+                    "variable": 21,
+                    "interface": [
+                      1,
+                      2,
+                      10
+                    ],
+                    "parent": 1
+                  },
+                  {
+                    "variable": 1,
+                    "interface": [
+                      2,
+                      10
+                    ],
+                    "parent": 10
+                  },
+                  {
+                    "variable": 10,
+                    "interface": [
+                      2
+                    ],
+                    "parent": 2
+                  },
+                  {
+                    "variable": 2,
+                    "interface": [],
+                    "parent": null
+                  }
+                ],
+                "root_interface": []
+              },
+              "tree_metrics": {
+                "initial_active_clauses": 30,
+                "residual_clauses": 1,
+                "residual_variables": 0,
+                "projected_variables": 24,
+                "max_interface": 3,
+                "pairs": 6,
+                "archive_rows": 43,
+                "seconds": 0.00048666699149180204,
+                "Boolean_assignment_enumeration": false,
+                "SAT_value_branching": false
+              },
+              "status": "UNSAT_PROOF",
+              "stage": "tree",
+              "row_proof": [
+                {
+                  "clause": [
+                    -5,
+                    21
+                  ],
+                  "input_index": 2
+                },
+                {
+                  "clause": [
+                    -1,
+                    -10
+                  ],
+                  "input_index": 10
+                },
+                {
+                  "clause": [
+                    -2,
+                    -21
+                  ],
+                  "input_index": 11
+                },
+                {
+                  "clause": [
+                    5
+                  ],
+                  "input_index": 14
+                },
+                {
+                  "clause": [
+                    1,
+                    2
+                  ],
+                  "input_index": 32
+                },
+                {
+                  "clause": [
+                    2,
+                    10
+                  ],
+                  "input_index": 35
+                },
+                {
+                  "clause": [
+                    21
+                  ],
+                  "parents": [
+                    3,
+                    0
+                  ],
+                  "pivot": 5
+                },
+                {
+                  "clause": [
+                    -2
+                  ],
+                  "parents": [
+                    6,
+                    2
+                  ],
+                  "pivot": 21
+                },
+                {
+                  "clause": [
+                    2,
+                    -10
+                  ],
+                  "parents": [
+                    4,
+                    1
+                  ],
+                  "pivot": 1
+                },
+                {
+                  "clause": [
+                    2
+                  ],
+                  "parents": [
+                    5,
+                    8
+                  ],
+                  "pivot": 10
+                },
+                {
+                  "clause": [],
+                  "parents": [
+                    9,
+                    7
+                  ],
+                  "pivot": 2
+                }
+              ],
+              "empty_clause_row": 10
+            }
+          },
+          "changes": [
+            "bench-python-provider",
+            "framework-nunit"
+          ],
+          "explanation": {
+            "conditions": 5,
+            "hard_rule_indexes": [
+              2,
+              10,
+              11,
+              14
+            ],
+            "manifest_fields": [
+              {
+                "manifest": "generated:bench-nunit-provider/mod.json",
+                "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                "value": "NUnit.Framework.TestAttribute",
+                "copied_from": "mods/framework-nunit/mod.json"
+              },
+              {
+                "manifest": "generated:bench-python-provider/mod.json",
+                "pointer": "/analysis/projectRules/0/extensions/0",
+                "value": ".py",
+                "copied_from": "mods/language-python/mod.json"
+              },
+              {
+                "manifest": "mods/framework-fastapi/mod.json",
+                "pointer": "/requires/0",
+                "value": "language-python",
+                "copied_from": null
+              },
+              {
+                "manifest": "mods/framework-nunit/mod.json",
+                "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                "value": "NUnit.Framework.TestAttribute",
+                "copied_from": null
+              },
+              {
+                "manifest": "mods/language-python/mod.json",
+                "pointer": "/analysis/projectRules/0/extensions/0",
+                "value": ".py",
+                "copied_from": null
+              }
+            ],
+            "budget_clauses_in_core": 2,
+            "grouped_trimmed": {
+              "conditions": 5,
+              "hard_rule_indexes": [
+                2,
+                10,
+                11,
+                14
+              ],
+              "manifest_fields": [
+                {
+                  "manifest": "generated:bench-nunit-provider/mod.json",
+                  "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                  "value": "NUnit.Framework.TestAttribute",
+                  "copied_from": "mods/framework-nunit/mod.json"
+                },
+                {
+                  "manifest": "generated:bench-python-provider/mod.json",
+                  "pointer": "/analysis/projectRules/0/extensions/0",
+                  "value": ".py",
+                  "copied_from": "mods/language-python/mod.json"
+                },
+                {
+                  "manifest": "mods/framework-fastapi/mod.json",
+                  "pointer": "/requires/0",
+                  "value": "language-python",
+                  "copied_from": null
+                },
+                {
+                  "manifest": "mods/framework-nunit/mod.json",
+                  "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                  "value": "NUnit.Framework.TestAttribute",
+                  "copied_from": null
+                },
+                {
+                  "manifest": "mods/language-python/mod.json",
+                  "pointer": "/analysis/projectRules/0/extensions/0",
+                  "value": ".py",
+                  "copied_from": null
+                }
+              ]
+            },
+            "unit_replay": "PASS"
+          }
+        },
+        "hybrid": {
+          "optimum": 2,
+          "active": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "lower": {
+            "core": [
+              2,
+              10,
+              11,
+              14,
+              32,
+              33,
+              34,
+              35,
+              36,
+              37
+            ],
+            "traces": [
+              [
+                {
+                  "clause": [
+                    -1,
+                    -10
+                  ],
+                  "input_index": 10
+                }
+              ],
+              [
+                {
+                  "clause": [
+                    -2,
+                    -21
+                  ],
+                  "input_index": 11
+                }
+              ],
+              [
+                {
+                  "clause": [
+                    -5,
+                    21
+                  ],
+                  "input_index": 2
+                },
+                {
+                  "clause": [
+                    5
+                  ],
+                  "input_index": 14
+                },
+                {
+                  "clause": [
+                    21
+                  ],
+                  "parents": [
+                    1,
+                    0
+                  ],
+                  "pivot": 5
+                }
+              ]
+            ],
+            "residual_core": [
+              [
+                -1,
+                -10
+              ],
+              [
+                -2,
+                -21
+              ],
+              [
+                21
+              ]
+            ],
+            "residual_budget": [
+              [
+                1,
+                2
+              ],
+              [
+                1,
+                10
+              ],
+              [
+                1,
+                21
+              ],
+              [
+                2,
+                10
+              ],
+              [
+                2,
+                21
+              ],
+              [
+                10,
+                21
+              ]
+            ]
+          },
+          "calls": [
+            {
+              "budget": 0,
+              "unsat": true
+            },
+            {
+              "budget": 1,
+              "unsat": true
+            }
+          ],
+          "projection": {
+            "projected": 20,
+            "residual_clauses": 3,
+            "residual_variables": 4,
+            "glucose_calls": 3
+          },
+          "changes": [
+            "bench-nunit-provider",
+            "bench-python-provider"
+          ],
+          "explanation": {
+            "conditions": 5,
+            "hard_rule_indexes": [
+              2,
+              10,
+              11,
+              14
+            ],
+            "manifest_fields": [
+              {
+                "manifest": "generated:bench-nunit-provider/mod.json",
+                "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                "value": "NUnit.Framework.TestAttribute",
+                "copied_from": "mods/framework-nunit/mod.json"
+              },
+              {
+                "manifest": "generated:bench-python-provider/mod.json",
+                "pointer": "/analysis/projectRules/0/extensions/0",
+                "value": ".py",
+                "copied_from": "mods/language-python/mod.json"
+              },
+              {
+                "manifest": "mods/framework-fastapi/mod.json",
+                "pointer": "/requires/0",
+                "value": "language-python",
+                "copied_from": null
+              },
+              {
+                "manifest": "mods/framework-nunit/mod.json",
+                "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                "value": "NUnit.Framework.TestAttribute",
+                "copied_from": null
+              },
+              {
+                "manifest": "mods/language-python/mod.json",
+                "pointer": "/analysis/projectRules/0/extensions/0",
+                "value": ".py",
+                "copied_from": null
+              }
+            ],
+            "budget_clauses_in_core": 6,
+            "grouped_trimmed": {
+              "conditions": 5,
+              "hard_rule_indexes": [
+                2,
+                10,
+                11,
+                14
+              ],
+              "manifest_fields": [
+                {
+                  "manifest": "generated:bench-nunit-provider/mod.json",
+                  "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                  "value": "NUnit.Framework.TestAttribute",
+                  "copied_from": "mods/framework-nunit/mod.json"
+                },
+                {
+                  "manifest": "generated:bench-python-provider/mod.json",
+                  "pointer": "/analysis/projectRules/0/extensions/0",
+                  "value": ".py",
+                  "copied_from": "mods/language-python/mod.json"
+                },
+                {
+                  "manifest": "mods/framework-fastapi/mod.json",
+                  "pointer": "/requires/0",
+                  "value": "language-python",
+                  "copied_from": null
+                },
+                {
+                  "manifest": "mods/framework-nunit/mod.json",
+                  "pointer": "/analysis/testFrameworks/0/annotationRules/0/name",
+                  "value": "NUnit.Framework.TestAttribute",
+                  "copied_from": null
+                },
+                {
+                  "manifest": "mods/language-python/mod.json",
+                  "pointer": "/analysis/projectRules/0/extensions/0",
+                  "value": ".py",
+                  "copied_from": null
+                }
+              ]
+            },
+            "unit_replay": "PASS"
+          }
+        },
+        "dense": {
+          "optimum": 2,
+          "active": [
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "changes": [
+            "bench-python-provider",
+            "framework-nunit"
+          ],
+          "comparison": {
+            "messages": 24,
+            "nonempty_interfaces": 11,
+            "max_width": 2,
+            "interface_dense_cells": 24,
+            "interface_payload_slots": 24,
+            "compressed_interfaces": 0,
+            "compressed_nonzero_interfaces": 0
+          }
+        },
+        "squares": {
+          "optimum": 2,
+          "active": [
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24
+          ],
+          "changes": [
+            "bench-python-provider",
+            "framework-nunit"
+          ],
+          "comparison": {
+            "messages": 24,
+            "nonempty_interfaces": 11,
+            "max_width": 2,
+            "interface_dense_cells": 24,
+            "interface_payload_slots": 24,
+            "compressed_interfaces": 0,
+            "compressed_nonzero_interfaces": 0
+          }
+        }
+      },
+      "timings": {
+        "glucose": {
+          "samples_ns": [
+            84042,
+            102542,
+            109792,
+            115750,
+            89125,
+            114167,
+            91792,
+            77000,
+            68792,
+            101708,
+            74250,
+            91625,
+            122042,
+            79292,
+            69166,
+            79333,
+            105042,
+            68625,
+            102583,
+            70209,
+            79000,
+            71208,
+            75750,
+            98000,
+            97166,
+            73042,
+            72167,
+            93042,
+            89250,
+            109875,
+            75667,
+            72125,
+            102958,
+            64209,
+            82500,
+            85334,
+            66542,
+            116250,
+            90500,
+            75917,
+            69708,
+            71416,
+            104000,
+            113834,
+            103417,
+            91666,
+            86250,
+            80083,
+            74083,
+            71125,
+            69666,
+            85917,
+            100166,
+            123625,
+            92166,
+            122791,
+            78583,
+            103750,
+            100625,
+            93625,
+            76625,
+            71459,
+            70166,
+            74417,
+            68208,
+            72167,
+            66958,
+            66958,
+            67416,
+            106292,
+            64625,
+            75500,
+            83458,
+            77958,
+            80417,
+            92875,
+            75625,
+            101125,
+            71708,
+            106709,
+            92125,
+            90125,
+            94500,
+            75125,
+            198958,
+            84541,
+            67250,
+            73208,
+            66792,
+            151750,
+            125625,
+            95250,
+            112625,
+            72125,
+            100417,
+            100667,
+            119959,
+            128041,
+            90042,
+            107208,
+            76292,
+            85125,
+            72292,
+            70875,
+            88541,
+            68334,
+            106167,
+            84250,
+            73041,
+            67166,
+            104375,
+            82208,
+            78417,
+            81167,
+            73542,
+            67000,
+            75625,
+            70292,
+            95875,
+            121250
+          ],
+          "median_us": 83.75,
+          "p95_us": 122.042
+        },
+        "sat-tree": {
+          "samples_ns": [
+            1271750,
+            1709042,
+            1238666,
+            1540625,
+            1643500,
+            1528583,
+            1416375,
+            1447625,
+            1290584,
+            1242333,
+            1295166,
+            1274791,
+            1280166,
+            1264375,
+            1234416,
+            1221250,
+            1557291,
+            1255834,
+            1253541,
+            1478958,
+            1246500,
+            1293166,
+            1253667,
+            1265917,
+            1268000,
+            1417667,
+            1326625,
+            1524625,
+            1256333,
+            1381208,
+            1387916,
+            1225084,
+            1247167,
+            1257875,
+            1498417,
+            1474250,
+            1400708,
+            1355083,
+            1392667,
+            1215583,
+            1239500,
+            1349917,
+            1324583,
+            1302583,
+            1344292,
+            1433000,
+            1482625,
+            1391541,
+            1341750,
+            1314833,
+            1368834,
+            1261959,
+            1373000,
+            1482958,
+            1425958,
+            1203459,
+            1647916,
+            1460834,
+            1381750,
+            1345291,
+            1258875,
+            1233750,
+            1221208,
+            1249917,
+            1229209,
+            1209708,
+            1203167,
+            1313667,
+            1230583,
+            1296417,
+            1228541,
+            1310250,
+            1638542,
+            1262291,
+            1588750,
+            1301958,
+            1612166,
+            1521041,
+            1485292,
+            1307458,
+            1543959,
+            1479167,
+            1367833,
+            1512083,
+            1296167,
+            1276708,
+            1251125,
+            1249541,
+            1244959,
+            1415875,
+            1314625,
+            1256291,
+            1318792,
+            1592500,
+            1364333,
+            1447458,
+            1565417,
+            1434375,
+            1395792,
+            1499458,
+            1471584,
+            1488583,
+            1220792,
+            1234083,
+            1297375,
+            1355333,
+            1244792,
+            1255125,
+            1370833,
+            1470583,
+            1219500,
+            1225333,
+            1271000,
+            1244167,
+            1223291,
+            1250333,
+            1223709,
+            1529375,
+            1498625,
+            1518625
+          ],
+          "median_us": 1314.729,
+          "p95_us": 1588.75
+        },
+        "hybrid": {
+          "samples_ns": [
+            453750,
+            415791,
+            426542,
+            434791,
+            477875,
+            494542,
+            450833,
+            471958,
+            536667,
+            425292,
+            422042,
+            398083,
+            452416,
+            399875,
+            392666,
+            495167,
+            433583,
+            472625,
+            423208,
+            395833,
+            485041,
+            398708,
+            423875,
+            437750,
+            422208,
+            423541,
+            443792,
+            618375,
+            498375,
+            428000,
+            432583,
+            420917,
+            478792,
+            381375,
+            500583,
+            449125,
+            440125,
+            501375,
+            468209,
+            408541,
+            396209,
+            428917,
+            439584,
+            538125,
+            418459,
+            560208,
+            488667,
+            478292,
+            461750,
+            416542,
+            441167,
+            429708,
+            430333,
+            654833,
+            492792,
+            506041,
+            471625,
+            532000,
+            426750,
+            492417,
+            422917,
+            410709,
+            399541,
+            499041,
+            406584,
+            397500,
+            393959,
+            392875,
+            406458,
+            421083,
+            390166,
+            631416,
+            476167,
+            416208,
+            534541,
+            529208,
+            461125,
+            474709,
+            543459,
+            489500,
+            520291,
+            467666,
+            437708,
+            488125,
+            526291,
+            424333,
+            409667,
+            402541,
+            406792,
+            495417,
+            484958,
+            454458,
+            402167,
+            446417,
+            605750,
+            539667,
+            596417,
+            558750,
+            515666,
+            613166,
+            492375,
+            500709,
+            448291,
+            409000,
+            411000,
+            404167,
+            432334,
+            405833,
+            436917,
+            511417,
+            477833,
+            410750,
+            405292,
+            539375,
+            397958,
+            395083,
+            393459,
+            543667,
+            455209,
+            491042
+          ],
+          "median_us": 445.1045,
+          "p95_us": 560.208
+        },
+        "dense": {
+          "samples_ns": [
+            141959,
+            182000,
+            151083,
+            187750,
+            148792,
+            171166,
+            155333,
+            148625,
+            152500,
+            156375,
+            145750,
+            131208,
+            141875,
+            138958,
+            135917,
+            134709,
+            187625,
+            140208,
+            147666,
+            138250,
+            137417,
+            141500,
+            142500,
+            204709,
+            149750,
+            141292,
+            142291,
+            185458,
+            176542,
+            143125,
+            142834,
+            135583,
+            135333,
+            138625,
+            178208,
+            173167,
+            161375,
+            151250,
+            157208,
+            134709,
+            139166,
+            147916,
+            157333,
+            184916,
+            188375,
+            174750,
+            154625,
+            163666,
+            133792,
+            134750,
+            147791,
+            141333,
+            134083,
+            161125,
+            159250,
+            212458,
+            161791,
+            155458,
+            156041,
+            153000,
+            142291,
+            138583,
+            135833,
+            136167,
+            147167,
+            133833,
+            140334,
+            134667,
+            140750,
+            155375,
+            154000,
+            156292,
+            137959,
+            151042,
+            142708,
+            189625,
+            168542,
+            148625,
+            167042,
+            158958,
+            174000,
+            172375,
+            161250,
+            151000,
+            165000,
+            135500,
+            141458,
+            138083,
+            140416,
+            252667,
+            164125,
+            138792,
+            144416,
+            140959,
+            201334,
+            172334,
+            227208,
+            153084,
+            189625,
+            185833,
+            186667,
+            154667,
+            192416,
+            137917,
+            142166,
+            159584,
+            130833,
+            143125,
+            136959,
+            135000,
+            152042,
+            139000,
+            149500,
+            135916,
+            140292,
+            132250,
+            143708,
+            151708,
+            188541,
+            181291
+          ],
+          "median_us": 149.146,
+          "p95_us": 189.625
+        },
+        "squares": {
+          "samples_ns": [
+            212166,
+            202584,
+            204833,
+            240208,
+            292750,
+            245917,
+            229833,
+            234833,
+            289375,
+            207417,
+            214250,
+            215834,
+            304291,
+            209167,
+            207541,
+            209875,
+            273833,
+            205792,
+            225250,
+            208250,
+            230708,
+            202500,
+            200959,
+            217500,
+            209000,
+            219500,
+            223375,
+            210542,
+            211167,
+            196959,
+            226917,
+            218083,
+            227250,
+            251167,
+            241542,
+            227667,
+            248917,
+            217375,
+            237833,
+            202584,
+            206791,
+            209167,
+            214000,
+            242000,
+            214958,
+            244666,
+            255584,
+            246208,
+            214333,
+            216125,
+            210375,
+            242958,
+            204209,
+            285875,
+            256792,
+            274458,
+            238208,
+            258375,
+            210708,
+            215584,
+            213667,
+            213167,
+            210125,
+            313083,
+            207083,
+            206917,
+            207875,
+            203166,
+            210084,
+            212333,
+            213000,
+            201708,
+            214584,
+            233458,
+            208667,
+            272125,
+            279875,
+            267542,
+            284833,
+            230792,
+            239250,
+            237250,
+            217916,
+            262750,
+            255125,
+            224167,
+            210084,
+            209125,
+            214208,
+            237708,
+            228917,
+            227583,
+            311292,
+            207417,
+            261458,
+            272916,
+            271000,
+            270917,
+            252709,
+            269250,
+            238667,
+            239042,
+            208750,
+            212333,
+            215625,
+            212958,
+            208416,
+            219083,
+            202667,
+            218625,
+            246708,
+            213084,
+            238792,
+            216000,
+            202666,
+            207625,
+            208208,
+            222250,
+            219667,
+            256208
+          ],
+          "median_us": 218.354,
+          "p95_us": 284.833
+        }
+      }
+    }
+  ]
+}

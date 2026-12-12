@@ -16,13 +16,37 @@
    с учётом лексического владельца без учёта регистра. Сохраняй `sourceHash`,
    `previewRevision`, координаты и `coverage`. Пустой или частичный результат
    относится к этому файлу. Если поиск по графу без `snapshotId` вернул
-   `state=building`, используй `nextCalls`. Проверяй `get_checkout_map` с тем же
-   `sessionId` после `retryAfterMs` до `project.status=completed` и доступного
-   снимка. При ошибке изменения исходников
+   `state=building` или сессия вернула `mapState=building`, вызывай
+   `get_checkout_map` из `nextCalls` с тем же `sessionId`. Если передан `waitMs`,
+   инструмент ждёт сам. Без этого аргумента выдержи `retryAfterMs` перед вызовом.
+   `activeJob.progress.eta` даёт примерный диапазон оставшихся секунд.
+   Значение `null` означает, что оценки нет. Для навигации используй
+   `activeJob.progress.outline` и предварительные объявления. Для связей дождись
+   `mapState=ready` либо завершённого проекта с доступным снимком на старой версии.
+   При таймауте MCP проверь `GET /api/checkout-sessions/{sessionId}` на том же
+   локальном сервере. Через пять минут сообщи пользователю этап и прошедшее время.
+   При закрытой сессии, ошибке сборки или недоступном снимке прекрати опрос.
+   При ошибке изменения исходников
    закончи серию правок и явно вызови `rebuild_checkout_map`.
-4. Найди raw-узлы через `search_checkout_nodes`; закрепи snapshotId. Прочитай
+   Когда `search_checkout_nodes` без привязки к снимку вернёт `provisional=true`,
+   возьми путь объявления и вызови `search_checkout_file` по этому пути. Во время
+   сборки источник может поменяться, поэтому сравни оба `sourceHash`.
+   В `languageAnalysis.diagnostics` проверь строку, правило и применимость совета.
+   Подсказки относятся ко всему файлу даже при поиске конкретного метода.
+   В `languageAnalysis.tests` проверь роли pytest, параметры и имена фикстур.
+   Признаки `partial`, `unavailable` и `truncated` ограничивают выводы.
+   После правки перечитай файл и сравни правила. Если карта уже готова,
+   `get_checkout_brief` покажет движки и примеры замечаний именно на снимке.
+4. Найди raw-узлы через `search_checkout_nodes` с `compact=true`; закрепи snapshotId. Прочитай
    `describe_checkout_node`, проверь sourceProvenance/readabilityRecommendations.
+   Если сервер не поддерживает compact, повтори запрос без него. Учитывай partial
+   и truncated; компактная проекция не доказывает отсутствие других зависимостей.
    Empty/unavailable рекомендации не доказывают читаемость.
+   Большие описания содержат `projection.mode=paged`. Передай
+   `projection.nextCursor` в `describe_checkout_node` с теми же sessionId,
+   snapshotId и nodeId. `details[].path` — ключи объекта и числовые индексы
+   массива. Длинные строки идут частями с `textOffset` и `textLength` в
+   символах Unicode. Если рабочий источник изменился, начни чтение без cursor.
 5. Перед правками измерь затрагиваемые файлы `get_checkout_code_health` в режиме
    working-tree и подготовь `plan_checkout_code_changes` из полного draft либо
    ranges с baseline healthIdentity. После правок измерь вновь и сравни через
@@ -39,15 +63,21 @@ ensure не продлевают его. Не создавай keepalive, heartb
 сразу запрещает новые обращения, но физическая очистка ждёт принятые readers и
 builder. `deleting`/`cleanup-failed` не выдавай за завершённое удаление.
 
-При HTTP 429 проверь `list_checkout_maps`, включая страницы по `nextOffset`.
-Если есть `reclaim.eligible=true`, повтори запрос через
+При `state=capacity` с `httpStatus=429` у агента ещё нет новой сессии.
+`eligibleCount` учитывает весь каталог. Используй `nextCalls` с тем же ключом задачи.
+На старом клиенте при HTTP 429 от создания карты проверь `list_checkout_maps`,
+включая страницы по `pagination.nextOffset`. Если вытеснение разрешено и
+`eligibleCount > 0` либо в списке есть `reclaim.eligible=true`, один раз повтори запрос через
 `ensure_checkout_map_with_reclaim` с теми же checkout и ownerKey. Atlas повторно
 проверяет кандидатов и при полном каталоге вытесняет одну временную карту с
 самым долгим простоем от 20 минут, пропуская карты с активным чтением или
 сборкой. Сохрани новый sessionId и опроси статус. Поле `reclaimed` сообщает ID
 и время простоя удалённой карты. Её временные результаты анализа удаляются.
 Если все карты заняты или использовались недавно, заверши свою ненужную сессию
-или дождись освобождения слота.
+или продолжи другую работу. После `retryAfterMs` повтори обычный ensure один раз.
+Интервал до следующей проверки не гарантирует, что место освободится.
+Для HTTP время ожидания указано в секундах через `Retry-After`.
+Не применяй эту схему к 429 других инструментов.
 
 Если новая MCP surface недоступна, проверь локальный HTTP Atlas с тем же origin,
 без proxy/redirect. `/api/checkout-sessions` принимает POST

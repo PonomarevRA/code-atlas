@@ -10,6 +10,7 @@ import marshal
 from .models import DocumentError
 
 PROVIDERS = {
+    'document-disassembly': ('provider_disassembly', 'DisassemblyProvider', ['.disasm', '.objdump'], []),
     'document-markdown': ('provider_markdown', 'MarkdownProvider', ['.md', '.markdown'], ['markdown-it-py']),
     'document-yaml': ('provider_yaml', 'YamlProvider', ['.yaml', '.yml'], ['PyYAML']),
     'document-helm': ('provider_helm', 'HelmProvider', ['.yaml', '.yml', '.tpl'], ['PyYAML']),

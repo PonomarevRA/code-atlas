@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from .checkout_maps_api import SessionId
 from .mcp_response_budget import json_bytes
 from .position_context import PositionContextError, PositionContextInput, build_position_context
-from .store import StoreError
+from .store import ProjectStore, StoreError
 
 
 MAX_RESPONSE_BYTES = 64_000
@@ -21,10 +21,16 @@ def read_position_context(store, project_id, body, *, session_id=None):
     while any publication race rejects the whole response with the existing 409.
     """
     store.assert_snapshot(project_id, body.snapshotId)
-    root, graph = store.comparison_snapshot(project_id)
-    if graph.get('metadata', {}).get('snapshotId') != body.snapshotId:
-        raise StoreError('Карта обновилась. Повторите запрос с актуальным snapshotId.', 409)
-    result = build_position_context(root, graph, body)
+    def analyze(root, graph):
+        """Keep the original graph read-only and return only bounded position evidence."""
+        if graph.get('metadata', {}).get('snapshotId') != body.snapshotId:
+            raise StoreError('Карта обновилась. Повторите запрос с актуальным snapshotId.', 409)
+        return build_position_context(root, graph, body)
+
+    if type(store) is ProjectStore:
+        result = store._read_snapshot_analysis(project_id, body.snapshotId, analyze)
+    else:
+        result = analyze(*store.comparison_snapshot(project_id))
     store.assert_snapshot(project_id, body.snapshotId)
     response = {**result, 'projectId': project_id}
     if session_id is not None:

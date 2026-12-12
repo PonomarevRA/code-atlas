@@ -6,7 +6,7 @@ import { PATH_NODE_LIMIT } from './execution-path-limits.js';
 import { needsFullMap } from './progressive-map.js';
 
 /** Восстанавливает адресуемый workspace; owns порядок перехода и отмену, но не хранение history или графа. */
-export function createWorkspaceNavigation({ state, view, viewers, search, actions, request = requestJson }) {
+export function createWorkspaceNavigation({ state, view, viewers, search, actions, extensionWorkspaces, request = requestJson }) {
   const { wikiViewer, pathViewer, factsPopup, documentationViewer, systemView, mapBlocks, methodWorkbench, projectOverview } = viewers;
   const { searchNavigation, navigationSearch, semanticSearch } = search;
   const { updateDisplayProvider, updateDiscovery, openProject, draw, filteredNodes, displayedAggregate,
@@ -14,11 +14,14 @@ export function createWorkspaceNavigation({ state, view, viewers, search, action
   /** Адрес карты отделён от исходника и popup; browser state содержит только небольшие настройки просмотра. */
   function captureNavigation() {
     const system = isSystemMode($('view-mode').value);
+    const occurrence = view.selectedSequenceOccurrenceId;
+    const visibleStep = view.pathSceneActive && view.pathSequenceScene && view.nodeElements.get(occurrence);
     const map = !system && !state.pathOnGraph ? state.progressiveMap : null;
     const mapPart = map ? {...map.section, groupId:map.page?.groupId, groupOffset:map.page?.offset} : null;
     return navigationSnapshot({
       mapPart,
       route: {
+        workspace: extensionWorkspaces?.activeId,
         overview: projectOverview?.isOpen() ? 'open' : 'closed',
         task: state.discoveryTask?.kind==='impact'?'impact':null,
         repo: state.project?.id, algorithm: state.algorithm, view: $('view-mode').value, display: $('display-provider').value,
@@ -36,6 +39,7 @@ export function createWorkspaceNavigation({ state, view, viewers, search, action
         wiki: wikiViewer.documentId, wikiNode: wikiViewer.nodeId, wikiOffset: wikiViewer.offset,
       },
       snapshotId: state.graph.metadata?.snapshotId, camera: view.camera,
+      pathOccurrence: visibleStep?.inspectionId === state.selected ? occurrence : null,
       reader: methodWorkbench?.snapshot() || state.readerState,
       methodPlacements: view.pathMethodPlacements, inlineMethodPlacements: state.inlineMethodPlacements,
       inlineExpanded: state.inlineExpanded, isolatedBlock: state.isolatedBlock,
@@ -180,8 +184,8 @@ export function createWorkspaceNavigation({ state, view, viewers, search, action
     if (snapshot.camera) { view.camera = { ...snapshot.camera }; view.transform(); }
     await methodWorkbench?.restore(snapshot, { isCurrent });
     if (!isCurrent()) return;
-    if (route.wiki) await wikiViewer.openDocument(route.wiki, { nodeId: route.wikiNode, offset: route.wikiOffset, notify: false, signal });
-    else if (route.wikiNode) await wikiViewer.openNode(route.wikiNode, { notify: false, signal });
+    if (!route.workspace && route.wiki) await wikiViewer.openDocument(route.wiki, { nodeId: route.wikiNode, offset: route.wikiOffset, notify: false, signal });
+    else if (!route.workspace && route.wikiNode) await wikiViewer.openNode(route.wikiNode, { notify: false, signal });
     if (!isCurrent()) return;
     controls();
     if (notices.length) status([...new Set(notices)].join(' '), true);
@@ -203,6 +207,7 @@ export function createWorkspaceNavigation({ state, view, viewers, search, action
       if (data.rootNodeId !== route.path || data.snapshotId !== state.graph.metadata?.snapshotId) throw new Error('Путь относится к другому снимку. Открыта карта кода.');
       // Сообщение о последнем раскрытии временное; Back восстанавливает только фактическую схему и выбор.
       view.pathReveal = null;
+      view.selectedSequenceOccurrenceId = snapshot.pathOccurrence || null;
       state.pathOnGraph = data;
       state.selected ||= route.path;
       paintPathGraph(data);

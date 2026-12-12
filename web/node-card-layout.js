@@ -14,8 +14,8 @@ import { ARCHITECTURE_RESOURCE_FOOTER } from './architecture-resource-style.js';
  * SCC служат меткой циклов; порядок чтения не является порядком исполнения.
  * Системные агрегаты резервируют строку типа; обычная карта кода её не получает.
  */
-export function nodeCardLayout(nodes = [], edges = [], { natural = false, reading = false, viewportWidth = 0 } = {}) {
-  if (nodes.length && nodes.every(node => node.groupSummary)) return groupOverviewLayout(nodes, flowLayout(nodes, edges));
+export function nodeCardLayout(nodes = [], edges = [], { natural = false, reading = false, viewportWidth = 0, textScale = 1, startOverview = false } = {}) {
+  if (nodes.length && nodes.every(node => node.groupSummary)) return groupOverviewLayout(nodes, flowLayout(nodes, edges), { viewportWidth: viewportWidth || Infinity, textScale, startOverview });
   if (nodes.some(node => node.system)) return (natural ? naturalLayout : flowLayout)(nodes, edges, {
     cardWidth: FLOW_CARD.width, cardHeight: FLOW_CARD.height + ARCHITECTURE_RESOURCE_FOOTER, rankGap: FLOW_CARD.rankGap, rowGap: FLOW_CARD.rowGap,
   });

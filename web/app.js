@@ -1,10 +1,11 @@
+import { createExtensionWorkspaces } from './extension-workspaces.js';
 import { createDesktopAutomation, rememberDesktopMapScope } from './desktop-automation.js';
 import { canvasViewportRect, ensureCanvasVisible } from './canvas-viewport.js';
 import { renderMapEmptyState } from './map-empty-state.js';
 import { createProjectOverview, projectScopeLabel } from './project-overview.js';
 import { analysisDiagnosticsState, analysisIssueCard } from './analysis-diagnostics.js';
 import { restoreProgressiveFocus } from './progressive-navigation.js';
-import { loadMods, modErrors } from './mod-runtime.js';
+import { loadMods, modErrors, modWorkspaces } from './mod-runtime.js';
 import { projectDataMaps } from './project-data-maps.js';
 import { createMapBlocks, blockMembers } from './map-blocks.js';
 import { createGroupOverview } from './group-overview-controller.js';
@@ -40,12 +41,17 @@ import { createMethodWorkbench } from './method-workbench-controller.js';
 import { CODE_ROLES } from './code-semantics.js';
 import { ExecutionPathViewer } from './execution-path.js';
 import { PathToolbar } from './path-toolbar.js';
+import { PathWalkthrough, pathReadingSteps, sequenceReadingSteps } from './path-walkthrough.js';
+import { selectedSequenceCard } from './sequence-card-interactions.js';
 import { MethodDocumentation } from './method-documentation.js';
 import { projectExecutionPath, pathReadingTitle } from './path-graph-projection.js';
 import { expansionNeighborhood } from './expansion.js';
 import { DISPLAY_PROVIDERS, displayProvider, workspaceDisplayProvider } from './display-providers.js';
 import { createNavigationSearch } from './navigation-search.js';
+import { createSimilarSearch, readSimilarPage } from './similar-search.js';
 import { monitorJob } from './job-monitor.js';
+import { openCompletedMap, pendingMapUpdate } from './map-rebuild-navigation.js';
+import { beginPathNavigation } from './path-navigation.js';
 import { createGitController } from './git-controller.js';
 import { GraphModel } from './graph-model.js';
 import { $, el } from './dom.js';
@@ -54,12 +60,14 @@ import { renderInspector } from './inspector.js';
 import { renderNodeHealth } from './node-health-panel.js';
 import { HealthRefreshController, applyHealthUpdates } from './health-refresh.js';
 import { createIngressController } from './ingress-controller.js';
+import { progressiveIngressScope } from './ingress.js';
 import { renderTestClassOverview, testsForContainer } from './test-class-overview.js';
 import { requestJson } from './bounded-request.js';
 import { beginLoading } from './loading-state.js';
 import { mountLoadingStatus } from './loading-status.js';
 import { projectColor } from './colors.js';
 import { SourceViewer } from './source-view.js';
+import { ArchitectureSourcePanel, architectureSourcePanelEnabled } from './architecture-source-panel.js';
 import { GraphView } from './graph.js';
 import { bindNodePathGesture, uniqueNodeEntry } from './node-path-gesture.js';
 import { projectCommunityId } from './project-blocks.js';
@@ -68,9 +76,12 @@ import { markChangedNodes, markChangedCommunities } from './changes.js';
 import { codeProjectId } from './filters.js';
 import { mapOverviewGraph, mapPartPath } from './progressive-map.js';
 import { createProgressiveMapView } from './progressive-map-view.js';
+import { observeSummaryViewport } from './summary-viewport.js';
+import { bindPatternMapLink, patternMapURL } from './pattern-map-link.js';
 mountLoadingStatus(document);
 const activityLayout = mountWorkspaceLayout(document);
 const state = { projects: [], project: null, graph: { nodes: [], edges: [] }, nodes: new Map(), community: null, selected: null, focused: false, listLimit: 100, revision: 0, answerRevision: 0, job: null, submitting: false, loading: false, algorithm: 'graphistry', algorithms: [], codeProjectIds: null, comparison: null, compareRevision: 0, comparing: false, regexIds: [], regexScope: null };
+const patternMapLink = bindPatternMapLink(document);
 state.pendingMapLoad = null;
 state.progressiveMap = null;
 state.requestedProjectId = null;
@@ -93,6 +104,7 @@ state.architectureGroups = [];
 state.ingress = { data: null, page: 0, revision: 0, controller: null, message: '' };
 const model = new GraphModel();
 let navigationHistory = null;
+let modLoading;
 let mapChrome;
 let activitySidebar;
 let methodWorkbench;
@@ -108,11 +120,15 @@ mapChrome = new MapChrome({ body: document.body, toolbar: document.querySelector
   context: $('map-compact-context'), canvas: document.querySelector('.canvas-wrap'), canvasControls: $('canvas-navigation-controls'), activitySearch: true, compact: true, bottomInset: 22,
   onLayout: () => activitySidebar?.syncLayout() });
 activitySidebar = new ActivitySidebar({ root: activityLayout.rail, roots: [activityLayout.rail, activityLayout.rightRail], blocks: activityLayout.blocks, panels: workspacePanels,
+  onRequest: () => returnFromExtension(),
   onActivate: (id, options) => {
     if (id === 'search') { mapChrome.setOpen('search', true, { focus: options.remember, remember: options.remember }); discoveryShell.openForMode(); }
     mapChrome.updateHeight();
   } });
-const releaseProjectPicker = bindProjectPicker(activityLayout.projectPicker, () => activitySidebar.reveal('repository'), $('projects'));
+const releaseProjectPicker = bindProjectPicker(activityLayout.projectPicker, () => {
+  returnFromExtension();
+  activitySidebar.reveal('repository');
+}, $('projects'));
 window.addEventListener('pagehide', releaseProjectPicker, {once:true});
 const wikiViewer = new WikiViewer($('wiki-viewer'), {
   getScope: () => ({ projectId: state.project?.id, snapshotId: state.graph.metadata?.snapshotId }),
@@ -134,6 +150,7 @@ const documentationViewer = new DocumentationViewer($('documentation-view'), {
 documentationViewer.loadConfig();
 let sourceOverride = null;
 const sourceViewer = new SourceViewer($('source-viewer'), () => sourceOverride || ({ projectId: state.project?.id, snapshotId: state.graph.metadata?.snapshotId, nodeId: state.selected, label: state.nodes.get(state.selected)?.label }));
+const architectureSourcePanel = new ArchitectureSourcePanel($('architecture-source-panel'));
 $('source-open').addEventListener('click', () => { sourceOverride = null; showStudy('source'); sourceViewer.open(); });
 /** Открывает исходник raw-узла независимо от фильтра, сохраняя выбранный контекст карты. */
 function openSourceNode(nodeId, line, expectedSourceHash) {
@@ -157,10 +174,26 @@ function architectureSourceNode(evidence, snapshotId) {
   }
   return null;
 }
-/** Recheck ownership at activation before asking the existing reader to verify file bytes. */
-function openArchitectureSource(evidence, snapshotId) {
+/** Keep the same source authorization for both variants of the architecture guide. */
+function openArchitectureSource(evidence, snapshotId, selection) {
   const nodeId = architectureSourceNode(evidence, snapshotId);
-  if (nodeId) openSourceNode(nodeId, evidence.line, evidence.sourceHash.toLowerCase());
+  if (!nodeId) return;
+  const expectedSourceHash = evidence.sourceHash.toLowerCase();
+  if (!selection || !architectureSourcePanelEnabled(window.location.search)) {
+    openSourceNode(nodeId, evidence.line, expectedSourceHash);
+    return;
+  }
+  const projectId = state.project.id;
+  const raw = evidence.rawNodeId === nodeId ? state.nodes.get(nodeId) : null;
+  const lastLine = Number.isInteger(raw?.endLine) ? raw.endLine : raw?.line;
+  const ownsLine = Number.isInteger(raw?.line) && raw.line <= evidence.line
+    && evidence.line <= lastLine;
+  const signature = ownsLine ? raw.signature || raw.callableFacts?.signature : null;
+  const isCurrent = () => state.project?.id === projectId && state.graph.metadata?.snapshotId === snapshotId
+    && isSystemMode($('view-mode').value);
+  showStudy('architecture-source');
+  void architectureSourcePanel.open({projectId, snapshotId, nodeId, line:evidence.line, expectedSourceHash,
+    expectedFile:evidence.file}, {...selection, isCurrent, signature});
 }
 /** Описывает текущий выбранный символ без предположений о принадлежности синтетических узлов. */
 function selectedContext() {
@@ -204,6 +237,7 @@ function showStudy(kind) {
   if (kind !== 'attributes') attributesViewer.close();
   if (kind !== 'path') pathViewer.close();
   if (kind !== 'source') sourceViewer.close();
+  if (kind !== 'architecture-source') architectureSourcePanel.close();
   $('node-description-open').classList.toggle('primary', kind === 'description');
   $('node-attributes-open').classList.toggle('primary', kind === 'attributes');
   $('execution-path-open').classList.toggle('primary', kind === 'path');
@@ -229,16 +263,19 @@ $('node-attributes-open').addEventListener('click', () => { showStudy('attribute
 /** Анализирует выбранный raw-символ и рисует путь в окне графа теми же узлами. */
 function analyzePath(nodeId = state.selected, entry = null, presentation = 'diagram') {
   if (showTestClassOverview(nodeId)) return;
-  navigationHistory?.checkpoint();
   if (nodeId !== state.selected) selectNode(nodeId);
   if (state.selected !== nodeId) return;
+  beginPathNavigation(state, { history: navigationHistory, search: searchNavigation, system: systemView, progressive: progressiveMap });
   methodWorkbench?.leave();
   state.methodPresentation = presentation;
+  // A path owns a code scene; late architecture callbacks must no longer render it.
+  $('view-mode').value = 'architecture';
   $('display-provider').value = 'flow';
   updateDisplayProvider();
   if (state.isolatedRoot) state.isolatedRoot = nodeId;
   pathViewer.entry = entry;
   pathViewer.canvasOnly = true;
+  pathWalkthrough.clear();
   showStudy('path');
   discoveryShell.setOpen(false);
   pathViewer.open();
@@ -264,6 +301,7 @@ function paintPathGraph(data) {
   const { nodes, edges } = projectExecutionPath(data, state.nodes, entry);
   view.pathImplementationCatalog = data.implementationCatalog || {};
   if (!nodes.length) {
+    pathWalkthrough.clear();
     status('Узлы пути не найдены на текущей карте.', true);
     return;
   }
@@ -271,10 +309,19 @@ function paintPathGraph(data) {
   view.pathSnapshotId = data.snapshotId;
   view.pathProjectId = state.project?.id;
   view.onPathSource = (id, line) => openSourceNode(id, line);
-  view.onPathRelationsChange = info => pathToolbar.renderRelations(info);
+  let rawReadingSteps;
+  view.onPathRelationsChange = info => {
+    const occurrence = info && view.pathSequenceScene && selectedSequenceCard(view, info.selected.id);
+    pathToolbar.renderRelations(occurrence && view.positions.has(occurrence)
+      ? { ...info, selected: { ...info.selected, visible: true } } : info);
+  };
   view.onPathScopeChange = info => {
     const noun = data.rootKind === 'class' || data.steps?.some(step => step.kind === 'field') ? 'блоков' : 'методов';
     pathToolbar.render(info, data);
+    const steps = view.pathSequenceScene ? sequenceReadingSteps(view.pathSequenceScene, view.nodeElements)
+      : (rawReadingSteps ??= pathReadingSteps(data.rootNodeId, nodes, edges));
+    pathWalkthrough.setSteps(steps);
+    syncReadingStep();
     renderChainResults(view.pathScope.nodes.filter(node => !String(node.id).startsWith('path-entry:')), 'методов схемы');
     updateIsolationToolbar();
     $('visible-count').textContent = `${info.visible} из ${info.total} ${noun} · «Раскрыть» добавляет реализацию на эту схему · перетаскивание и колесо`;
@@ -366,7 +413,7 @@ const nodePathGesture = bindNodePathGesture(view.svg, {
 const mapFind = new MapFindbar({ root: $('map-findbar'), trigger: activityLayout.mapFindOpen, svg: view.svg,
   adapter: createMapFindScene(view, { getScope: () => JSON.stringify([state.project?.id, state.graph.metadata?.snapshotId]),
     getViewport: () => ({ x: 0, y: 64, width: view.svg.clientWidth, height: Math.max(0, view.svg.clientHeight - 64) }) }),
-  isAvailable: () => Boolean(state.project && !state.loading),
+  isAvailable: () => Boolean(state.project && !state.loading && !extensionWorkspaces.activeId),
   onOpen: () => {
     $('workspace-menu').open = false;
     // Narrow drawers cover the Find bar; reveal the map without rewriting the saved drawer preference.
@@ -416,13 +463,43 @@ const pathToolbar = new PathToolbar($('path-toolbar'), {
   filterControls: filters => view.setPathControlFilters(filters),
   expand: () => view.expandAllPathNodes(),
   collapse: () => { view.collapseAllPathNodes(); view.fitPathInitial(); },
-  focus: () => view.focusPathNode(state.selected || state.pathOnGraph?.rootNodeId),
+  focus: () => view.focusPathNode(readingSelectionId() || state.pathOnGraph?.rootNodeId),
   fit: () => view.fit(),
   follow: id => view.followPathNode(id),
 });
+const pathWalkthrough = new PathWalkthrough($('path-walkthrough'), moveToReadingStep, () => ({
+  ...selectedContext(), nodes: state.nodes, path: state.pathOnGraph,
+}));
+view.onPathSelectionChange = syncReadingStep;
+
+/** Read the exact visible occurrence in the source diagram, or the raw block in the fallback graph. */
+function readingSelectionId() {
+  return view.pathSequenceScene ? selectedSequenceCard(view, view.selectedId) : view.selectedId;
+}
+
+/** Update the panel from the selection already applied to the diagram. */
+function syncReadingStep() {
+  const id = readingSelectionId();
+  pathWalkthrough.update({ id, visible: view.positions.has(id) });
+}
+
+/** Reveal a hidden block through the existing path scope, then move without opening the inspector. */
+function moveToReadingStep({ id, nodeId, occurrenceId }) {
+  if (!state.pathOnGraph || !view.pathSceneActive || !view.pathData) return;
+  if (occurrenceId && !view.nodeElements.has(occurrenceId)) return;
+  navigationHistory?.checkpoint({ cancelRestore: true });
+  if (!view.positions.has(id) && !view.revealPathNode(id)) {
+    status('Блок шага недоступен в этой схеме.', true);
+    return;
+  }
+  selectNode(nodeId, false, Boolean(occurrenceId), occurrenceId, { restoring: true });
+  if (state.selected === nodeId) view.focusPathNode(id);
+  navigationHistory?.commit();
+}
 const relatedRepositories = new RelatedRepositories({ state, controls, onChange: () => systemView.invalidate() });
 const systemView = new SystemArchitectureView({ state, view, controls, getRelatedIds: () => relatedRepositories.getSelected(), onInspect: () => activitySidebar.reveal('details'), onDocumentation: node => documentationViewer.select(node),
-  openEvidenceSource: openArchitectureSource, canOpenEvidenceSource: architectureSourceNode, openProjectCode: async (projectId, repositoryId = state.project?.id) => {
+  openEvidenceSource: openArchitectureSource, canOpenEvidenceSource: architectureSourceNode,
+  closeEvidenceSource: () => architectureSourcePanel.close(), openProjectCode: async (projectId, repositoryId = state.project?.id) => {
   if (repositoryId !== state.project?.id) {
     const originalRevision = state.revision;
     await refreshProjects();
@@ -455,9 +532,10 @@ function updateDisplayProvider({ restorePreference = false } = {}) {
   }
   const provider = workspaceDisplayProvider($('view-mode').value, $('display-provider').value);
   $('display-provider').value = provider.id;
-  $('display-provider').disabled = code;
+  $('display-provider').disabled = false;
   for (const option of $('display-provider').options) {
-    option.hidden = code && option.value !== 'flow';
+    option.hidden = code && option.value !== 'flow' && option.value !== 'patterns';
+    option.disabled = option.value === 'patterns' && (!state.project?.id || !state.graph.metadata?.snapshotId || state.loading);
     option.textContent = code && option.value === 'flow' ? 'Карточки кода'
       : displayProvider(option.value).label;
   }
@@ -476,6 +554,11 @@ function updateDisplayProvider({ restorePreference = false } = {}) {
 }
 updateDisplayProvider();
 $('display-provider').addEventListener('change', () => {
+  if($('display-provider').value==='patterns'){
+    const url=patternMapURL(state.project,state.graph.metadata?.snapshotId);
+    if(url&&!state.loading){navigationHistory?.checkpoint();location.assign(url);return;}
+    updateDisplayProvider();$('display-provider-note').hidden=false;$('display-provider-note').textContent='Дождитесь загрузки снимка карты.';return;
+  }
   updateDisplayProvider();
   try { localStorage.setItem('code-atlas-display-provider', $('display-provider').value); } catch { /* Приватный режим может запрещать запись. */ }
   draw(Boolean(!state.pathOnGraph && !state.isolatedRoot));
@@ -487,7 +570,9 @@ $('bundle-edges').addEventListener('change', () => {
   try { localStorage.setItem('code-atlas-bundle-edges', String($('bundle-edges').checked)); } catch { /* Приватный режим может запрещать запись. */ }
 });
 const regexSearch = new RegexSearch(ids => { state.regexIds = ids; updateRegexHighlight(); }, (message, error = false) => { $('regex-status').textContent = message; $('regex-status').classList.toggle('error-text', error); });
-const ingressController = createIngressController({ state, view, draw, controls, filteredNodes, selectNode, analyzePath, describeNode, onReady: () => {
+const ingressController = createIngressController({ state, view, draw, controls, filteredNodes, selectNode, analyzePath, describeNode,
+  hasActivePath: () => Boolean(state.pathOnGraph || pathViewer.opened),
+  prepareCatalog: ({ isCurrent } = {}) => ensureSearchGraph(selectedContext(), { isCurrent }), onReady: () => {
   if (state.pathOnGraph && state.selected === state.pathOnGraph.rootNodeId && showTestClassOverview(state.pathOnGraph.rootNodeId)) return;
   if (state.selected) renderSelection();
   if (pathViewer.opened && pathViewer.latestData) pathViewer.renderBoard(pathViewer.latestData);
@@ -503,6 +588,7 @@ const navigationSearch = createNavigationSearch({ model,
   onSelect: (id, { scope }) => scope === 'current' ? selectNode(id) : selectSemanticNode(id),
   onVisibilityChange: () => { discoveryShell.setOpen(false); navigationHistory?.commit({ replace: true }); },
 });
+const similarSearch = createSimilarSearch({ api, getScope: selectedContext, onSelect: openSimilarSymbol });
 const semanticSearch = new SemanticSearchPanel($('semantic-search-panel'), {
   getScope: () => ({ projectId: state.project?.id, snapshotId: state.graph.metadata?.snapshotId }),
   onSelect: selectSemanticNode,
@@ -521,6 +607,8 @@ function updateDiscovery(load = false) {
   if (load) activitySidebar.reveal('search');
   const mode = $('discovery-mode').value;
   $('navigation-search-panel').hidden = mode !== 'code' || !state.project;
+  $('similar-panel').hidden = mode !== 'similar' || !state.project;
+  similarSearch.sync();
   $('semantic-search-panel').hidden = mode !== 'meaning' || !state.project;
   $('ingress-catalog-launcher').hidden = mode !== 'entries' || !state.project;
   if (mode !== 'entries' || !state.project) ingressController.catalog.close();
@@ -688,7 +776,19 @@ const codeNavigation = createCodeNavigation({ state, view, model, filteredNodes,
 const remoteRepository = new RemoteRepositoryPanel({ state, controls, refreshProjects, openProject });
 const progressiveMap = createProgressiveMapView({view, api, getMap:() => state.progressiveMap,
   commitPage:commitProgressivePage, selectNode, openFull:openFullMap,
+  openProjectFiles:openProgressiveProjectFiles,
+  showIngress: () => $('show-ingress').checked,
+  renderIngress: map => {
+    const scope = progressiveIngressScope(map, state.ingress.data?.entries || []);
+    renderIngress(scope.architecture, scope.navigation);
+  },
   onNavigate:() => navigationHistory?.commit()});
+observeSummaryViewport(view, () => {
+  if (view.displayProvider !== 'flow' || $('view-mode').value !== 'architecture' || state.pathOnGraph || pathViewer.opened
+      || state.isolatedRoot || state.isolatedBlock || state.expandedId || view.inlineSceneActive) return;
+  if (state.progressiveMap?.page || (!state.progressiveMap && state.architecture.level === 'symbols')) return;
+  if (state.progressiveMap || state.graph.nodes.length) draw(true);
+});
 /** Отправляет только same-origin API-запросы и преобразует ошибки в понятный текст. */
 async function api(path, body, {signal} = {}) {
   const options = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
@@ -706,6 +806,7 @@ function coverageCallable(node) {
 }
 /** Синхронизирует доступность действий с выбранным проектом и активной индексацией. */
 function controls() {
+  patternMapLink.sync(state.project,state.graph.metadata?.snapshotId,state.loading);
   syncProjectOverview();
   const systemMode = isSystemMode($('view-mode').value);
   renderMapEmptyState($('empty'), {hasGraph:Boolean(state.progressiveMap || state.graph.nodes.length), loading:state.loading || Boolean(state.job), project:state.project, error:state.mapLoadError,
@@ -722,6 +823,7 @@ function controls() {
   $('coverage-open').disabled = state.loading || !state.project || !state.graph.metadata?.snapshotId;
   $('coverage-open').title = coverageScope ? 'Условия и тесты выбранного метода и его цепочки вызовов' : 'Условия и тесты всего репозитория';
   $('discovery-mode').disabled = state.loading || !state.project || !state.graph.metadata?.snapshotId;
+  similarSearch.sync({loading:state.loading});
   $('navigation-search').disabled = state.loading || !state.project || !state.graph.metadata?.snapshotId;
   $('navigation-search-scope').disabled = state.loading || !state.project || !state.graph.metadata?.snapshotId;
   agentSetupPanel.sync();
@@ -751,6 +853,7 @@ function controls() {
   $('build').disabled = Boolean(state.job) || state.submitting;
   $('remote-submit').disabled = Boolean(state.job) || state.submitting;
   $('rebuild').disabled = !state.project || Boolean(state.job) || state.submitting;
+  $('rebuild').textContent = pendingMapUpdate(state) ? 'Открыть обновлённую карту ↗' : 'Обновить карту ↻';
   $('ask').disabled = state.loading || !state.project || !state.graph.nodes.length;
   $('algorithm').disabled = !state.project || isSystemMode($('view-mode').value);
   $('project-blocks').disabled = isSystemMode($('view-mode').value) || state.algorithm === 'natural' || !displayProvider($('display-provider').value).projectBlocks;
@@ -804,6 +907,8 @@ function commitProjectContext(project, preserveFilters) {
   state.isolatedRoot = null;
   state.expandedId = null;
   state.pathOnGraph = null;
+  pathViewer.close();
+  state.pendingMapUpdate = null;
   state.ingress.controller?.abort();
   state.ingress.revision++;
   state.ingress.data = null;
@@ -866,8 +971,8 @@ function commitMapLoad(request, graph, preserveFilters) {
   if (request.project && graph.metadata?.snapshotId && !request.systemOnly) {
     if (!request.progressive) {
       healthRefresh.watch({ projectId: request.project.id, snapshotId: graph.metadata?.snapshotId });
-      loadIngress({ capturedOnly: true });
     }
+    void loadIngress();
     for (const field of ['kind', 'relation']) {
       const previous = $(field).value;
       $(field).replaceChildren(new Option(field === 'kind' ? 'Все типы' : 'Все связи', ''));
@@ -1029,6 +1134,23 @@ async function openFullMap() {
   } catch (error) { if (state.progressiveMap === map) status(error.message, true); }
 }
 
+/** Load details only after an explicit project entry; a newer action keeps ownership of the screen. */
+async function openProgressiveProjectFiles(projectId, { isCurrent }) {
+  const map = state.progressiveMap;
+  if (!map || !isCurrent()) return false;
+  const revision = state.revision, answerRevision = state.answerRevision;
+  const current = () => isCurrent() && state.revision === revision && state.answerRevision === answerRevision
+    && state.project?.id === map.projectId && state.graph.metadata?.snapshotId === map.snapshotId
+    && $('view-mode').value === 'architecture' && view.displayProvider === 'flow' && !state.pathOnGraph && !pathViewer.opened;
+  if (!current()) return false;
+  await ensureSearchGraph({ projectId: map.projectId, snapshotId: map.snapshotId }, { isCurrent: current });
+  if (!current() || state.progressiveMap) return false;
+  navigationHistory?.checkpoint();
+  codeNavigation.navigate({ level: 'files', projectId, file: null, page: 0 });
+  codeNavigation.focusFirstCard();
+  return true;
+}
+
 /** Restore bounded navigation from browser history without loading the full graph. */
 async function restoreProgressive(snapshot, {signal, isCurrent}) {
   const part = snapshot.mapPart;
@@ -1039,7 +1161,7 @@ async function restoreProgressive(snapshot, {signal, isCurrent}) {
     return;
   }
   progressiveMap.showOverview(part);
-  if (!part.groupId) return;
+  if (!part.groupId && !(part.projectScope && snapshot.route.node)) return;
   const cancel = () => { if (state.progressiveMap === map) progressiveMap.cancel(); };
   if (signal.aborted) return;
   signal.addEventListener('abort', cancel, {once:true});
@@ -1148,7 +1270,10 @@ function draw(fit = false) {
   factsPopup.sync(state.project?.id, state.graph.metadata?.snapshotId);
   implementationList.sync(state.project?.id, state.graph.metadata?.snapshotId);
   semanticSearch.sync({ defer: Boolean(state.progressiveMap) && $('discovery-mode').value !== 'meaning' });
-  if (!state.pathOnGraph) pathToolbar.hide();
+  if (!state.pathOnGraph) {
+    pathToolbar.hide();
+    pathWalkthrough.clear();
+  }
   syncMethodPresentation();
   updateIsolationToolbar();
   $('focus').textContent = state.focused ? 'Показаны связи узла' : 'Связи узла';
@@ -1346,27 +1471,51 @@ $('show-labels').addEventListener('change', () => {
   view.setShowLabels($('show-labels').checked);
   try { localStorage.setItem('code-atlas-show-labels', String($('show-labels').checked)); } catch { /* Настройка работает и без хранилища. */ }
 });
+/** На прогрессивной карте открывает только страницу символа, сохраняя исходный обзор для возврата. */
+async function openSimilarSymbol(row, {signal}) {
+  const map = state.progressiveMap;
+  if (!map || isSystemMode($('view-mode').value) || state.pathOnGraph) return selectSemanticNode(row.id, {signal});
+  const section = map.section, previous = map.page, revision = state.answerRevision;
+  const mode = $('view-mode').value;
+  progressiveMap.cancel();
+  const {page, detail} = await readSimilarPage(api, map, row, signal);
+  if (signal.aborted || state.progressiveMap !== map || state.loading || state.pathOnGraph
+      || state.answerRevision !== revision || map.section !== section || map.page !== previous
+      || $('view-mode').value !== mode || pathViewer.opened) return false;
+  navigationHistory?.checkpoint();
+  map.section = {projectScope:row.codeProjectId, groups:true, offset:0, projectOffset:section.projectOffset || 0};
+  commitProgressivePage(page, detail);
+  selectNode(row.id, true, false, null, {restoring:true});
+  navigationHistory?.commit();
+  return state.selected === row.id;
+}
 /** Сохраняет карту до асинхронного перехода к raw-ID из поиска или wiki. */
 function selectSemanticNode(id, { signal } = {}) {
   navigationHistory?.checkpoint();
   return searchNavigation.select(id, { signal });
 }
 /** Лениво загружает граф для поиска, не меняя системную карту и её выбранные элементы. */
-async function ensureSearchGraph(scope) {
+async function ensureSearchGraph(scope, { isCurrent = () => true } = {}) {
   if (state.graph.nodes.length && !state.progressiveMap) return;
   const revision = state.revision, algorithm = state.algorithm;
   const key = JSON.stringify([scope.projectId, scope.snapshotId, revision, algorithm]);
-  if (state.searchGraphLoad?.key === key) return state.searchGraphLoad.promise;
+  if (state.searchGraphLoad?.key === key) {
+    state.searchGraphLoad.consumers.push(isCurrent);
+    return state.searchGraphLoad.promise;
+  }
   state.searchGraphLoad?.controller.abort();
   const controller = new AbortController();
-  const promise = loadSearchGraph(scope, revision, algorithm, controller.signal);
-  state.searchGraphLoad = { key, promise, controller };
+  // One fetch can serve several live actions. A cancelled folder entry cannot
+  // commit by itself, while a later search joining the same fetch still may.
+  const consumers = [isCurrent];
+  const promise = loadSearchGraph(scope, revision, algorithm, controller.signal, () => consumers.some(current => current()));
+  state.searchGraphLoad = { key, promise, controller, consumers };
   try { await promise; } finally { if (state.searchGraphLoad?.key === key) state.searchGraphLoad = null; }
 }
 /** Одна загрузка принадлежит одному поколению карты, результат другого проекта отбрасывается. */
-async function loadSearchGraph(scope, revision, algorithm, signal) {
+async function loadSearchGraph(scope, revision, algorithm, signal, canCommit = () => true) {
   const graph = await api(`/projects/${encodeURIComponent(scope.projectId)}/graph?algorithm=${encodeURIComponent(algorithm)}&projection=map`, undefined, {signal});
-  if (signal.aborted || revision !== state.revision || scope.projectId !== state.project?.id || scope.snapshotId !== state.graph.metadata?.snapshotId) return;
+  if (signal.aborted || revision !== state.revision || scope.projectId !== state.project?.id || scope.snapshotId !== state.graph.metadata?.snapshotId || !canCommit()) return;
   if (graph.metadata?.snapshotId !== scope.snapshotId) throw new Error('Снимок изменился. Обновите карту перед переходом к коду.');
   const wasProgressive = Boolean(state.progressiveMap);
   progressiveMap.hide();
@@ -1542,6 +1691,7 @@ async function refreshDisplayedHealth(scope) {
   applyHealthUpdates(state.pathOnGraph?.steps || [], facts);
   for (const entry of view.pathMethodFacts?.entries.values() || []) applyHealthUpdates([entry.data], facts);
   applyHealthUpdates(methodWorkbench?.reader.source.cache.values() || [], facts);
+  if (state.pathOnGraph || pathViewer.opened) return;
   const camera = { ...view.camera };
   renderSelection(); controls(); draw(false);
   view.camera = camera; view.transform();
@@ -1597,12 +1747,9 @@ async function watchJob(job) {
         } else if (current.status === 'completed') {
           state.job = null;
           try {
-            await refreshProjects();
-            const openCompleted = job.recovery ? state.requestedProjectId === current.projectId
-              : !state.project || state.project.id === current.projectId || state.requestedProjectId === current.projectId;
-            if (openCompleted) await openProject(current.projectId,false,job.recovery
-              ? {viewMode:job.recoveryViewMode,algorithm:job.recoveryAlgorithm} : {});
-            else status('Индексация завершена. Проект доступен в списке.');
+            await openCompletedMap({ state, job, projectId: current.projectId, refreshProjects, openProject,
+              hasActivePath: () => Boolean(state.pathOnGraph || pathViewer.opened), status,
+              isCurrent: () => revision === jobLoadingRevision });
           } catch (error) { status(`Индекс построен, но список не обновлён: ${error.message}`, true); }
         } else status('Graphify строит карту…');
         controls();
@@ -1631,6 +1778,10 @@ $('project-form').addEventListener('submit', async event => {
 $('projects').addEventListener('change', () => openProject($('projects').value));
 $('rebuild').addEventListener('click', async () => {
   if (!state.project || state.job || state.submitting) return;
+  if (pendingMapUpdate(state)) {
+    await openProject(state.project.id, true);
+    return;
+  }
   clearComparison();
   state.submitting = true;
   controls();
@@ -1793,7 +1944,7 @@ $('back-overview').addEventListener('click', () => {
   if (state.isolatedRoot || state.isolatedBlock) { clearIsolation(); return; }
   if (state.pathOnGraph) { state.pathOnGraph = null; pathViewer.close(); draw(true); return; }
   if ($('view-mode').value === 'groups' && $('display-provider').value === 'flow' && !state.community) { groupNavigation.open(); return; }
-  $('view-mode').value === 'architecture' ? navigateArchitecture({ ...state.architecture, level: state.architecture.level === 'symbols' ? 'files' : 'projects', file: null, page: 0 }) : openCommunity(null);
+  $('view-mode').value === 'architecture' ? codeNavigation.back() : openCommunity(null);
 });
 $('communities').addEventListener('change', () => openCommunity($('communities').value));
 $('fit').addEventListener('click', () => view.fit());
@@ -1809,13 +1960,54 @@ $('describe').addEventListener('click', () => {
 });
 $('query-form').addEventListener('submit', event => { event.preventDefault(); const question = $('question').value.trim(); if (question) requestAnswer('query', { question }); });
 
-const workspaceNavigation = createWorkspaceNavigation({ state, view,
+const extensionWorkspaces = createExtensionWorkspaces({
+  ...activityLayout.extensionSlots,
+  onNavigate: id => navigateExtension(id, { focus: true }),
+  onOpen() { closeTransientStudy(); mapFind.close(false); },
+  onChange: () => activitySidebar.syncLayout(),
+  onError: (id, error) => status(`Рабочая область ${id}: ${String(error).slice(0, 300)}`, true),
+  getScope: () => Object.freeze({
+    projectId: state.project?.id ?? null,
+    snapshotId: state.graph.metadata?.snapshotId ?? state.project?.snapshotId ?? null,
+  }),
+});
+
+/** Use the same history and native Back/Forward as built-in map navigation. */
+function navigateExtension(id, options) {
+  if (id === extensionWorkspaces.activeId) return false;
+  navigationHistory.checkpoint({ cancelRestore: true });
+  if (!extensionWorkspaces.show(id, options)) return false;
+  navigationHistory.commit();
+  return true;
+}
+
+/** Built-in rail and native project selection return to their existing map controls. */
+function returnFromExtension() {
+  return extensionWorkspaces.activeId ? navigateExtension(null) : false;
+}
+
+/** Honour only registered destinations after the map context and the mod catalogue are ready. */
+async function restoreWorkspace(requested, transition) {
+  similarSearch.cancelTransition();
+  const id = requested.route.workspace;
+  if (!id) extensionWorkspaces.show(null);
+  await workspaceNavigation.restore(requested, transition);
+  if (!id || !transition.isCurrent()) return;
+  await modLoading;
+  if (!transition.isCurrent()) return;
+  if (!extensionWorkspaces.show(id, { focus: true })) {
+    extensionWorkspaces.show(null);
+    status('Рабочая область расширения недоступна. Открыта карта.', true);
+  }
+}
+
+const workspaceNavigation = createWorkspaceNavigation({ state, view, extensionWorkspaces,
   viewers: { wikiViewer, pathViewer, factsPopup, documentationViewer, systemView, mapBlocks, methodWorkbench, projectOverview },
   search: { searchNavigation, navigationSearch, semanticSearch },
   actions: { updateDisplayProvider, updateDiscovery, openProject, draw, filteredNodes, displayedAggregate,
     renderCodeProjects, renderSelection, loadIngress, paintPathGraph, controls, status, closeTransientStudy, restoreProgressive },
 });
-navigationHistory = new NavigationHistory({ getSnapshot: workspaceNavigation.capture, restore: workspaceNavigation.restore, onError: error => status(error.message, true),
+navigationHistory = new NavigationHistory({ getSnapshot: workspaceNavigation.capture, restore: restoreWorkspace, onError: error => status(error.message, true),
   onChange: ({ canBack, canForward }) => {
     activityLayout.historyControls.back.disabled = !canBack;
     activityLayout.historyControls.forward.disabled = !canForward;
@@ -1828,6 +2020,7 @@ function observeNavigation(event) {
   const interaction = navigationInteraction(event);
   if (!interaction) return;
   searchNavigation.cancel();
+  similarSearch.cancelTransition();
   navigationHistory.checkpoint({ cancelRestore: true });
   navigationHistory.scheduleCommit({ replace: interaction === 'replace' });
 }
@@ -1881,19 +2074,39 @@ window.atlasDesktopAutomation = createDesktopAutomation({
   openNode: (nodeId, signal) => selectSemanticNode(nodeId, { signal }),
   returnToMap: () => {
     if (agentActivity.isOpen()) agentActivity.action('close');
+    returnFromExtension();
     closeTransientStudy();
     $('graph').focus({ preventScroll: true });
   },
 });
-initialize();
-
 /** Metric selection only redraws captured facts; it does not rebuild the graph. */
 $('node-metric').addEventListener('change', () => draw(false));
 
-/** Mod changes reload the map with its existing URL/history; safe mode bypasses executable frontend mods. */
-window.addEventListener('storage', event => {if(event.key==='atlas-mods-revision') location.reload();});
-try {
-  await loadMods({safe:new URLSearchParams(location.search).get('mods')==='off'});
-  if(modErrors.length) status('Ошибка мода: ' + modErrors.join('; ') + '. Встроенная карта доступна.');
-  draw(false);
-} catch(error) {status('Моды недоступны: ' + error.message + '. Встроенная карта доступна.');}
+/** A restored browser page must reconcile changes made by the dedicated mod manager. */
+function modRevisionMark() {
+  try { return localStorage.getItem('atlas-mods-revision'); } catch { return null; }
+}
+const modRevision = modRevisionMark();
+window.addEventListener('storage', event => { if (event.key === 'atlas-mods-revision') location.reload(); });
+window.addEventListener('pageshow', event => {
+  if (event.persisted && modRevision !== modRevisionMark()) location.reload();
+});
+window.addEventListener('pagehide', event => {
+  if (event.persisted) return;
+  extensionWorkspaces.dispose();
+  void loadMods({ safe: true });
+});
+
+/** Bootstrap extension navigation in parallel with core setup. Only an extension deep link waits for mods. */
+async function initializeMods() {
+  try {
+    await loadMods({ safe: new URLSearchParams(location.search).get('mods') === 'off' });
+    extensionWorkspaces.replace(modWorkspaces());
+    if (modErrors.length) status('Ошибка мода: ' + modErrors.join('; ') + '. Встроенная карта доступна.');
+    draw(false);
+  } catch (error) {
+    status('Моды недоступны: ' + error.message + '. Встроенная карта доступна.');
+  }
+}
+modLoading = initializeMods();
+initialize();

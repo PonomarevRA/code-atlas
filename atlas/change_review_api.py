@@ -36,7 +36,8 @@ def register_change_review_routes(app, sessions, data_dir):
             owner = entry.record['ownerKey']
             baseline = entry.store._read_snapshot_analysis(
                 project_id, body.snapshotId,
-                lambda root, graph: capture_side(root, graph, body.snapshotId, node_id=body.nodeId),
+                lambda root, graph: capture_side(root, graph, body.snapshotId, node_id=body.nodeId,
+                                                 project_id=project_id),
             )
         return reviews.begin(project_id, owner, baseline, body.title)
 
@@ -52,7 +53,8 @@ def register_change_review_routes(app, sessions, data_dir):
             entry_identity = record['before']['entry']['identity']
             after = entry.store._read_snapshot_analysis(
                 project_id, body.snapshotId,
-                lambda root, graph: capture_side(root, graph, body.snapshotId, entry_identity=entry_identity),
+                lambda root, graph: capture_side(root, graph, body.snapshotId, entry_identity=entry_identity,
+                                                 project_id=project_id),
             )
         return reviews.finish(review_id, project_id, owner, after)
 
@@ -61,3 +63,8 @@ def register_change_review_routes(app, sessions, data_dir):
              limit: Annotated[int, Query(ge=1, le=50)] = 25, includePaths: bool = False):
         """Read the saved comparison even if the private map and source have gone."""
         return reviews.read(review_id, offset, limit, includePaths)
+
+    @app.get('/api/change-reviews/{review_id}/architecture')
+    def architecture(review_id: ReviewId):
+        """Read both captured architecture observations without using the live checkout."""
+        return reviews.architecture(review_id)

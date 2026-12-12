@@ -14,11 +14,11 @@ def test_native_check_requires_compiled_modules_for_release():
 
 
 def test_check_fixtures_extract_all_formats_without_user_data():
-    """Все семь реальных fixtures проходят process worker и последующее чтение индекса."""
+    """Восемь fixtures проходят worker и чтение индекса, включая статический листинг."""
     result = check_native_documents(require_compiled=False)
     assert result['status'] == 'PASS'
-    assert result['documentCount'] == 7
-    assert set(result['formats']) == {'guide.md', 'values.yaml', 'events.jsonl', 'guide.docx', 'data.xlsx', 'slides.pptx', 'guide.pdf'}
+    assert result['documentCount'] == 8
+    assert set(result['formats']) == {'guide.md', 'values.yaml', 'events.jsonl', 'guide.docx', 'data.xlsx', 'slides.pptx', 'guide.pdf', 'native.objdump'}
     assert set(result['checkedContent']) == set(result['formats'])
 
 
@@ -36,9 +36,29 @@ def test_incomplete_or_external_native_artifacts_cannot_pass_release(tmp_path, m
         origins[module] = str(path)
         entries.append({'module': module, 'file': str(filename)})
     monkeypatch.setattr(checks.util, 'find_spec', lambda name: SimpleNamespace(origin=origins[name]))
+    assert 'provider_disassembly' in NATIVE_MODULES and len(NATIVE_MODULES) == 23
     assert len(_native_modules({'schemaVersion': 1, 'extensions': entries}, tmp_path)) == len(NATIVE_MODULES)
     with pytest.raises(RuntimeError, match='Incomplete'):
         _native_modules({'schemaVersion': 1, 'extensions': entries[:1]}, tmp_path)
+    with pytest.raises(RuntimeError, match='Incomplete'):
+        _native_modules({'schemaVersion': 1, 'extensions': entries + [{'module': 'atlas.documents.unknown'}]}, tmp_path)
     origins[entries[0]['module']] = str(tmp_path.parent / ('external' + EXTENSION_SUFFIXES[0]))
     with pytest.raises(RuntimeError, match='bundled'):
         _native_modules({'schemaVersion': 1, 'extensions': entries}, tmp_path)
+
+
+def test_disassembly_content_check_rejects_a_root_or_functions_without_references():
+    """Search hits alone cannot qualify native parsing and literal reference preservation."""
+    from atlas.native_documents_check import _check_captured_content
+    store = SimpleNamespace(search=lambda *args, **kwargs: {'items': [{'text': 'native_worker'}]},
+                            graph=lambda *args, **kwargs: {'nodes': [], 'edges': []})
+    snapshot = {'snapshotId': 'fixture', 'documents': [{'path': 'native.objdump',
+                'documentId': 'listing', 'coverage': {'status': 'partial'}}]}
+    with pytest.raises(RuntimeError, match='functions or instructions'):
+        _check_captured_content(store, snapshot)
+    store.graph = lambda *args, **kwargs: {'nodes': [
+        {'label': 'native_entry', 'attributes': {'disassemblyKind': 'function'}},
+        {'label': 'native_worker', 'attributes': {'disassemblyKind': 'function'}},
+        {'label': 'callq', 'attributes': {'disassemblyKind': 'instruction'}}], 'edges': []}
+    with pytest.raises(RuntimeError, match='literal direct call'):
+        _check_captured_content(store, snapshot)

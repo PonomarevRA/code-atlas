@@ -289,4 +289,3 @@ class MapMaintenanceHTTP:
         # asyncio cancellation can abandon an awaiting sync thread. Shield the application task;
         # host sync endpoints additionally own their actual thread through MaintenanceRoute.
         await asyncio.shield(pending)
-

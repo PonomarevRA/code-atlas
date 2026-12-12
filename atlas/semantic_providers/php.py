@@ -9,7 +9,7 @@ import tempfile
 from ..semantic_lsp import LspSession
 from ..semantic_lsp_providers import _definition_facts, _fingerprint, _request_sources
 from ..semantic_models import SemanticAvailability, SemanticCoverage, SemanticResult
-from ..semantic_process import SemanticProcessError, discover_executable, run_bounded
+from ..semantic_process import outside_checkout, SemanticProcessError, discover_executable, run_bounded
 from ..semantic_runtime import ProbeOutcome
 from ..source_viewer import SourceError, _read_regular_file
 from .lsp_base import callable_targets
@@ -112,7 +112,9 @@ class PhpactorProvider:
         if not engines:
             return ProbeOutcome(SemanticAvailability('missing', 'phpactor-not-installed'))
         root = Path(context.workspace_root).resolve()
-        engines = tuple(engine for engine in engines if not engine.resolve().is_relative_to(root))
+        if not outside_checkout(php, root):
+            return ProbeOutcome(SemanticAvailability('incompatible', 'checkout-engine-blocked'))
+        engines = tuple(engine for engine in engines if outside_checkout(engine, root))
         if not engines:
             return ProbeOutcome(SemanticAvailability('incompatible', 'project-installed-phpactor-would-load-project-autoloader'))
         try:

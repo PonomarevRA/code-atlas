@@ -1,4 +1,5 @@
 import {createReviewMap} from './change-review-map.js';
+import {loadReviewArchitecture} from './change-review-architecture.js';
 
 const element = id => document.getElementById(id);
 const status = element('review-status');
@@ -118,6 +119,7 @@ function appendFunctions(result) {
 function renderReview(result) {
   element('review-title').textContent = result.title;
   element('review-result').hidden = false;
+  loadReviewArchitecture(element('review-architecture'),id);
   element('review-paths').replaceChildren(
     renderSide('До', result.before, result.paths.before),
     renderSide('После', result.after, result.paths.after),

@@ -2,8 +2,17 @@
 
 from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from .code_patterns import PatternCatalogError
+from .code_patterns.guidance import AllocationBasis
+
+
+class PatternTask(BaseModel):
+    """Only a short description and a caller-declared optimization basis are accepted."""
+    model_config = {"extra": "forbid"}
+    task: str = Field(min_length=1, max_length=500)
+    allocationBasis: AllocationBasis = "none"
 
 
 def register_pattern_routes(app: FastAPI, catalog) -> None:
@@ -33,6 +42,11 @@ def register_pattern_routes(app: FastAPI, catalog) -> None:
             query=query, category=category, language=language, status=status,
             offset=offset, limit=limit, catalog_version=catalogVersion,
         )
+
+    @app.post("/api/code-patterns/recommend")
+    def recommend_patterns(body: PatternTask):
+        """Keep free-form task text out of URL logs. The catalogue does not retain it."""
+        return catalog.recommend(body.task, body.allocationBasis)
 
     @app.get("/api/code-patterns/{pattern_id}")
     def read_pattern(

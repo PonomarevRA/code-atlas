@@ -205,3 +205,48 @@ def test_real_stdio_architecture_roundtrip(atlas_server, tmp_path):
                 assert source['sourceByteHash'] == proof['items'][0]['sourceHash']
                 assert source['text'] == 'from b.service import work'
     asyncio.run(scenario())
+
+
+def test_map_findings_distinguish_ready_empty_missing_and_stale(client):
+    """The overlay neither reruns the analyzer nor promotes a stale run."""
+    http, state, _ = client
+    route = '/api/projects/p/architecture-checks/map-findings'
+    assert http.get(route, params={'snapshotId': 's'}).json()['state'] == 'missing'
+    (state.root / 'a/main.py').write_text('pass\n')
+    quiet = create(http)
+    empty = http.get(route, params={'snapshotId': 's'}).json()
+    assert (empty['state'], empty['runId'], empty['total']) == ('ready', quiet['runId'], 0)
+    state.snapshot = 'new'
+    assert http.get(route, params={'snapshotId': 's'}).status_code == 409
+    assert http.get(route, params={'snapshotId': 'new'}).json()['state'] == 'stale'
+
+
+@pytest.mark.parametrize('manifest', ['pyproject.toml', 'App.csproj'])
+def test_map_findings_bind_exact_project_owners_and_original_proof(client, monkeypatch, manifest):
+    """Keep the original proof and map Python cycles only to language-compatible projects."""
+    from atlas.project_scope_context import ProjectScopeContext
+    from atlas.system_architecture import _identifier
+
+    http, state, _ = client
+    nodes = [{'id': 'a-file', 'file': 'a/main.py'}, {'id': 'b-file', 'file': 'b/service.py'},
+             {'id': 'a-manifest', 'file': f'a/{manifest}'}, {'id': 'b-manifest', 'file': f'b/{manifest}'},
+             {'id': 'other', 'file': 'c/main.py'}, {'id': 'other-manifest', 'file': f'c/{manifest}'}]
+    graph = {'metadata': {'snapshotId': 's'}, 'nodes': nodes, 'edges': []}
+    monkeypatch.setattr(state, 'comparison_snapshot', lambda _: (state.root, graph))
+    scope = ProjectScopeContext(state.root, graph)
+    owner_ids = {project['id'] for project in scope.projects if project['path'] in {'a', 'b'}}
+    assert len(owner_ids) == 2
+    run = create(http, config('cycles'))
+    base = '/api/projects/p/architecture-checks'
+    item = http.get(base + '/map-findings', params={'snapshotId': 's'}).json()['items'][0]
+    assert item['kind'] == 'cycles' and item['edgeCount'] == 2
+    if manifest == 'pyproject.toml':
+        assert set(item['codeProjectIds']) == owner_ids
+        assert set(item['nodeIds']) == {_identifier('repository-node', 'p', pid) for pid in owner_ids}
+    else:
+        assert item['codeProjectIds'] == []
+        assert set(item['nodeIds']) == {
+            _identifier('architecture-source-scope', 'p', path) for path in ('a/main.py', 'b/service.py')
+        }
+    proof = http.get(base + '/' + run['runId'] + '/findings/' + item['id']).json()
+    assert (proof['runId'], proof['snapshotId'], proof['findingId']) == (run['runId'], 's', item['id'])

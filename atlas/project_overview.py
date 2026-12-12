@@ -4,8 +4,24 @@ from collections import defaultdict
 from hashlib import sha256
 from pathlib import PurePosixPath
 from pathlib import Path
-import json
-import tomllib
+import re
+
+from .overview_reading import capture_reading
+
+
+_AREA_LIMIT = 256
+_ROLE_TITLES = {
+    'source': 'Приложение', 'tests': 'Тесты', 'tools': 'Инструменты',
+    'examples': 'Примеры', 'docs': 'Документация', 'vendor': 'Зависимости',
+    'generated': 'Созданные файлы',
+}
+_BOUNDARIES = {
+    'web': 'Интерфейс', 'ui': 'Интерфейс', 'frontend': 'Интерфейс',
+    'api': 'API', 'controllers': 'API', 'backend': 'Сервер',
+    'infra': 'Инфраструктура', 'infrastructure': 'Инфраструктура',
+    'storage': 'Хранение', 'database': 'Хранение', 'domain': 'Предметная область',
+}
+
 
 
 def capture_overview(graph: dict, root: Path) -> dict:
@@ -18,51 +34,12 @@ def capture_overview(graph: dict, root: Path) -> dict:
     Returns:
         Тот же граф с захваченным текстом либо явным неизвестным назначением.
     """
-    from .source_viewer import _read_regular_file, SourceError
-    purpose = {'text': None, 'status': 'unknown', 'provenance': []}
-    for filename in ('pyproject.toml', 'package.json'):
-        try:
-            content = _read_regular_file(root, Path(filename), 64 * 1024)
-            manifest = tomllib.loads(content.decode('utf-8-sig')) if filename.endswith('.toml') else json.loads(content)
-            description = manifest.get('project', {}).get('description') if filename.endswith('.toml') else manifest.get('description')
-        except (SourceError, UnicodeError, ValueError, RecursionError, AttributeError):
-            continue
-        if isinstance(description, str) and description.strip():
-            purpose = {'text': description.strip()[:800], 'status': 'captured',
-                       'provenance': [{'kind': 'snapshot-captured-manifest-description', 'path': filename,
-                                       'sourceHash': sha256(content).hexdigest()}]}
-            graph.setdefault('metadata', {})['projectOverview'] = {'version': 1, 'purpose': purpose}
-            return graph
-    for filename in ('README.md', 'README.rst', 'README.txt', 'README'):
-        try:
-            content = _read_regular_file(root, Path(filename), 64 * 1024)
-            text = content.decode('utf-8-sig')
-        except (SourceError, UnicodeError):
-            continue
-        paragraphs = text.split('\n\n')
-        for paragraph in paragraphs:
-            cleaned = ' '.join(paragraph.split())
-            if not cleaned or cleaned.startswith(('#', '```', '<', '[!', '![', '|')):
-                continue
-            purpose = {'text': cleaned[:800], 'status': 'captured',
-                       'provenance': [{'kind': 'snapshot-captured-readme-excerpt', 'path': filename,
-                                       'sourceHash': sha256(content).hexdigest()}]}
-            break
-        break
-    graph.setdefault('metadata', {})['projectOverview'] = {'version': 1, 'purpose': purpose}
+    graph.setdefault('metadata', {})['projectOverview'] = capture_reading(root)
     return graph
 
 
-def source_role(path: str) -> str:
-    """
-    Классифицирует относительный путь как подсказку навигации, а не семантический факт.
-
-    Args:
-        path: Путь из закреплённого снимка; файловая система не читается.
-    Returns:
-        Роль исходников, тестов, примеров, внешнего или сгенерированного материала.
-    """
-    parts = {part.lower() for part in PurePosixPath(path).parts}
+def _role(parts) -> str:
+    """Assign the same path-based role to every node in one source file."""
     if parts & {'vendor', 'node_modules', 'third_party', 'third-party'}:
         return 'vendor'
     if parts & {'artifacts', 'benchmark-results', 'test-results', 'generated'} or {'docs', 'reports'} <= parts:
@@ -71,49 +48,132 @@ def source_role(path: str) -> str:
         return 'tests'
     if parts & {'examples', 'example', 'samples', 'sample'}:
         return 'examples'
+    if parts & {'tools', 'scripts', 'packaging', '.github', 'benchmarks'}:
+        return 'tools'
+    if parts & {'docs', 'documentation'}:
+        return 'docs'
     return 'source'
 
 
-def _areas(graph: dict, snapshot_id: str) -> tuple[list, bool]:
-    """
-    Собирает до 24 областей из путей узлов, сохраняя только существующие raw ID.
+def source_role(path: str) -> str:
+    """Classify a repository path for navigation without asserting business semantics."""
+    return _role({part.lower() for part in PurePosixPath(path).parts})
 
-    Args:
-        graph: Опубликованный граф, который функция не изменяет.
-        snapshot_id: Ревизия происхождения всех возвращённых путей и ID.
-    Returns:
-        Области и признак сокращения списка; каждый список переходов ограничен 16 ID.
-    """
-    groups = defaultdict(lambda: {'files': set(), 'ids': [], 'count': 0})
+
+def _list_resource(discovery):
+    """Use a short MCP list operation as a vocabulary hint, never as proof of an HTTP call."""
+    best = None
+    for entry in discovery.get('entries', []):
+        if entry.get('kind') != 'mcp' or entry.get('unresolved') or not entry.get('handlerNodeIds'):
+            continue
+        label = entry.get('label', '')
+        if not label.startswith('list_') or source_role(entry.get('file', '')) != 'source':
+            continue
+        rank = (len(label), entry.get('file', ''), entry.get('line', 0), label)
+        if best is None or rank < best:
+            best = rank
+    return best[-1][5:] if best else None
+
+
+def _add_start(choices, node, filename, sid, resource_hint):
+    """Keep the highest-ranked mapped handler per protocol, falling back to an explicit main."""
+    node_id, line = node.get('id'), node.get('line')
+    if not isinstance(node_id, str) or not node_id or len(node_id) > 1024 or type(line) is not int or line < 1:
+        return
+    for entry in node.get('entrypointFacts') or ():
+        kind = entry.get('kind')
+        if kind not in ('http', 'mcp') or entry.get('unresolved') or entry.get('file') != filename:
+            continue
+        if entry.get('handlerNodeIds') != [node_id] or not entry.get('label') or not entry.get('id'):
+            continue
+        label = entry['label'][:180]
+        # Prefer short literal routes without parameters and tools that read data.
+        method = entry.get('httpMethod') or 'MCP'
+        if kind == 'http':
+            resource = label.rstrip('/').split('/')[-1]
+            rank = ('{' in label, method != 'GET', resource != resource_hint, '.' in resource,
+                    label.count('/'), len(label), filename, line)
+        else:
+            rank = (not label.startswith('list_'), not label.startswith(('get_', 'search_')),
+                    len(label), filename, line)
+        if kind in choices and choices[kind][0] <= rank:
+            continue
+        evidence = {'kind': 'snapshot-handler', 'path': filename, 'line': line, 'endLine': line,
+                    'snapshotId': sid, 'registrationLine': entry.get('line')}
+        start = {'id': entry['id'], 'entryId': entry['id'], 'action': 'graph', 'nodeId': node_id,
+                 'file': filename, 'line': line, 'title': f'{method} {label}',
+                 'reason': 'Открыть объявленный обработчик', 'provenance': [evidence]}
+        digest = entry.get('sourceHash')
+        if isinstance(digest, str) and re.fullmatch('[a-f0-9]{64}', digest):
+            start['sourceHash'] = evidence['sourceHash'] = digest
+        choices[kind] = rank, start
+
+    if node.get('label') not in ('main()', 'Main()', 'create_app()'):
+        return
+    rank = (filename.count('/'), filename, line)
+    if 'main' not in choices or choices['main'][0] > rank:
+        choices['main'] = rank, {
+            'id': 'main', 'action': 'graph', 'nodeId': node_id, 'file': filename, 'line': line,
+            'title': node['label'], 'reason': 'Возможная точка запуска по имени объявления',
+            'provenance': [{'kind': 'snapshot-name-match', 'path': filename, 'line': line,
+                            'endLine': line, 'snapshotId': sid}],
+        }
+
+
+def _area(role, directory, group, sid, capacity):
+    """Return bounded navigation IDs, keeping one representative for secondary pages."""
+    name = _ROLE_TITLES[role]
+    if role == 'source':
+        for part in directory.lower().split('/'):
+            if part in _BOUNDARIES:
+                name = _BOUNDARIES[part]
+                break
+    return {'id': 'area-' + sha256((role + ':' + directory).encode()).hexdigest()[:16],
+            'title': directory if directory != '.' else 'Файлы в корне',
+            'path': directory, 'role': role, 'reason': 'Группа по сохранённым путям файлов',
+            'responsibility': name, 'nodeCount': group['count'], 'fileCount': group['files'],
+            'nodeIds': group['ids'][:capacity],
+            'provenance': [{'kind': 'snapshot-path-rule', 'snapshotId': sid}]}
+
+
+def _orientation(graph, snapshot_id):
+    """Classify each distinct path once and choose starts in the same graph traversal."""
+    groups = defaultdict(lambda: {'files': 0, 'ids': [], 'count': 0})
+    file_groups = {}
+    choices = {}
+    resource_hint = _list_resource(graph.get('metadata', {}).get('entrypointDiscovery') or {})
     for node in graph.get('nodes', []):
         filename = node.get('file') or node.get('source_file')
         if not isinstance(filename, str) or not filename or len(filename) > 2000:
             continue
-        path = PurePosixPath(filename.replace('\\', '/'))
-        if path.is_absolute() or '..' in path.parts:
-            continue
-        role = source_role(str(path))
-        directory = str(path.parent)
-        parts = path.parts[:-1]
-        if len(parts) > 2:
-            directory = '/'.join(parts[:2])
-        group = groups[(role, directory)]
-        group['files'].add(str(path))
+        if filename not in file_groups:
+            path = PurePosixPath(filename.replace('\\', '/'))
+            if path.is_absolute() or '..' in path.parts or ':' in filename:
+                continue
+            role = _role({part.lower() for part in path.parts})
+            directory = '/'.join(path.parts[:-1][:2]) or '.'
+            group = groups[(role, directory)]
+            group['files'] += 1
+            file_groups[filename] = (group, role)
+        group, role = file_groups[filename]
         group['count'] += 1
         identifier = node.get('id')
         if isinstance(identifier, str) and len(identifier) <= 4096 and len(group['ids']) < 16:
             group['ids'].append(identifier)
-    ordered = sorted(groups, key=lambda key: (-groups[key]['count'], key))
-    result = []
-    for role, directory in ordered[:24]:
-        group = groups[(role, directory)]
-        result.append({'id': 'area-' + sha256((role + ':' + directory).encode()).hexdigest()[:16],
-                       'title': directory if directory != '.' else 'Файлы в корне',
-                       'path': directory, 'role': role, 'reason': 'Группа по сохранённым путям файлов',
-                       'nodeCount': group['count'], 'fileCount': len(group['files']),
-                       'nodeIds': group['ids'],
-                       'provenance': [{'kind': 'snapshot-path-rule', 'snapshotId': snapshot_id}]})
-    return result, len(ordered) > 24
+        if role == 'source' and (node.get('entrypointFacts') or node.get('label') in ('main()', 'Main()', 'create_app()')):
+            _add_start(choices, node, filename, snapshot_id, resource_hint)
+    ordered = sorted(groups, key=lambda key: (key[0] != 'source', -groups[key]['count'], key))
+    areas = []
+    for key in ordered[:_AREA_LIMIT]:
+        capacity = 16 if len(areas) < 24 else 1
+        areas.append(_area(*key, groups[key], snapshot_id, capacity))
+    starts = [choices[kind][1] for kind in ('http', 'mcp', 'main') if kind in choices]
+    return areas, len(ordered), starts
+
+
+def _pinned(item, sid):
+    """Detach excerpt coordinates and attach the publishing snapshot ID."""
+    return {**item, 'provenance': [{**origin, 'snapshotId': sid} for origin in item.get('provenance', [])]}
 
 
 def snapshot_overview(graph: dict, snapshot_id: str) -> dict:
@@ -128,14 +188,32 @@ def snapshot_overview(graph: dict, snapshot_id: str) -> dict:
     """
     metadata = graph.get('metadata', {})
     diagnostics = metadata.get('analysisDiagnostics', {})
-    areas, truncated = _areas(graph, snapshot_id)
-    captured = metadata.get('projectOverview', {}).get('purpose')
+    discovery = metadata.get('entrypointDiscovery') or {}
+    shadow = metadata.get('integrationShadow')
+    if not isinstance(shadow, dict) or not isinstance(shadow.get('candidates'), list):
+        shadow = {'status': 'not-captured', 'candidates': []}
+    areas, count, starts = _orientation(graph, snapshot_id)
+    overview = metadata.get('projectOverview', {})
+    captured = overview.get('purpose')
     purpose = captured if isinstance(captured, dict) else {'text': None, 'status': 'unknown', 'provenance': []}
-    purpose = {**purpose, 'provenance': [{**item, 'snapshotId': snapshot_id}
-                                        for item in purpose.get('provenance', [])]}
+    notes = []
+    for note in overview.get('readingNotes', [])[:3]:
+        item = _pinned(note, snapshot_id)
+        if item['kind'] == 'startup':
+            starts.insert(0, {**item, 'id': 'startup', 'action': 'excerpt',
+                              'reason': 'Прочитать раздел README из снимка'})
+        else:
+            notes.append(item)
     return {'analysisStatus': diagnostics.get('analysisStatus', 'unknown'),
-            'purpose': purpose, 'areas': areas, 'suggestedStarts': [], 'diagnostics': diagnostics,
-            'coverage': {'areasTruncated': truncated, 'purposeCaptured': purpose.get('status') == 'captured',
+            'purpose': _pinned(purpose, snapshot_id), 'areas': areas[:24], 'moreAreas': areas[24:],
+            **({'languageAnalysis': metadata['languageAnalysis']} if 'languageAnalysis' in metadata else {}),
+            'integrationShadow': {'status': shadow.get('status', 'unknown'), 'mode': 'shadow',
+                                  'hypothesisCount': len(shadow['candidates'])},
+            'entrypointDiscovery': {'status': discovery.get('status', 'unknown'),
+                                    'coverage': discovery.get('coverage', {})},
+            'suggestedStarts': starts[:3], 'readingNotes': notes, 'diagnostics': diagnostics,
+            'coverage': {'areasTruncated': count > 24, 'areaCount': count, 'areaDirectoryTruncated': count > len(areas),
+                         'purposeCaptured': purpose.get('status') == 'captured',
                          'worktreeFreshnessKnown': False},
             'limitations': ['Роли областей определены по сохранённым путям, а не по бизнес-смыслу.',
                             'Назначение неизвестно, если текст не был сохранён при сборке.']}

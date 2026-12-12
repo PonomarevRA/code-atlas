@@ -1,10 +1,12 @@
+import { normalizeExtensionWorkspace } from './extension-workspace-id.js';
 import { normalizeViewMode } from './view-modes.js';
 import { workspaceDisplayProvider } from './display-providers.js';
 import { codeProjectId } from './filters.js';
+import { normalizedSourcePath } from './folder-overview.js';
 import { normalizeProgressivePlacements } from './progressive-placement.js';
 import { normalizeReaderState } from './method-reader-model.js';
 
-const ROUTE_KEYS = ['repo', 'view', 'level', 'project', 'file', 'page', 'node', 'context', 'group', 'path', 'entry', 'detail', 'isolate', 'display', 'scale', 'wiki', 'wikiNode', 'wikiOffset', 'block', 'inline', 'isolateBlock', 'algorithm', 'reading', 'methodFocus', 'overview', 'task'];
+const ROUTE_KEYS = ['workspace', 'repo', 'view', 'level', 'project', 'file', 'page', 'node', 'context', 'group', 'path', 'entry', 'detail', 'isolate', 'display', 'scale', 'wiki', 'wikiNode', 'wikiOffset', 'block', 'inline', 'isolateBlock', 'algorithm', 'reading', 'methodFocus', 'overview', 'task'];
 const MAX_PATH_METHODS = 600;
 const MAX_INLINE_BLOCKS = 320;
 
@@ -15,6 +17,7 @@ function identifier(value, limit = 2000) { return typeof value === 'string' && v
 export function normalizeRoute(value = {}) {
   if (!value || typeof value !== 'object') value = {};
   const route = {
+    workspace: normalizeExtensionWorkspace(value.workspace),
     task: value.task==='impact'?'impact':null,
     overview: ['open','closed'].includes(value.overview) ? value.overview : null,
     repo: identifier(value.repo), algorithm: identifier(value.algorithm), view: normalizeViewMode(value.view),
@@ -35,7 +38,10 @@ export function normalizeRoute(value = {}) {
   };
   if (!route.project) route.level = 'projects';
   if (route.level === 'projects') { route.project = null; route.file = null; }
-  if (route.level === 'files') route.file = null;
+  if (route.level === 'files') {
+    const directory = route.file?.endsWith('/') ? normalizedSourcePath(route.file) : null;
+    route.file = directory ? directory + '/' : null;
+  }
   if (route.view !== 'groups') route.group = null;
   if (route.view === 'system') {
     route.level = 'projects'; route.project = null; route.file = null;
@@ -108,7 +114,7 @@ export function inlineDetailToken(expanded) { return pathDetailToken(ids(expande
 
 /** Разрешён только компактный typed адрес, без membership, исходника и произвольного payload. */
 function blockAddress(value) {
-  if (!value || !['project', 'file', 'community'].includes(value.kind) || !identifier(value.id)) return null;
+  if (!value || !['project', 'folder', 'file', 'community'].includes(value.kind) || !identifier(value.id)) return null;
   return { id: identifier(value.id), kind: value.kind, projectId: identifier(value.projectId), file: identifier(value.file),
     groupId: identifier(value.groupId), projectScoped: value.projectScoped === true,
     label: typeof value.label === 'string' ? value.label.slice(0, 200) : '' };
@@ -129,8 +135,11 @@ export function navigationSnapshot(value = {}) {
   const validCamera = camera && [camera.x, camera.y, camera.scale].every(Number.isFinite) && camera.scale >= 0.001 && camera.scale <= 100;
   const filters = value.filters || {};
   const search = value.searchContext || {};
+  const route = normalizeRoute(value.route);
+  const pathOccurrence = route.path && identifier(value.pathOccurrence);
   return {
-    codeAtlasNavigation: 1, route: normalizeRoute(value.route), snapshotId: identifier(value.snapshotId),
+    codeAtlasNavigation: 1, route, snapshotId: identifier(value.snapshotId),
+    ...(pathOccurrence ? { pathOccurrence } : {}),
     ...(value.mapPart ? {mapPart:mapPartAddress(value.mapPart)} : {}),
     camera: validCamera ? { x: camera.x, y: camera.y, scale: camera.scale } : null,
     reader: value.route?.reading === 'methods' ? normalizeReaderState(value.reader) : null,
@@ -139,7 +148,7 @@ export function navigationSnapshot(value = {}) {
     inlineExpanded: ids(value.inlineExpanded, MAX_INLINE_BLOCKS), isolatedBlock: blockAddress(value.isolatedBlock),
     pathExpanded: ids(value.pathExpanded, MAX_PATH_METHODS), pathCollapsed: ids(value.pathCollapsed, MAX_PATH_METHODS), focused: value.focused === true,
     searchContext: {
-      mode: ['meaning', 'entries'].includes(search.mode) ? search.mode : 'code',
+      mode: ['similar', 'meaning', 'entries'].includes(search.mode) ? search.mode : 'code',
       codeQuery: typeof search.codeQuery === 'string' ? search.codeQuery.slice(0, 1000) : '',
       semanticQuery: typeof search.semanticQuery === 'string' ? search.semanticQuery.slice(0, 1000) : '',
       entryQuery: typeof search.entryQuery === 'string' ? search.entryQuery.slice(0, 1000) : '',
@@ -173,6 +182,7 @@ export function resolveNavigation(value, { projects = [], nodes = null, snapshot
   const stale = Boolean(snapshot.snapshotId && snapshotId && snapshot.snapshotId !== snapshotId);
   if (stale) {
     snapshot.pathExpanded = []; snapshot.pathCollapsed = []; snapshot.camera = null;
+    delete snapshot.pathOccurrence;
     snapshot.inlineExpanded = []; snapshot.isolatedBlock = null;
     route.context = null; route.group = null; route.block = null; route.inline = null; route.isolateBlock = null;
     route.wiki = null; route.wikiOffset = 0;
@@ -206,7 +216,13 @@ export function resolveNavigation(value, { projects = [], nodes = null, snapshot
       route.level = 'projects'; route.project = null; route.file = null; route.page = 0;
       messages.push('Внутренний проект из адреса не найден. Открыт обзор проектов.');
     }
-    if (route.level === 'symbols' && !nodes.some(node => codeProjectId(node) === route.project && (node.file || null) === route.file)) {
+    if (route.level === 'files' && route.file && !nodes.some(node => codeProjectId(node) === route.project
+        && normalizedSourcePath(node.file || node.source_file)?.startsWith(route.file))) {
+      route.file = null; route.page = 0;
+      messages.push('Папка из адреса не найдена. Открыт корень проекта.');
+    }
+    if (route.level === 'symbols' && !nodes.some(node => codeProjectId(node) === route.project
+        && normalizedSourcePath(node.file || node.source_file) === normalizedSourcePath(route.file))) {
       route.level = 'files'; route.file = null; route.page = 0;
       messages.push('Файл из адреса не найден. Открыты файлы проекта.');
     }
@@ -216,7 +232,7 @@ export function resolveNavigation(value, { projects = [], nodes = null, snapshot
         messages.push('Символ из адреса отсутствует в текущем снимке. Открыта доступная карта.');
       }
     }
-    if (!route.path) { snapshot.pathExpanded = []; snapshot.pathCollapsed = []; route.entry = null; }
+    if (!route.path) { snapshot.pathExpanded = []; snapshot.pathCollapsed = []; route.entry = null; delete snapshot.pathOccurrence; }
     else {
       snapshot.pathExpanded = snapshot.pathExpanded.filter(id => rawIds.has(id) || id.startsWith(route.path + '::inline-call:'));
       snapshot.pathCollapsed = snapshot.pathCollapsed.filter(id => rawIds.has(id));
@@ -312,6 +328,8 @@ export class NavigationHistory {
 
   /** Сохраняет прежнюю камеру перед действием; новый пользовательский переход отменяет незавершённый Back. */
   checkpoint({ cancelRestore = false } = {}) {
+    // A valid user action can take ownership while the initial route is still loading.
+    if (this.restoring && cancelRestore) this.ready = true;
     if (!this.ready) return;
     if (this.restoring && !cancelRestore) return;
     this.controller?.abort();

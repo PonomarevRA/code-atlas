@@ -1,2 +1,4 @@
 # Standalone provider environment. Change this pin without changing Atlas core.
 graphifyy[mcp]==0.9.85
+# Bounded event validation for deferred JSON artifacts.
+ijson==3.4.0.post0

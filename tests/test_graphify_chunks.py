@@ -48,6 +48,11 @@ SOURCES = {
         'Worker.cs': 'namespace Demo; public class Worker : IWorker { public int Run() { return Value(); } private int Value() { return 42; } }\n',
         'Entry.cs': 'namespace Demo; public class Entry { public int Execute(IWorker worker) { return worker.Run(); } }\n',
     },
+    'javascript': {
+        'entry.mjs': "import {work} from './barrel.mjs'; export function run(){ return work(); }\n",
+        'barrel.mjs': "export {work} from './worker.mjs';\n",
+        'worker.mjs': 'export function work(){ return 42; }\n',
+    },
     'typescript': {
         'entry.ts': "import {work} from './barrel'; export function run(){ return work(); }\n",
         'barrel.ts': "export {work} from './worker';\n",
@@ -60,6 +65,12 @@ SOURCES = {
 def test_real_chunks_preserve_complete_monolithic_facts(tmp_path, language):
     """
     Cross-file aliases, dispatch and reexports survive the authoritative pass.
+
+    Args:
+        tmp_path: Isolated pytest directory; registered projects and maps are untouched.
+        language: Fixture language whose complete chunked and monolithic facts must match.
+    Returns:
+        None; assertions verify the documented contract or raise on a mismatch.
     """
     root = tmp_path / 'source'
     root.mkdir()
@@ -75,14 +86,15 @@ def test_real_chunks_preserve_complete_monolithic_facts(tmp_path, language):
     assert report['globalResolution'] == 'full-corpus'
     assert sorted(filename for chunk in report['chunks'] for filename in chunk['files']) == sorted(before)
     assert {path.name: path.read_bytes() for path in root.iterdir()} == before
-    if language == 'typescript':
+    if language in {'typescript', 'javascript'}:
         assert report['cacheBypassFiles'] == 3
-        assert report['fileExtractorCalls'] == {'chunks': 3, 'global': 3}
+        assert report['fileExtractorCalls'] == {'chunks': 0, 'global': 3}
+        assert report['skippedWarmupFiles'] == 3
     else:
         assert report['fileExtractorCalls'] == {'chunks': 3, 'global': 0}
     warm = build_graph(root, tmp_path / 'warm', chunk_max_files=1)
     assert graph_facts(warm) == graph_facts(monolithic)
-    if language != 'typescript':
+    if language not in {'typescript', 'javascript'}:
         assert warm['metadata']['chunkAnalysis']['fileExtractorCalls'] == {'chunks': 0, 'global': 0}
 
 
@@ -397,3 +409,182 @@ def test_local_mod_batch_size_preserves_facts_and_global_budgets(tmp_path):
     large_attributes = enrich_attribute_graph(large, root, chunk_max_files=32)
     assert _without_batch_metadata(small_attributes) == _without_batch_metadata(large_attributes)
     assert small_attributes['metadata']['attributeGraph']['chunkCount'] == 3
+
+
+def test_four_deferred_reports_are_validated_once_per_job(tmp_path):
+    """
+    Four data diagnostics retain hashes and identifiers without repeated global validation.
+
+    Args:
+        tmp_path: Isolated pytest directory; registered projects and maps are untouched.
+    Returns:
+        None; assertions verify the documented contract or raise on a mismatch.
+    """
+    from hashlib import sha256
+    root = tmp_path / 'source'
+    (root / 'playtests').mkdir(parents=True)
+    (root / 'a.py').write_text('def work(): return 42\n')
+    expected = {}
+    for number in range(4):
+        relative = 'playtests/match-' + str(number) + '.json'
+        envelope = {'summary': {}, 'sha256': {}, 'boardSha256': 'a' * 64,
+                    'journal': {'steps': [{'text': str(number) + 'x' * 1024}] * 1050}}
+        content = json.dumps(envelope).encode()
+        (root / relative).write_bytes(content)
+        expected[relative] = sha256(content).hexdigest()
+    graph = build_graph(root, tmp_path / 'output', chunk_max_files=2)
+    report = graph['metadata']['chunkAnalysis']
+    diagnostics = report['analysisDiagnostics']
+    assert diagnostics['failedFileCount'] == 0
+    assert diagnostics['excludedDataCount'] == 4
+    assert diagnostics['analysisStatus'] == 'partial'
+    assert report['diagnosticReplayCalls'] == 4
+    assert report['fileExtractorCalls'] == {'chunks': 5, 'global': 0}
+    for issue in diagnostics['issues']:
+        assert issue['sourceHash'] == expected[issue['path']]
+        assert issue['nodeId'] == 'atlas-analysis-error:' + sha256(issue['path'].encode()).hexdigest()
+
+
+def test_diagnostic_replay_does_not_bypass_final_source_fence(tmp_path, monkeypatch):
+    """
+    Even a replayed failed-file diagnostic cannot be published after same-job mutation.
+
+    Args:
+        tmp_path: Isolated pytest directory; registered projects and maps are untouched.
+        monkeypatch: Pytest substitution scope restored after the test.
+    Returns:
+        None; assertions verify the documented contract or raise on a mismatch.
+    """
+    import graphify.extract as provider
+    worker = worker_module()
+    root, output = tmp_path / 'source', tmp_path / 'output'
+    root.mkdir()
+    output.mkdir()
+    source = root / 'unknown.json'
+    source.write_text('{"before":true}')
+    extraction_calls, phases = [], []
+
+    def file_extract(*args, **kwargs):
+        """
+        Produce one deterministic local error that the global pass must replay.
+
+        Args:
+            *args: Original protocol arguments forwarded or deliberately ignored by this fixture.
+            **kwargs: Original protocol arguments forwarded or deliberately ignored by this fixture.
+        Returns:
+            Deterministic local-error DTO for the diagnostic replay test.
+        """
+        extraction_calls.append(args[1])
+        return {'nodes': [], 'edges': [], 'error': 'synthetic local failure'}
+
+    def extract(paths, **kwargs):
+        """
+        Exercise the installed wrapper in both phases, then mutate the source.
+
+        Args:
+            paths: Provider-selected source paths for this synthetic extraction phase.
+            **kwargs: Original protocol arguments forwarded or deliberately ignored by this fixture.
+        Returns:
+            Synthetic empty provider result after exercising the phase wrapper.
+        """
+        phases.append(tuple(paths))
+        for path in paths:
+            provider._safe_extract_with_xaml_root(None, path, root)
+        if len(phases) == 2:
+            source.write_text('{"after_":true}')
+        return {'nodes': [], 'edges': [], 'failed_sources': []}
+
+    def run_cli(*args, **kwargs):
+        """
+        Drive only the real chunk interceptor without external publication side effects.
+
+        Args:
+            *args: Original protocol arguments forwarded or deliberately ignored by this fixture.
+            **kwargs: Original protocol arguments forwarded or deliberately ignored by this fixture.
+        Returns:
+            Result of the real chunk interceptor invoked with the synthetic corpus.
+        """
+        return provider.extract([source], root=root, cache_root=output)
+
+    monkeypatch.setattr(provider, '_safe_extract_with_xaml_root', file_extract)
+    monkeypatch.setattr(provider, 'extract', extract)
+    monkeypatch.setattr(worker.runpy, 'run_module', run_cli)
+    with pytest.raises(RuntimeError, match='Source changed'):
+        worker.run_chunked(root, output)
+    assert len(extraction_calls) == 1
+    assert len(phases) == 2
+    assert not (output / 'graphify-out/atlas-chunks.json').exists()
+
+
+def test_file_hash_uses_one_small_reusable_buffer():
+    """
+    Hashing stages64KiB at a time and never requests eager source bytes.
+    Returns:
+        None; assertions verify the documented contract or raise on a mismatch.
+    """
+    import io
+    from hashlib import sha256
+    worker = worker_module()
+    content = b'0123456789' * 20000
+    buffers, requests = set(), []
+
+    class Reader(io.BytesIO):
+        """Reject eager read and observe the allocation supplied to readinto."""
+        def readinto(self, buffer):
+            """
+            Record buffer identity while retaining ordinary BytesIO semantics.
+
+            Args:
+                buffer: Caller-owned writable buffer reused by the streaming reader.
+            Returns:
+                Number of bytes copied into the supplied buffer.
+            """
+            buffers.add(id(buffer))
+            requests.append(len(buffer))
+            return super().readinto(buffer)
+
+        def read(self, *args):
+            """
+            Make an accidental allocating read fail this contract test.
+
+            Args:
+                *args: Original protocol arguments forwarded or deliberately ignored by this fixture.
+            Returns:
+                Never returns; raises AssertionError to reject allocating reads.
+            """
+            raise AssertionError('Use readinto')
+
+    class Source:
+        """Expose the minimal read-only source contract to the hashing helper."""
+        def open(self, mode):
+            """
+            Return a fresh controlled reader with the original input bytes.
+
+            Args:
+                mode: Required binary read mode, rb; any other mode fails the fixture.
+            Returns:
+                Fresh context-managed reader exposing controlled readinto behavior.
+            """
+            assert mode == 'rb'
+            return Reader(content)
+
+    assert worker._file_hash(Source()) == sha256(content).hexdigest()
+    assert len(buffers) == 1
+    assert max(requests) == 65536
+
+
+def test_resolver_configuration_covers_large_msbuild_tree(tmp_path):
+    """Use every manifest beyond the old cap and retain the configuration identity fence."""
+    namespace = worker_module()._support('resolution_context.py')
+    read = namespace['configuration_state']
+    for group in range(41):
+        folder = tmp_path / f'group{group}'
+        folder.mkdir()
+        for number in range(100):
+            (folder / f'{number}.csproj').write_bytes(b'<Project />')
+    first = read(tmp_path)
+    assert len(first['files']) == 4100
+    assert first['bytes'] == 4100 * len(b'<Project />')
+    changed = tmp_path / 'group40/99.csproj'
+    changed.write_bytes(b'<Project Sdk="Microsoft.NET.Sdk" />')
+    assert read(tmp_path)['fingerprint'] != first['fingerprint']

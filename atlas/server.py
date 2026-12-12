@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from importlib.metadata import version
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from .technical_logs.metrics import register_diagnostics_routes
 from .map_payload import serialize_graph
 from .map_exports import register_map_export_routes
 from .progressive_map_api import register_progressive_map_routes
+from .pattern_map_api import register_pattern_map_routes
 from .api_models import ProjectInput, RemoteRepositoryInput, NodeInput, QueryInput, AgentViewInput, AgentSearchInput
 
 from .mcp_bridge import describe_node, query_graph
@@ -79,6 +81,32 @@ from .research.service import ResearchService
 from .research.api import register_research_routes
 
 ROOT = resource_root()
+_SHARED_PATH_BUILDER = build_execution_path
+
+
+def _build_path_from_shared_snapshot(project_path, snapshot, node_id, snapshot_id,
+                                     max_depth, max_nodes):
+    """
+    Read shared input only with the audited builtin; isolate later builder replacements.
+
+    Capture the selected callable once so a replacement cannot change between the
+    identity check and invocation. A custom builder's full input copy runs without
+    holding the store lock.
+
+    Args:
+        project_path: Checkout root selected by the pinned store read.
+        snapshot: Store-owned graph; only the audited builtin may receive it directly.
+        node_id: Raw node selected as the path root.
+        snapshot_id: Expected published revision.
+        max_depth: Existing traversal depth budget, forwarded unchanged.
+        max_nodes: Existing path-node budget, forwarded unchanged.
+    Returns:
+        Builder facts; the trusted store reader detaches their nested values afterward.
+    """
+    builder = build_execution_path
+    if builder is not _SHARED_PATH_BUILDER:
+        snapshot = deepcopy(snapshot)
+    return builder(project_path, snapshot, node_id, snapshot_id, max_depth, max_nodes)
 
 
 def create_app(data_dir: Path | None = None, *, module_generations=None, desktop_automation=None) -> FastAPI:
@@ -192,6 +220,8 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     app.state.analysis_contexts = analysis_contexts
     app.state.checkout_maps = checkout_maps
     register_checkout_routes(app, checkout_maps)
+    from .integration_shadow_api import register_integration_shadow_routes
+    register_integration_shadow_routes(app, store, checkout_maps)
     register_change_review_routes(app, checkout_maps, store.data_dir)
     from .position_context_api import register_position_context_routes
     register_position_context_routes(app, store, checkout_maps)
@@ -260,10 +290,13 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
         app, store,
         entrypoints_builder=lambda *args: build_entrypoints(*args),
         federation_builder=lambda *args: build_federated_architecture(*args),
+        federation_revision=lambda: id(build_federated_architecture),
+        architecture_reads_shared_graph=True,
         systems_builder=lambda *args: build_system_architecture(*args),
         description_builder=lambda *args: build_node_description(*args),
         description_reads_shared_graph=True,
-        path_builder=lambda *args: build_execution_path(*args),
+        path_builder=_build_path_from_shared_snapshot,
+        path_reads_shared_graph=True,
         comparison_builder=lambda *args: compare_graph(*args),
         source_reader=lambda *args: read_node_source(*args),
     )
@@ -344,7 +377,16 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
 
     @app.post("/api/projects/{project_id}/search-nodes")
     def agent_search_nodes(project_id: str, body: AgentSearchInput):
-        """Находит raw-ID в закреплённом снимке для явного последующего выбора."""
+        """Во время сборки открывает ранний поиск C# для запросов без закреплённого снимка."""
+        if body.explore:
+            from .map_explore import explore
+            return explore(store, project_id, body.snapshotId, body.query, limit=body.limit,
+                           code_project_id=body.codeProjectId, file=body.file)
+        if body.snapshotId is None and store.active_job:
+            from . import early_declarations
+            preview = early_declarations.search(store, project_id, body.query, body.limit, excluded=body.excludeKinds)
+            if preview is not None:
+                return preview
         return store.search_project_nodes(project_id, body.snapshotId, body.query, body.limit, body.excludeKinds)
 
     @app.get("/api/health")
@@ -388,6 +430,7 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
         return store.get_job(job_id)
 
     register_progressive_map_routes(app, store)
+    register_pattern_map_routes(app, store)
 
     @app.get("/api/projects/{project_id}/graph")
     def graph(project_id: str, algorithm: str = DEFAULT_ALGORITHM,

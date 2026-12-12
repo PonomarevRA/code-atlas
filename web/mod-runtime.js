@@ -1,6 +1,7 @@
 /** Optional, explicitly activated mods decorate presentation; the host owns facts and navigation. */
 import { requestJson } from './bounded-request.js';
-let enabled = [], decorators = [], cleanups = [], revision = 0;
+import { extensionWorkspaceDescriptor } from './extension-workspace-id.js';
+let enabled = [], decorators = [], workspaces = [], cleanups = [], revision = 0;
 export const modErrors = [];
 /** Keep hook input small, immutable and detached from snapshot/source objects. */
 function facts(node) {
@@ -9,14 +10,65 @@ function facts(node) {
     health:Object.freeze({...node.health && {score:node.health.score, documentationScore:node.health.documentationScore,level:node.health.level}}),
     complexity:Object.freeze({...node.complexity && {score:node.complexity.score,maxNestingDepth:node.complexity.maxNestingDepth}})});
 }
+/** Release staged or active mod effects without interrupting the remaining cleanup. */
+function releaseMods(callbacks) {
+  for (const cleanup of callbacks) {
+    try { cleanup(); } catch (error) { modErrors.push(String(error).slice(0, 300)); }
+  }
+}
+
+/** An activation publishes hooks only when it finishes successfully for the current catalogue. */
+async function activateFrontend(item, importer, isCurrent) {
+  const staged = { decorators: [], workspaces: new Map(), cleanups: [] };
+  if (!item.manifest.frontend) return staged;
+  const asset = item.manifest.frontend.split('/').map(encodeURIComponent).join('/');
+  const module = await importer(`/api/mods/${encodeURIComponent(item.id)}/assets/${item.fingerprint}/${asset}`);
+  if (!isCurrent()) return null;
+  if (typeof module.activate !== 'function') throw new Error('Mod must export activate(api)');
+  let accepting = true;
+  const api = Object.freeze({
+    apiVersion: 1, modId: item.id,
+    registerCardDecorator(callback) {
+      if (typeof callback !== 'function' || staged.decorators.length >= 8) throw new Error('Invalid/too many card hooks');
+      staged.decorators.push({ id: item.id, callback });
+    },
+    registerWorkspace(input) {
+      if (!accepting || !isCurrent()) throw new Error('Workspaces can only be registered during activation');
+      const descriptor = extensionWorkspaceDescriptor(item.id, input);
+      if (staged.workspaces.has(descriptor.id) || staged.workspaces.size >= 8) throw new Error('Duplicate or too many workspaces');
+      staged.workspaces.set(descriptor.id, descriptor);
+    },
+    onDispose(callback) {
+      if (typeof callback !== 'function' || staged.cleanups.length >= 8) throw new Error('Invalid/too many disposal hooks');
+      staged.cleanups.push(callback);
+    },
+  });
+  try {
+    await module.activate(api);
+    if (isCurrent()) return staged;
+    releaseMods(staged.cleanups);
+    return null;
+  } catch (error) {
+    releaseMods(staged.cleanups);
+    throw error;
+  } finally {
+    accepting = false;
+  }
+}
+
+/** Return only workspaces from explicitly enabled, successfully activated frontend mods. */
+export function modWorkspaces() { return [...workspaces]; }
+
 /** Reloading the dedicated management page remains possible even if an executable mod breaks the map. */
 export async function loadMods({fetcher, importer=url=>import(url), safe=false}={}) {
   const current=++revision;
-  for(const cleanup of cleanups) {try{cleanup();}catch(error){modErrors.push(String(error));}}
-  cleanups=[]; enabled=[]; decorators=[]; modErrors.length=0;
+  const isCurrent = () => current === revision;
+  modErrors.length=0;
+  releaseMods(cleanups);
+  cleanups=[]; enabled=[]; decorators=[]; workspaces=[];
   if(safe) return [];
   const result=await requestJson('/api/mods',{}, {fetcher,timeoutMs:5000});
-  if(current!==revision) return [];
+  if(!isCurrent()) return [];
   const pending=result.mods.filter(item=>item.enabled).sort((a,b)=>a.id.localeCompare(b.id));
   const active=[];
   while(pending.length) {
@@ -27,19 +79,16 @@ export async function loadMods({fetcher, importer=url=>import(url), safe=false}=
   for(const item of active) {
     try {
       if((item.manifest.requires || []).some(id=>!enabled.some(dependency=>dependency.id===id))) throw new Error('Dependency failed to activate');
-      const staged=[], disposal=[];
-      if(item.manifest.frontend) {
-        const url=`/api/mods/${encodeURIComponent(item.id)}/assets/${item.fingerprint}/${item.manifest.frontend.split('/').map(encodeURIComponent).join('/')}`;
-        const module=await importer(url);
-        if(typeof module.activate!=='function') throw new Error('Mod must export activate(api)');
-        const api=Object.freeze({apiVersion:1, modId:item.id,
-          registerCardDecorator(callback) {if(typeof callback!=='function' || staged.length>=8) throw new Error('Invalid/too many card hooks'); staged.push({id:item.id,callback});},
-          onDispose(callback) {if(typeof callback!=='function' || disposal.length>=8) throw new Error('Invalid/too many disposal hooks'); disposal.push(callback);}});
-        await module.activate(api);
-      }
-      if(current!==revision) {for(const cleanup of disposal) cleanup(); return [];}
-      enabled.push(item); decorators.push(...staged); cleanups.push(...disposal);
-    } catch(error) {modErrors.push(`${item.id}: ${String(error).slice(0,300)}`);}
+      const staged = await activateFrontend(item, importer, isCurrent);
+      if (!staged || !isCurrent()) return [];
+      enabled.push(item);
+      decorators.push(...staged.decorators);
+      workspaces.push(...staged.workspaces.values());
+      cleanups.push(...staged.cleanups);
+    } catch (error) {
+      if (!isCurrent()) return [];
+      modErrors.push(`${item.id}: ${String(error).slice(0, 300)}`);
+    }
   }
   return enabled;
 }

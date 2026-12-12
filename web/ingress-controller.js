@@ -1,6 +1,6 @@
 import { createIngressCatalog } from './ingress-catalog.js';
 import { $, el } from './dom.js';
-import { ingressOverlay } from './ingress.js';
+import { ingressOverlay, ingressOverviewTargets } from './ingress.js';
 import { requestJson } from './bounded-request.js';
 import { appendTestEntryDetails } from './test-entry-details.js';
 
@@ -15,11 +15,12 @@ export function mergeIngressCatalogs(captured, full) {
 
 /** Контроллер производных входов: запрос, пагинация и детали; state остаётся у приложения. */
 export function createIngressController({ state, view, draw, controls, filteredNodes, selectNode, analyzePath, describeNode, onReady,
-  navigateNode = selectNode, onSource = () => {}, revealDetails = () => {}, request = requestJson }) {
+  navigateNode = selectNode, onSource = () => {}, revealDetails = () => {}, request = requestJson,
+  hasActivePath = () => Boolean(state.pathOnGraph), prepareCatalog = null }) {
   let active = null;
-  let loadedScope = null;
   const catalog = createIngressCatalog({ state, filteredNodes, selectNode, selectEvidence: selectIngress,
-    load: () => loadIngress(), retry: () => loadIngress({ force: true }), analyzePath, describeNode });
+    load: () => loadIngress(), retry: () => loadIngress({ force: true }), analyzePath, describeNode,
+    prepare: prepareCatalog });
   /** Share a request for the same project generation and allow the full scan to follow saved entries. */
   function loadIngress({ capturedOnly = false, force = false } = {}) {
     const ingress = state.ingress;
@@ -27,22 +28,22 @@ export function createIngressController({ state, view, draw, controls, filteredN
     const snapshotId = state.graph.metadata?.snapshotId;
     if (!projectId || !snapshotId) return Promise.resolve();
     const scope = JSON.stringify([projectId, snapshotId]);
-    if (loadedScope !== scope) {
-      ingress.controller?.abort();
-      ingress.data = null;
-      ingress.status = 'idle';
-      ingress.infrastructureStatus = null;
-      loadedScope = scope;
-    }
-    if (active?.scope === scope && active.revision === ingress.revision) {
+    if (active?.revision === ingress.revision && active.scope === scope) {
       const current = active;
       if (capturedOnly || !active.capturedOnly) return active.promise;
       return active.promise.then(() => {
-        if (loadedScope === scope && current.revision === ingress.revision) return loadIngress({ force });
+        if (current.revision === ingress.revision && current.scope === ingress.scope) return loadIngress({ force });
       });
     }
+    if (ingress.scope !== scope) {
+      // Cached entries belong to one project snapshot, even if the ingress store is retained.
+      ingress.scope = scope;
+      ingress.data = null;
+      ingress.status = 'idle';
+      ingress.infrastructureStatus = null;
+    }
     if (!force && (ingress.infrastructureStatus === 'ready' || (capturedOnly && ingress.status !== 'idle'))) return Promise.resolve();
-    const request = { scope, capturedOnly, revision: ingress.revision + 1, promise: null };
+    const request = { capturedOnly, scope, revision: ingress.revision + 1, promise: null };
     active = request;
     request.promise = fetchIngress(capturedOnly).finally(() => {
       if (active === request) active = null;
@@ -65,19 +66,36 @@ export function createIngressController({ state, view, draw, controls, filteredN
     catalog.render();
     const endpoint = `/api/projects/${encodeURIComponent(projectId)}/entrypoints?snapshotId=${encodeURIComponent(snapshotId)}`;
     const isCurrent = () => revision === state.ingress.revision && state.project?.id === projectId && state.graph.metadata?.snapshotId === snapshotId;
+    // Capture after the synchronous initial map paint, not the previous project's camera.
+    let initialView = null;
+    queueMicrotask(() => { initialView = { ...view.camera, answerRevision: state.answerRevision }; });
     /** Publishing one successful stage keeps test discovery independent of infrastructure scans. */
     function publish(data, infrastructureStatus) {
+      const firstEntries = !state.ingress.data?.entries?.length && data.entries?.length > 0;
       state.ingress.data = data;
       state.ingress.status = 'ready';
       state.ingress.infrastructureStatus = infrastructureStatus;
       state.ingress.message = data.warning || 'Статические свидетельства; производитель сообщения может быть неизвестен.';
       if (infrastructureStatus === 'pending') state.ingress.message += ' Прочие протоколы ещё загружаются; их количество неизвестно.';
       if (data.coverage?.scope !== 'captured-only' && data.coverage) state.ingress.message += ` Проверено файлов: ${data.coverage.readFiles} из ${data.coverage.candidateFiles}${data.coverage.limited ? ' · достигнут лимит поиска' : ''}.`;
-      draw(false);
+      // Replacing SVG would detach a keyboard user's focused card. Cache the
+      // catalogue quietly; the next deliberate map render includes its overlay.
+      const focusedMap = document.activeElement !== view.svg && Boolean(view.svg?.contains(document.activeElement));
+      if (!hasActivePath() && !focusedMap) {
+        const untouched = initialView && initialView.answerRevision === state.answerRevision
+          && ['x', 'y', 'scale'].every(key => initialView[key] === view.camera?.[key]);
+        draw(false);
+        // Late ingress may extend above the overview. Fit only an untouched initial view.
+        if (firstEntries && untouched && !state.selected && !state.isolatedBlock && view.ingressPositions?.length) {
+          view.fit({ minimumScale: 1, alignTop: true, alignLeft: Boolean(view.startOverview) });
+        }
+      }
       catalog.render();
-      onReady?.();
+      if (!hasActivePath() && !focusedMap) onReady?.();
     }
     try {
+      // Missing overview metadata is not evidence of saved declarations. An
+      // unnecessary captured pass would hydrate a legacy graph before scanning it.
       const hasCaptured = state.graph.metadata?.entrypointDiscovery || state.graph.metadata?.testDiscovery?.coverage?.testEntries > 0;
       if (hasCaptured && !captured) {
         try {
@@ -101,7 +119,9 @@ export function createIngressController({ state, view, draw, controls, filteredN
         catalog.render();
         return;
       }
-      const full = await request(endpoint, { signal: controller.signal });
+      // A cold legacy snapshot can take longer than a small API read. Keep the
+      // overview usable while allowing this bounded, cancellable scan to finish.
+      const full = await request(endpoint, { signal: controller.signal }, { timeoutMs: 120000 });
       if (!isCurrent()) return;
       if (full.snapshotId !== snapshotId) throw new Error('Индекс изменился. Перезагрузите карту для точек входа.');
       publish(captured ? mergeIngressCatalogs(captured, full) : full, 'ready');
@@ -121,12 +141,14 @@ export function createIngressController({ state, view, draw, controls, filteredN
   }
 
   /** Рисует отдельные производные входы и список; факты/числа исходного графа не меняются. */
-  function renderIngress(architecture) {
+  function renderIngress(architecture, navigation = state.architecture) {
     if (!$('show-ingress').checked) return;
     if (state.ingress.status === 'idle' || state.ingress.infrastructureStatus === 'pending') {
       loadIngress();
     }
     if (state.ingress.status !== 'ready') {
+      if (view.startOverview) view.renderIngress([], selectIngress, {
+        status: state.ingress.status, openCatalog: () => catalog.open({ prepareGraph: false }) });
       $('ingress-count').textContent = state.ingress.status === 'loading' ? '· индекс загружается' : '· индекс недоступен';
       $('ingress-status').textContent = state.ingress.message;
       $('ingress-list').replaceChildren();
@@ -135,9 +157,13 @@ export function createIngressController({ state, view, draw, controls, filteredN
       $('ingress-next').disabled = true;
       return;
     }
-    const overlay = ingressOverlay(state.ingress.data?.entries || [], architecture, { ...state.architecture, kind: $('ingress-kind').value, page: state.ingress.page });
+    const overlay = ingressOverlay(state.ingress.data?.entries || [], architecture, { ...navigation, kind: $('ingress-kind').value, page: state.ingress.page });
     state.ingress.page = overlay.page;
-    view.renderIngress(overlay.entries, selectIngress);
+    const entries = state.ingress.data?.entries || [];
+    view.renderIngress(overlay.entries, selectIngress, { entries, status: state.ingress.status,
+      pending: state.ingress.infrastructureStatus === 'pending',
+      targets: view.startOverview ? ingressOverviewTargets(entries, architecture) : [],
+      openCatalog: () => catalog.open({ prepareGraph: false }) });
     const mapped = overlay.entries.filter(entry => entry.targets.length).length;
     $('ingress-count').textContent = `· ${mapped} на карте / ${overlay.total} в области`;
     $('ingress-status').textContent = `${state.ingress.message} Входы и пунктирные стрелки показаны отдельно от фактов графа. Без сопоставленного обработчика стрелка не рисуется.`;
@@ -157,6 +183,20 @@ export function createIngressController({ state, view, draw, controls, filteredN
     $('answer').replaceChildren();
     controls();
     const panel = $('selection');
+    const projectId = state.project?.id, snapshotId = state.graph.metadata?.snapshotId;
+    const current = () => selectionRevision === state.answerRevision && state.project?.id === projectId
+      && state.graph.metadata?.snapshotId === snapshotId && !hasActivePath();
+    if (prepareCatalog && (entry.handlerNodeIds || []).some(id => !state.nodes.has(id))) {
+      panel.replaceChildren(el('h2', entry.label), el('p', 'Загружаем обработчик выбранного входа…', 'small'));
+      revealDetails();
+      try {
+        await prepareCatalog({ isCurrent: current });
+      } catch (error) {
+        if (current()) panel.append(el('p', `Обработчик недоступен: ${error.message}`, 'error-text'));
+        return;
+      }
+      if (!current()) return;
+    }
     if (entry.kind === 'test' && entry.detailsAvailable) {
       const projectId = state.project?.id, snapshotId = state.graph.metadata?.snapshotId;
       panel.replaceChildren(el('h2', entry.label), el('p', 'Читаем данные и подготовку выбранного теста…', 'small'));

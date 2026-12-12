@@ -4,13 +4,13 @@ const DEFAULTS = { left: 'repository', right: 'details' };
 /** Selects retained content blocks; WorkspacePanels remains the only owner of outer visibility. */
 export class ActivitySidebar {
   /** Blocks provide their existing element/button and side; no graph or data dependencies are accepted. */
-  constructor({ root, roots = [root], blocks, panels, storage, onActivate = () => {} }) {
+  constructor({ root, roots = [root], blocks, panels, storage, onActivate = () => {}, onRequest = () => false }) {
     Object.assign(this, { root, roots, blocks, panels, onActivate });
     this.document = root.ownerDocument; this.selected = { ...DEFAULTS }; this.saved = { ...DEFAULTS };
     try { this.storage = storage === undefined ? this.document.defaultView.localStorage : storage; } catch { this.storage = null; }
     this.read(); this.callbacks = new Map();
     for (const [id, block] of Object.entries(blocks)) {
-      const callback = () => this.activate(id, { toggle: true });
+      const callback = () => this.activate(id, { toggle: !onRequest(id) });
       this.callbacks.set(id, callback); block.button.addEventListener('click', callback);
       block.button.setAttribute('aria-controls', block.element.id);
     }
@@ -18,14 +18,16 @@ export class ActivitySidebar {
       if (event.altKey || event.ctrlKey || event.metaKey || !['ArrowUp','ArrowDown','Home','End'].includes(event.key)) return;
       // Each edge has its own navigation group; arrow keys never jump across the map.
       const region = this.roots.find(item => item.contains(this.document.activeElement));
-      const buttons = Object.values(this.blocks).map(block => block.button).filter(button => region?.contains(button));
+      const buttons = [...(region?.querySelectorAll('button[data-activity], button[data-workspace-entry]') || [])]
+        .filter(button => !button.hidden && !button.closest('[hidden]'));
       const current = buttons.indexOf(this.document.activeElement);
       if (current < 0) return;
       event.preventDefault();
       let next = current + (event.key === 'ArrowUp' ? -1 : 1);
       if (event.key === 'Home') next = 0;
       if (event.key === 'End') next = buttons.length - 1;
-      buttons[(next + buttons.length) % buttons.length].focus({ preventScroll: true });
+      const target = buttons[(next + buttons.length) % buttons.length];
+      target.focus({ preventScroll: !target.hasAttribute('data-workspace-entry') });
     };
     for (const region of roots) region.addEventListener('keydown', this.keys);
     this.syncLayout();
@@ -49,6 +51,7 @@ export class ActivitySidebar {
   /** A switch hides sibling blocks without replacing their DOM or form state. */
   syncLayout() {
     if (this.disposed) return;
+    const extensionOpen = this.panels.workspace.hasAttribute?.('data-extension-workspace');
     for (const [id, block] of Object.entries(this.blocks)) {
       const active = this.selected[block.side] === id;
       if (!active && block.element.contains(this.document.activeElement)) block.button.focus({ preventScroll: true });
@@ -56,7 +59,7 @@ export class ActivitySidebar {
       block.element.setAttribute('aria-hidden', String(!active));
       const heading = block.element.getAttribute('aria-labelledby');
       if (active && heading) this.panels.panels[block.side].setAttribute('aria-labelledby', heading);
-      const open = active && this.panels.state[block.side];
+      const open = !extensionOpen && active && this.panels.state[block.side];
       block.button.setAttribute('aria-expanded', String(open));
       block.button.setAttribute('aria-pressed', String(open));
       block.button.classList.toggle('activity-active', open);

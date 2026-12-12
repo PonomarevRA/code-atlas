@@ -12,7 +12,7 @@ def entry_module():
     return module
 
 
-@pytest.mark.parametrize('module',['atlas.offline_runner','atlas.agent_mcp','atlas.architecture_cli'])
+@pytest.mark.parametrize('module',['atlas.offline_runner','atlas.agent_mcp','atlas.architecture_cli','atlas.sandbox_launcher','atlas.sandbox_worker'])
 def test_frozen_whitelisted_module_dispatch(module,monkeypatch):
     """Дочерний -m переключает внутренний модуль и сохраняет его argv."""
     entry=entry_module();calls=[]

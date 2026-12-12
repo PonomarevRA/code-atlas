@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 import hashlib
+import json
 from pathlib import PurePosixPath
 import re
 
@@ -9,6 +10,19 @@ import re
 UNASSIGNED_PROJECT = "__unassigned__"
 _DOTNET_SUFFIXES = {".csproj", ".fsproj", ".vbproj"}
 _PACKAGE_MANIFESTS = {"package.json", "pyproject.toml", "Cargo.toml"}
+_SOURCE_LANGUAGES = {
+    '.py': 'python', '.js': 'javascript', '.jsx': 'javascript',
+    '.mjs': 'javascript', '.cjs': 'javascript', '.ts': 'typescript', '.tsx': 'typescript',
+    '.html': 'html', '.htm': 'html', '.cs': 'csharp', '.fs': 'fsharp', '.vb': 'vb',
+    '.java': 'java', '.go': 'go', '.cpp': 'cpp', '.cc': 'cpp', '.cxx': 'cpp',
+    '.hpp': 'cpp', '.kt': 'kotlin', '.php': 'php', '.rs': 'rust', '.swift': 'swift',
+}
+_LANGUAGE_MANIFESTS = {
+    'python': frozenset({'pyproject.toml'}),
+    'javascript': frozenset({'package.json'}),
+    'typescript': frozenset({'package.json'}),
+}
+_NONCODE_KINDS = frozenset({'analysis-error', 'skill', 'memory'})
 
 
 def _source_path(node: dict) -> PurePosixPath | None:
@@ -132,6 +146,159 @@ def _nearest_saved_project(path, by_manifest: dict, by_directory: dict) -> str:
     return UNASSIGNED_PROJECT
 
 
+def _file_language(node: dict, path: PurePosixPath | None) -> str | None:
+    """Use a safe source suffix, rejecting explicit member-language disagreements."""
+    if path is None or node.get('kind') in _NONCODE_KINDS or not _safe_captured_path(str(path)):
+        return None
+    language = _SOURCE_LANGUAGES.get(path.suffix.lower())
+    member = node.get('memberFacts')
+    explicit = member.get('language') if isinstance(member, dict) else None
+    if explicit is not None and explicit != language:
+        return None
+    return language
+
+
+def _file_scope_consensus(prepared: list, captured_by_node: dict) -> tuple[dict, set]:
+    """Index complete, equal captured descriptors for exact files; conflicts never vote.
+
+    This is request-local navigation evidence. It does not activate providers,
+    copy SDK facts to new nodes, read source files, or infer ownership from links.
+    """
+    consensus, blocked = {}, set()
+    for node, path in prepared:
+        language = _file_language(node, path)
+        if language is None:
+            continue
+        key = (path, language)
+        facts = node.get('codeProjectFacts')
+        if facts is None:
+            continue
+        project_id = captured_by_node.get(node.get('id'))
+        languages = facts.get('languages') if isinstance(facts, dict) else None
+        compatible = (isinstance(facts, dict) and
+                      (facts.get('language') == language or
+                       (facts.get('language') is None and isinstance(languages, list)
+                        and language in languages)))
+        if project_id is None or not compatible:
+            blocked.add(key)
+            continue
+        if facts.get('buildManifest') is not None:
+            build = facts.get('buildProject')
+            parent = _captured_project({'codeProjectFacts': build}, path)
+            if parent is None or parent['id'] != facts.get('buildProjectId'):
+                blocked.add(key)
+                continue
+        previous = consensus.get(key)
+        if previous is not None and previous['facts'] != facts:
+            blocked.add(key)
+        else:
+            consensus[key] = {'projectId': project_id, 'facts': facts}
+    return consensus, blocked
+
+
+def _compatible_manifest_owner(path: PurePosixPath, language: str, by_directory: dict,
+                               saved_manifests: set, conflicting_projects: set,
+                               boundary_validity: dict) -> tuple[str, str | None]:
+    """Choose one compatible saved build marker at the nearest known boundary.
+
+    Folder scopes can stop ancestor traversal but cannot become build markers.
+    The result is a navigation hypothesis from saved paths, not SDK evidence.
+    """
+    accepted = _LANGUAGE_MANIFESTS[language]
+    for parent in path.parents:
+        candidates = by_directory.get(str(parent), [])
+        if not candidates:
+            continue
+        directory = str(parent)
+        if directory not in boundary_validity:
+            boundary_validity[directory] = _boundary_allows_refinement(candidates, saved_manifests, directory)
+        if not boundary_validity[directory]:
+            return UNASSIGNED_PROJECT, None
+        selected = None
+        for project in candidates:
+            manifest = project.get('manifest')
+            if manifest in saved_manifests and PurePosixPath(manifest).name in accepted:
+                if selected is not None:
+                    return UNASSIGNED_PROJECT, None
+                selected = project
+        if selected is None:
+            return UNASSIGNED_PROJECT, None
+        if selected['id'] in conflicting_projects:
+            return UNASSIGNED_PROJECT, None
+        return selected['id'], selected['manifest']
+    return UNASSIGNED_PROJECT, None
+
+
+def _validated_boundary(evidence, directory: str, saved_manifests: set) -> bool:
+    """Require a complete, self-consistent bounded proof for the explicit provider conflict."""
+    keys = {'version', 'directory', 'complete', 'truncated', 'claims', 'manifests', 'fingerprint'}
+    if not isinstance(evidence, dict) or set(evidence) != keys:
+        return False
+    if (evidence['version'] != 'saved-build-boundary-v1' or evidence['directory'] != directory
+            or evidence['complete'] is not True or evidence['truncated'] is not False):
+        return False
+    claims, markers = evidence['claims'], evidence['manifests']
+    if not isinstance(claims, list) or not 2 <= len(claims) <= 64:
+        return False
+    if not isinstance(markers, list) or not 1 <= len(markers) <= 64:
+        return False
+    by_manifest, providers = {}, defaultdict(set)
+    for marker in markers:
+        if not isinstance(marker, dict) or set(marker) != {'path', 'sourceHash'}:
+            return False
+        path, digest = marker['path'], marker['sourceHash']
+        if (not _safe_captured_path(path) or str(PurePosixPath(path).parent) != directory
+                or not isinstance(digest, str) or re.fullmatch(r'[a-f0-9]{64}', digest) is None
+                or path in by_manifest):
+            return False
+        by_manifest[path] = digest
+    claim_paths = set()
+    for claim in claims:
+        if not isinstance(claim, dict) or set(claim) != {'manifest', 'sourceHash', 'modId', 'ruleId', 'modFingerprint', 'languages'}:
+            return False
+        manifest = claim['manifest']
+        if not isinstance(manifest, str) or manifest not in by_manifest or claim['sourceHash'] != by_manifest[manifest]:
+            return False
+        for key in ('modId', 'ruleId'):
+            if not isinstance(claim[key], str) or re.fullmatch(r'[a-z][a-z0-9-]{0,47}', claim[key]) is None:
+                return False
+        if not isinstance(claim['modFingerprint'], str) or re.fullmatch(r'[a-f0-9]{64}', claim['modFingerprint']) is None:
+            return False
+        languages = claim['languages']
+        if (not isinstance(languages, list) or not 1 <= len(languages) <= 11
+                or any(not isinstance(value, str) or re.fullmatch(r'[a-z][a-z0-9-]{0,31}', value) is None for value in languages)):
+            return False
+        providers[manifest].add((claim['modId'], claim['ruleId'], claim['modFingerprint']))
+        claim_paths.add(manifest)
+    expected_paths = {path for path in saved_manifests if str(PurePosixPath(path).parent) == directory} | claim_paths
+    if set(by_manifest) != expected_paths or not any(len(values) > 1 for values in providers.values()):
+        return False
+    payload = {key: value for key, value in evidence.items() if key != 'fingerprint'}
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return evidence['fingerprint'] == digest
+
+
+def _boundary_allows_refinement(candidates: list, saved_manifests: set, directory: str) -> bool:
+    """Opaque ambiguity blocks navigation; complete proof can refine paths without resolving SDK ownership."""
+    agreed = None
+    for project in candidates:
+        status = project.get('boundaryStatus')
+        if status is None:
+            continue
+        evidence = project.get('boundaryEvidence')
+        if status != 'ambiguous-build-providers' or not _validated_boundary(evidence, directory, saved_manifests):
+            return False
+        if agreed is not None and agreed != evidence:
+            return False
+        matches = [claim for claim in evidence['claims'] if
+                   all(project.get(key) == claim[key] for key in ('modId', 'ruleId', 'modFingerprint'))
+                   and project.get('language') in claim['languages']]
+        if not matches:
+            return False
+        agreed = evidence
+    return True
+
+
 def assign_code_projects(nodes: list[dict]) -> list[dict]:
     """Добавляет codeProjectId к переданным копиям узлов и возвращает каталог проектов.
 
@@ -140,6 +307,9 @@ def assign_code_projects(nodes: list[dict]) -> list[dict]:
     манифеста, а не совпадение подстроки. Если в одном каталоге несколько
     манифестов, принадлежность остальных файлов неоднозначна: они остаются
     нераспределёнными. Сам манифест принадлежит соответствующему проекту.
+    Поздние объявления переиспользуют согласованное свидетельство того же
+    файла и языка. Только Python/JS/TS имеют узкий совместимый fallback по
+    сохранённым манифестам; его основание навигации хранится отдельно от SDK facts.
     """
     manifests = set()
     path_cache = {}
@@ -156,10 +326,13 @@ def assign_code_projects(nodes: list[dict]) -> list[dict]:
     projects = [_descriptor(path) for path in sorted(manifests, key=str)]
     captured = {}
     captured_by_node = {}
+    conflicting_projects = set()
     for node, path in prepared:
         project = _captured_project(node, path)
         if project is None:
             continue
+        if project['id'] in captured and captured[project['id']] != project:
+            conflicting_projects.add(project['id'])
         captured[project['id']] = project
         captured_by_node[node['id']] = project['id']
         build = (node.get('codeProjectFacts') or {}).get('buildProject')
@@ -167,20 +340,72 @@ def assign_code_projects(nodes: list[dict]) -> list[dict]:
             build_node = {'codeProjectFacts': build}
             parent = _captured_project(build_node, path)
             if parent and parent['kind'] == 'build-project':
+                if parent['id'] in captured and captured[parent['id']] != parent:
+                    conflicting_projects.add(parent['id'])
                 captured[parent['id']] = parent
+    file_scopes, blocked_files = _file_scope_consensus(prepared, captured_by_node)
     existing = {project['id']: project for project in projects}
     existing.update(captured)
     projects = sorted(existing.values(), key=lambda value: value['id'])
     by_manifest = {project["manifest"]: project["id"] for project in projects if project.get('manifest')}
     by_directory = defaultdict(list)
+    descriptors_by_directory = defaultdict(list)
+    boundary_fingerprints = {}
     for project in projects:
         by_directory[project["path"]].append(project["id"])
+        descriptors_by_directory[project['path']].append(project)
+        evidence = project.get('boundaryEvidence')
+        if project.get('boundaryStatus') == 'ambiguous-build-providers' and isinstance(evidence, dict):
+            boundary_fingerprints[project['path']] = evidence.get('fingerprint')
     counts = Counter()
     owner_by_path = {}
+    compatible_by_file = {}
+    boundary_validity = {}
+    saved_manifests = {str(value) for value in manifests}
     for node, path in prepared:
+        node.pop('codeProjectAssignment', None)
         if path not in owner_by_path:
             owner_by_path[path] = _nearest_saved_project(path, by_manifest, by_directory)
-        project_id = captured_by_node.get(node.get('id'), owner_by_path[path])
+        project_id = captured_by_node.get(node.get('id'))
+        language = _file_language(node, path)
+        key = (path, language)
+        member_facts = node.get('memberFacts')
+        explicit_language = member_facts.get('language') if isinstance(member_facts, dict) else None
+        language_conflict = (path is not None and _safe_captured_path(str(path))
+                             and path.suffix.lower() in _SOURCE_LANGUAGES
+                             and explicit_language is not None and language is None)
+        if project_id is None and node.get('kind') in _NONCODE_KINDS:
+            project_id = UNASSIGNED_PROJECT
+            node['codeProjectAssignment'] = {'basis': 'noncode-node', 'confidence': 'unknown',
+                'file': str(path) if path is not None else '', 'projectId': project_id}
+        elif project_id is None and (key in blocked_files or language_conflict):
+            project_id = UNASSIGNED_PROJECT
+            node['codeProjectAssignment'] = {'basis': 'conflicting-file-captured-scope',
+                'confidence': 'unknown', 'file': str(path), 'language': language,
+                'projectId': project_id}
+        elif project_id is None and key in file_scopes:
+            project_id = file_scopes[key]['projectId']
+            node['codeProjectAssignment'] = {'basis': 'same-file-captured-consensus',
+                'confidence': 'captured-file-membership', 'file': str(path), 'language': language,
+                'projectId': project_id}
+        elif project_id is None and language in _LANGUAGE_MANIFESTS:
+            if key not in compatible_by_file:
+                compatible_by_file[key] = _compatible_manifest_owner(
+                    path, language, descriptors_by_directory, saved_manifests, conflicting_projects, boundary_validity)
+            project_id, manifest = compatible_by_file[key]
+            node['codeProjectAssignment'] = {
+                'basis': 'saved-manifest-language-compatibility' if manifest else 'no-compatible-saved-manifest',
+                'confidence': 'path-heuristic' if manifest else 'unknown',
+                'file': str(path), 'language': language, 'projectId': project_id}
+            if manifest:
+                node['codeProjectAssignment']['manifest'] = manifest
+                boundary = str(PurePosixPath(manifest).parent)
+                if boundary in boundary_fingerprints:
+                    node['codeProjectAssignment']['boundaryRefinement'] = {
+                        'basis': 'typed-physical-manifest-only', 'providerAmbiguityResolved': False,
+                        'evidenceFingerprint': boundary_fingerprints[boundary]}
+        elif project_id is None:
+            project_id = owner_by_path[path]
         node["codeProjectId"] = project_id
         counts[project_id] += 1
     for project in projects:

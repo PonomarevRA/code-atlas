@@ -14,8 +14,13 @@ from .project_scopes import assign_code_projects
 from .python_entrypoints import capture_python_entrypoints
 from .html_analysis import capture_html
 from .project_overview import capture_overview
+from .integration_shadow import capture_integration_shadow
+from .dotnet_project_context import capture_contexts
+from .language_runtime_context import capture_language_runtime_contexts
+from .analysis_diagnostics import record_recovered_cpp_members
+from .c_family_build_facts import attach_c_family_build_facts
 
-PIPELINE_VERSION = 'atlas-features-v4'
+PIPELINE_VERSION = 'atlas-features-v10'
 
 
 def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = None, file_inventory: dict | None = None) -> dict:
@@ -35,10 +40,21 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
     graph = capture_project_scopes(graph, root, rules)
     assign_code_projects(graph.get('nodes', []))
     attach_map_modules(graph, root)
-    stages = [('interface-dispatch', enrich_interface_dispatch), ('delegate-dispatch', enrich_delegate_dispatch),
+    discovery = graph['metadata']['projectDiscovery']
+    dotnet_contexts = capture_contexts(root, discovery['projects'], rules)
+    if dotnet_contexts:
+        graph['metadata']['dotnetProjectContexts'] = dotnet_contexts
+    runtime_contexts = capture_language_runtime_contexts(root, discovery['projects'], rules)
+    graph['metadata'].pop('languageRuntimeContexts', None)
+    if runtime_contexts:
+        graph['metadata']['languageRuntimeContexts'] = runtime_contexts
+    graph = enrich_interface_dispatch(graph, root, dotnet_projects=dotnet_contexts)
+    stages = [('delegate-dispatch', enrich_delegate_dispatch),
               ('members', enrich_member_graph), ('attributes', enrich_attribute_graph)]
     for name, transform in stages:
         graph = transform(graph, root)
+    record_recovered_cpp_members(graph)
+    attach_c_family_build_facts(graph, root)
     graph = enrich_test_discovery(graph, root, rules)
     graph = capture_python_entrypoints(graph, root, rules)
     graph = enrich_java_test_calls(graph, root, rules)
@@ -47,12 +63,14 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
         graph = enrich_dotnet_test_discovery(graph, root, rules)
     graph = enrich_code_health(graph)
     graph = capture_overview(graph, root)
+    graph = capture_integration_shadow(graph, root)
     graph.setdefault('metadata', {})['analysisMods'] = deepcopy(rules)
     graph.setdefault('metadata', {})['atlasFeatures'] = {'version':PIPELINE_VERSION,
-        'stages':['project-discovery', 'map-documents', *[name for name, _ in stages], 'test-discovery', 'python-entrypoints', 'java-test-calls', 'code-health'],
+        'stages':['project-discovery', 'language-runtime-contexts', 'map-documents', 'interface-dispatch', *[name for name, _ in stages], 'c-family-build-declarations', 'test-discovery', 'python-entrypoints', 'java-test-calls', 'code-health', 'integration-shadow'],
         'inputContract':'normalized-snapshot-v1', 'rawVendorFileMutation':False,
         'stageScopes':{'members':'file-chunks', 'attributes':'file-chunks',
                        'interface-dispatch':'project-index', 'delegate-dispatch':'project-index',
-                       'project-discovery':'project-index', 'test-discovery':'project-index',
-                       'code-health':'global-graph'}}
+                       'project-discovery':'project-index', 'language-runtime-contexts':'bounded-manifests',
+                       'test-discovery':'project-index',
+                       'code-health':'global-graph', 'integration-shadow':'bounded-file-candidates'}}
     return graph

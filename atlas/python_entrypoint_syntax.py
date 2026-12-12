@@ -1,6 +1,8 @@
 """Static Python receiver bindings for library decorators; analyzed modules are never imported."""
 import ast
+from collections import ChainMap
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import PurePosixPath
 
 FACTORIES = {
@@ -85,11 +87,79 @@ def _receiver(expression, environment):
     return Receiver(strategy, router, prefix)
 
 
+def _argument_name(expression):
+    """Keep only references qualified() could resolve to a Receiver after propagation."""
+    if isinstance(expression, ast.Name):
+        return expression.id
+    if isinstance(expression, ast.Constant) and isinstance(expression.value, str):
+        return expression.value
+    return None
+
+
+def _forwarded_calls(nodes, environment):
+    """Retain argument names for cross-file binding, without holding call trees."""
+    for node in nodes:
+        if not isinstance(node, ast.Call) or not (node.args or node.keywords):
+            continue
+        key = qualified(node.func, environment)
+        if not isinstance(key, str):
+            continue
+        # Positions must survive opaque arguments so later receivers bind correctly.
+        args = tuple(_argument_name(arg) for arg in node.args)
+        keywords = tuple((item.arg, _argument_name(item.value)) for item in node.keywords if item.arg)
+        if any(args) or any(value for _, value in keywords):
+            yield key, args, keywords
+
+
+def _route_constants(body):
+    """Match direct decorators to preceding local path literals without evaluating code.
+
+    Only a local name (optionally plus one literal suffix) in a straight-line
+    block is eligible. Unknown statements invalidate earlier assignments.
+    """
+    prefixes, routes = {}, {}
+    for statement in body:
+        if isinstance(statement, ast.Assign) and len(statement.targets) == 1 and isinstance(statement.targets[0], ast.Name):
+            path = literal(statement.value)
+            if path is not None and path.startswith('/'):
+                prefixes[statement.targets[0].id] = (path, statement.lineno)
+                continue
+        if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            prefixes.clear()
+            continue
+        if not prefixes:
+            continue
+        prefixes.pop(statement.name, None)
+        for decorator in statement.decorator_list:
+            if not isinstance(decorator, ast.Call):
+                continue
+            expr = decorator.args[0] if decorator.args else next(
+                (kw.value for kw in decorator.keywords if kw.arg == 'path'), None)
+            suffix = ''
+            if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+                suffix = literal(expr.right)
+                expr = expr.left
+            if suffix is None or not isinstance(expr, ast.Name) or expr.id not in prefixes:
+                continue
+            base, line = prefixes[expr.id]
+            if len(base) + len(suffix) <= 500:
+                routes[decorator] = (base + suffix, line)
+    return routes
+
+
+@dataclass(frozen=True)
+class DecoratedHandler:
+    """Retain decorator syntax and coordinates without retaining function bodies."""
+    name: str
+    lineno: int
+    decorator_list: tuple
+
+
 class PythonUnit:
     """One safely read file with bounded AST and independently tracked lexical scopes."""
     def __init__(self, filename, text, byte_hash, tree, source_roots=()):
         """Use an already parsed, budget-checked tree; retain source hash for captured evidence."""
-        self.filename, self.text, self.byte_hash = filename, text, byte_hash
+        self.filename, self.byte_hash = filename, byte_hash
         path = PurePosixPath(filename)
         parts = path.with_suffix('').parts
         start = 0
@@ -103,27 +173,40 @@ class PythonUnit:
         if is_package:
             self.module = self.module.removesuffix('.__init__')
         self.scopes = []
-        self._scope(tree, '', {}, is_package, None)
+        self._scope(tree, '', ChainMap(), is_package, None)
+        # Evidence slicing uses UTF-8 byte columns without rescanning large files per decorator.
+        self.lines = []
+        if any(scope['declaration'] is not None for scope in self.scopes):
+            self.lines = text.encode('utf-8').splitlines(keepends=True)
+
+    def evidence(self, decorator):
+        """Slice a lexical decorator using AST byte columns, bounded to 600 characters."""
+        start, end = decorator.lineno - 1, decorator.end_lineno - 1
+        if start == end:
+            return self.lines[start][decorator.col_offset:decorator.end_col_offset].decode('utf-8')[:600]
+        parts = [self.lines[start][decorator.col_offset:]]
+        parts.extend(self.lines[start + 1:min(start + 600, end)])
+        if end < start + 600:
+            parts.append(self.lines[end][:decorator.end_col_offset])
+        return b''.join(parts).decode('utf-8')[:600]
 
     def _scope(self, declaration, name, inherited, is_package, parent):
         """Resolve local assignments and parameter annotations; shadowing clears inherited values."""
         nodes = list(local_nodes(declaration.body))
-        environment = dict(inherited)
-        environment.update(_imports(nodes, self.module, is_package))
-        local_names = set(_imports(nodes, self.module, is_package))
+        environment = inherited.new_child(_imports(nodes, self.module, is_package))
         assigned = set()
-        parameters = []
+        parameters, positional = [], ()
         if isinstance(declaration, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            parameters = [*declaration.args.posonlyargs, *declaration.args.args, *declaration.args.kwonlyargs]
+            parameters = [*declaration.args.posonlyargs, *declaration.args.args]
+            positional = tuple(p.arg for p in parameters)
+            parameters.extend(declaration.args.kwonlyargs)
             for parameter in parameters:
                 annotation = qualified(parameter.annotation, environment)
                 environment[parameter.arg] = Receiver(*FACTORIES[annotation]) if isinstance(annotation, str) and annotation in FACTORIES else None
-                local_names.add(parameter.arg)
         for node in nodes:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 suffix = '.'.join(filter(None, [name, node.name]))
                 environment[node.name] = self.module + '.' + suffix
-                local_names.add(node.name)
             elif isinstance(node, (ast.Assign, ast.AnnAssign)):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 value = _receiver(node.value, environment)
@@ -131,11 +214,16 @@ class PythonUnit:
                     if isinstance(target, ast.Name):
                         environment[target.id] = value
                         assigned.add(target.id)
-                        local_names.add(target.id)
-        scope = {'unit': self, 'declaration': declaration, 'name': name,
+        # Retain just decorators and function coordinates. Nested bodies and module
+        # statements are released as soon as the current file finishes.
+        decorated = None
+        if isinstance(declaration, (ast.FunctionDef, ast.AsyncFunctionDef)) and declaration.decorator_list:
+            decorated = DecoratedHandler(declaration.name, declaration.lineno, tuple(declaration.decorator_list))
+        routes = _route_constants(declaration.body) if assigned else {}
+        scope = {'declaration': decorated, 'name': name, 'routes': routes,
                  'key': '.'.join(filter(None, [self.module, name])), 'env': environment,
-                 'parameters': parameters, 'nodes': nodes, 'parent': parent,
-                 'locals': local_names, 'assigned': assigned}
+                 'parameters': {p.arg for p in parameters} - assigned, 'positional': positional,
+                 'calls': tuple(_forwarded_calls(nodes, environment)), 'parent': parent}
         self.scopes.append(scope)
         for node in nodes:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -143,38 +231,29 @@ class PythonUnit:
 
 
 def bind_registration_parameters(units):
-    """Pass known app instances into exact imported/local registration functions, up to three hops.
+    """Bind app parameters across the compact file summaries, allowing up to three hops.
 
-    Conflicting framework arguments stay unknown. This is lexical call evidence,
-    not proof that a factory or registration function runs in a deployment.
+    Duplicate declarations and conflicting framework arguments stay unknown.
+    Scope environments inherit their parents' bindings unless locally shadowed.
     """
-    scopes = [scope for unit in units for scope in unit.scopes]
-    targets = {}
-    for scope in scopes:
-        targets[scope['key']] = None if scope['key'] in targets else scope
+    targets, callers = {}, []
+    for unit in units:
+        for scope in unit.scopes:
+            key = scope['key']
+            targets[key] = None if key in targets else scope
+            if scope['calls']:
+                callers.append(scope)
     for _ in range(3):
         claims = {}
-        for scope in scopes:
-            if scope['parent']:
-                for name, value in scope['parent']['env'].items():
-                    if name not in scope['locals']:
-                        scope['env'][name] = value
-            for call in scope['nodes']:
-                if not isinstance(call, ast.Call):
+        for scope in callers:
+            for key, args, keywords in scope['calls']:
+                target = targets.get(key)
+                if not target or not target['parameters']:
                     continue
-                key = qualified(call.func, scope['env'])
-                target = targets.get(key) if isinstance(key, str) else None
-                if target is None or not isinstance(target['declaration'], (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                positional = [parameter for parameter in target['parameters'] if parameter not in getattr(target['declaration'].args, 'kwonlyargs', [])]
-                arguments = [(parameter.arg, argument) for parameter, argument in zip(positional, call.args)]
-                arguments.extend((keyword.arg, keyword.value) for keyword in call.keywords if keyword.arg)
-                for name, argument in arguments:
-                    if name not in {parameter.arg for parameter in target['parameters']}:
+                for name, argument in chain(zip(target['positional'], args), keywords):
+                    if argument is None or name not in target['parameters']:
                         continue
-                    if name in target['assigned']:
-                        continue
-                    value = qualified(argument, scope['env'])
+                    value = scope['env'].get(argument)
                     if isinstance(value, Receiver):
                         claims.setdefault((key, name), set()).add(value)
         changed = False

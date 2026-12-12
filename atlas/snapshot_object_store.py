@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 from uuid import uuid4
 import zlib
 
@@ -28,21 +29,44 @@ def checked_object_path(root: Path, digest: str, *, create: bool = False) -> Pat
     The caller chooses the project-owned root. No manifest path is accepted here.
     Missing parents are created only for an explicitly requested write.
     """
+    path, _ = _checked_object(root, digest, create=create)
+    return path
+
+
+def checked_object_stat(root: Path, digest: str) -> os.stat_result:
+    """Use the verified leaf's own metadata for stamps, rejecting missing objects."""
+    path, info = _checked_object(root, digest, create=False)
+    if info is None:
+        raise FileNotFoundError(path)
+    return info
+
+
+def _checked_object(root: Path, digest: str, *, create: bool):
+    """Check each component once without following links or retaining state across reads."""
     if not isinstance(digest, str) or _DIGEST.fullmatch(digest) is None:
         raise ValueError('Invalid snapshot object digest')
     root = Path(root)
+    shard = root / digest[:2]
     # The store is always a direct sibling of managed snapshot directories.
-    for current in (root.parent, root, root / digest[:2]):
-        if current.is_symlink() or (hasattr(current, 'is_junction') and current.is_junction()):
+    for current in (root.parent, root, shard):
+        try:
+            mode = current.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(mode) or (hasattr(current, 'is_junction') and current.is_junction()):
             raise ValueError('Snapshot object directory must not be redirected')
-        if current.exists() and not current.is_dir():
+        if not stat.S_ISDIR(mode):
             raise ValueError('Snapshot object directory conflicts with a file')
     if create:
-        (root / digest[:2]).mkdir(parents=True, exist_ok=True)
-    path = root / digest[:2] / (digest + '.json.gz')
-    if path.is_symlink() or (path.exists() and not path.is_file()):
+        shard.mkdir(parents=True, exist_ok=True)
+    path = shard / (digest + '.json.gz')
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return path, None
+    if not stat.S_ISREG(info.st_mode):
         raise ValueError('Snapshot object is not a regular file')
-    return path
+    return path, info
 
 
 def read_object(root: Path, reference: dict) -> object:

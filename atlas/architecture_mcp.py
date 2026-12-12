@@ -6,7 +6,7 @@ from pydantic import Field
 from .architecture_rules import Rules
 
 
-ARCHITECTURE_TOOLS = ['run_architecture_checks', 'read_architecture_checks', 'read_architecture_evidence', 'read_architecture_source']
+ARCHITECTURE_TOOLS = ['run_architecture_checks', 'read_architecture_checks', 'read_architecture_evidence', 'read_architecture_source', 'read_system_architecture']
 
 SMALL_ID = Annotated[str, Field(min_length=1, max_length=128)]
 OFFSET = Annotated[int, Field(strict=True, ge=0, le=100000)]
@@ -17,6 +17,29 @@ def register_architecture_tools(server, request, selected_project):
     """Проверяет bound project до HTTP; не читает файлы и не воспроизводит алгоритм."""
     def route(project_id, suffix=''):
         return '/api/projects/' + quote(selected_project(project_id), safe='') + '/architecture-checks' + suffix
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def read_system_architecture(snapshotId: SMALL_ID, projectId: str | None = None,
+                                       discovery: Literal['configuration', 'full'] = 'configuration',
+                                       collection: Literal['nodes', 'edges', 'issues'] = 'nodes',
+                                       query: Annotated[str, Field(max_length=500)] = '',
+                                       offset: OFFSET = 0, limit: LIMIT = 20,
+                                       expectedRevision: SMALL_ID | None = None,
+                                         codeOffset: Annotated[int, Field(strict=True, ge=0, le=100000)] = 0,
+                                         expectedCodeRevision: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")] | None = None) -> dict:
+        """Read DB/Kafka/Rabbit/HTTP dependencies without method visits, including deployment facts.
+
+        Start with configuration for an early overview; full adds shared code facts.
+        Read edges for source/line evidence and issues for failed files. Continue with
+        revision as expectedRevision for result pages. For additional code pages use
+        coverage nextFileOffset as codeOffset and sourceRevision as expectedCodeRevision.
+        Source-page bindings remain partial. Configuration and runtime are distinct.
+        """
+        path = '/api/projects/' + quote(selected_project(projectId), safe='') + '/architecture-overview'
+        return await request('POST', path, {'snapshotId': snapshotId, 'discovery': discovery,
+            'collection': collection, 'query': query, 'offset': offset, 'limit': limit,
+            'expectedRevision': expectedRevision, 'codeOffset': codeOffset,
+            'expectedCodeRevision': expectedCodeRevision})
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
     async def run_architecture_checks(snapshotId: SMALL_ID, rules: Rules, projectId: str | None = None) -> dict:

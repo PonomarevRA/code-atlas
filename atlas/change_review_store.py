@@ -8,6 +8,7 @@ from tempfile import NamedTemporaryFile
 from threading import RLock
 from uuid import uuid4
 
+from .change_review_architecture import compare_review_architecture
 from .change_review_facts import compare_functions
 from .change_review_graph import changed_call_edges
 from .map_storage import checked_path, identifier
@@ -147,3 +148,8 @@ class ChangeReviews:
             if 'mapEdges' in record:
                 result['mapEdges'] = record['mapEdges']
         return result
+
+    def architecture(self, review_id):
+        """Return one bounded architecture comparison from the detached review record."""
+        record = self._read(review_id)
+        return compare_review_architecture(record['before'], record['after'])

@@ -9,7 +9,7 @@ function svg(tag, attributes, text) {
 }
 
 /** Отдельный action не должен выбирать родительскую карточку или начинать перетаскивание карты. */
-function action(group, { id, name, label, x, y, callback, expanded, text = null, align = 'start' }) {
+function action(group, { id, name, label, x, y, callback, expanded, text = null, align = 'start', textScale = 1 }) {
   const button = svg('g', {
     class: `node-action node-action-${name}`,
     transform: `translate(${x},${y})`,
@@ -22,10 +22,11 @@ function action(group, { id, name, label, x, y, callback, expanded, text = null,
   if (name === 'inline') button.setAttribute('aria-expanded', String(Boolean(expanded)));
   button.append(svg('title', {}, label));
   if (text) {
-    const width = text.length * 7 + 8;
-    button.append(svg('rect', { x: align === 'end' ? -width : -4, y: -14, width, height: 22,
+    const width = (text.length * 7 + 8) * textScale;
+    button.append(svg('rect', { x: align === 'end' ? -width : -4, y: -14 * textScale, width, height: 24 * textScale,
       fill: 'transparent', 'pointer-events': 'all' }));
-    button.append(svg('text', { 'text-anchor': align, class: 'path-card-expand', 'font-size': 12 }, text));
+    button.append(svg('text', { 'text-anchor': align, class: 'path-card-expand', 'font-size': 12 * textScale,
+      style: `font-size:${12 * textScale}px` }, text));
   } else {
     button.append(svg('circle', { r: 12, class: 'node-action-hit' }));
     button.append(svg('circle', { r: 9, class: 'node-action-circle' }));
@@ -69,10 +70,10 @@ export function appendNodeActions(group, { id, label = id, enter, enterLabel, on
 
 /** Path-style footer rows keep source, separate diagram and local disclosure apart from the card title. */
 function readingActions(group, { id, label, enter, enterLabel, onToggle, expanded, left, top, width, height,
-  source, sourceId = id, enterText = 'Схема →', compact = false }) {
+  source, sourceId = id, enterText = 'Схема →', compact = false, textScale = 1 }) {
   const result = { enter: null, toggle: null, source: null };
   if (typeof enter === 'function') result.enter = action(group, { id, name: 'enter',
-    label: enterLabel || `Открыть схему: ${label}`, text: enterText, x: left + 12, y: top + height - 10, callback: enter });
+    label: enterLabel || `Открыть схему: ${label}`, text: enterText, textScale, x: left + 12, y: top + height - 10 * textScale, callback: enter });
   if (typeof onToggle === 'function') result.toggle = action(group, { id, name: 'inline',
     label: `${expanded ? 'Свернуть' : 'Раскрыть здесь'}: ${label}`, text: expanded ? 'Свернуть' : 'Раскрыть здесь',
     align: 'end', x: left + width - 12, y: top + height - 10, callback: onToggle, expanded });

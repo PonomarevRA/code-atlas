@@ -356,3 +356,46 @@ def test_nested_jsx_attribute_spread_conditions_and_deferred_handlers(tmp_path):
     assert event_names(result) == ['Attr', 'Props', 'Child', 'Yes']
     assert [event['conditional'] for event in result['events']] == [False, False, False, True]
     assert not result['methodFlow']['unsupported']
+
+
+def test_parenthesized_callable_bindings_preserve_names_and_deferred_bodies(tmp_path):
+    """Grouping parentheses retain the binding; callback arguments are not bindings."""
+    result = describe(tmp_path, source='const run = ((value) => Work(value));')
+    assert result['sourceStatus'] == 'parsed' and event_names(result) == ['Work']
+    result = describe(tmp_path, source='const run =\n (((value) => Work(value)));')
+    assert result['sourceStatus'] == 'parsed' and event_names(result) == ['Work']
+    result = describe(tmp_path, source='const run = Factory((value) => Hidden(value));')
+    assert result['sourceStatus'] == 'unresolved' and not result['events']
+
+
+def test_field_arrow_documentation_uses_only_its_own_adjacent_comment(tmp_path):
+    """A class field's callable owns its field comment, not a sibling's or the class's."""
+    source = '/** Class docs. */\nclass C {\n /** Field action. */\n run = ((value) => Work(value));\n other=()=>Other();\n}'
+    result = describe(tmp_path, source=source, line=4)
+    assert result['documentation']['summary'] == 'Field action.'
+    result = describe(tmp_path, source=source, line=5, label='other')
+    assert result['documentation']['summary'] == ''
+
+
+def test_multiline_binding_column_matches_the_same_anchor_site():
+    """Binding and callable coordinates are alternatives, never mixed across lines."""
+    source = 'const run =\n    (value) => Work(value);'
+    selected = {'label': 'run', 'line': 1, 'column': 7}
+    result = analyze({'text': source}, selected, max_events=10)
+    assert result['sourceStatus'] == 'parsed' and event_names(result) == ['Work']
+    wrong_site = analyze({'text': source}, {**selected, 'column': 5}, max_events=10)
+    assert wrong_site['sourceStatus'] == 'unresolved'
+    callable_site = analyze({'text': source}, {'label': 'run', 'line': 2, 'column': 5}, max_events=10)
+    assert callable_site['sourceStatus'] == 'parsed'
+
+
+def test_comments_do_not_turn_unlabelled_loop_jumps_into_labelled_jumps(tmp_path):
+    """Comments cannot erase a proven terminal or expose statements after that exit."""
+    result = describe(tmp_path, 'for(;;){break /* reason */; Hidden();} for(;Check();Update()){continue /* next */; HiddenToo();}')
+    assert event_names(result) == ['Check', 'Update']
+    assert result['methodFlow']['steps'][0]['body'][-1]['kind'] == 'break'
+    assert result['methodFlow']['steps'][1]['body'][-1]['kind'] == 'continue'
+    assert not result['methodFlow']['unsupported']
+    labelled = describe(tmp_path, 'outer: for(;;){break outer;}')
+    assert labelled['methodFlow']['steps'][0]['incomplete']
+    assert not labelled['events']

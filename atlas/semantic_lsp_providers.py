@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlparse
 from .semantic_lsp import LspSession
 from .semantic_models import (SemanticAvailability, SemanticCoverage, SemanticFact,
                               SemanticResult, SemanticSymbol, SourceSpan)
-from .semantic_process import SemanticProcessError, discover_executable, run_bounded
+from .semantic_process import outside_checkout, SemanticProcessError, discover_executable, run_bounded
 from .semantic_runtime import ProbeOutcome
 
 
@@ -327,7 +327,7 @@ class ClangdProvider:
         """Require real clangd compatibility plus an existing nonempty compilation target."""
         root = Path(context.workspace_root)
         database = root / 'compile_commands.json'
-        candidates = self._candidates()
+        candidates = [path for path in self._candidates() if outside_checkout(path, root)]
         if not candidates:
             return ProbeOutcome(SemanticAvailability('missing', 'clangd-not-installed'))
         try:
@@ -344,7 +344,7 @@ class ClangdProvider:
             return ProbeOutcome(SemanticAvailability('incompatible', 'context-missing-or-unsupported-compile-target'))
         for engine in candidates[:3]:
             try:
-                result = run_bounded([str(engine), '--version'], cwd=root, cancel=cancel, timeout=3,
+                result = run_bounded([str(engine), '--version'], cwd=engine.parent, cancel=cancel, timeout=3,
                                      max_output_bytes=8192)
                 version = result.stdout.decode('utf-8', errors='replace').strip()
                 match = re.search(r'clangd version (\d+)', version)

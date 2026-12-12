@@ -276,6 +276,30 @@ class Registration { void F(){ config.AddFintechJsonConsumer<AssetConsumer,Messa
     assert entries[0]['confidence']=='candidate'
 
 
+def test_kafka_catalog_requires_subscription_evidence(tmp_path):
+    """Kafka subscriptions can appear without a matched handler; publishing and options cannot."""
+    from atlas.entrypoints import build_entrypoints
+
+    (tmp_path / 'setup.cs').write_text('''using Confluent.Kafka;
+using MassTransit;
+class Registration {
+    void Configure() {
+        rider.TopicEndpoint<Event>("orders.changed", "group", endpoint => {});
+        consumer.Subscribe("prices.changed");
+        producer.ProduceAsync("results", message);
+        consumer.Consume(timeout);
+        services.AddKafkaConsumersOptions();
+    }
+}
+''')
+    graph = {'nodes': [{'id': 'setup', 'file': 'setup.cs', 'kind': 'method'}]}
+    catalog = build_entrypoints(tmp_path, graph, 'snapshot')
+    kafka = [entry for entry in catalog['entries'] if entry['kind'] == 'kafka']
+    assert {entry['topic'] for entry in kafka} == {'orders.changed', 'prices.changed'}
+    assert all(not entry['handlerNodeIds'] for entry in kafka)
+    assert catalog['kafkaPublishSites'] == 1
+
+
 def test_external_symlink_is_not_read(tmp_path):
     """Graph filenames cannot escape the repository even when a source symlink exists."""
     root=tmp_path/'root';root.mkdir()

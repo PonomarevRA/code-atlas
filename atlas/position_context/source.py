@@ -76,6 +76,28 @@ def inventory(analysis, filename, line):
                                'kind': 'class' if isinstance(item, ast.ClassDef) else 'method', 'name': item.name})
             pending.extend(ast.iter_child_nodes(item))
         return result
+    if isinstance(loaded, dict) and Path(filename).suffix.lower() in {'.ts', '.tsx'}:
+        # Reuse the same cached grammar/byte coordinates as the TS analyzer.
+        from tree_sitter import Language, Parser
+        import tree_sitter_typescript
+        from ..flow_languages.parsed_source import source_bytes
+        from ..flow_languages.typescript_support.source import declaration_candidates, callable_name, binding_anchor
+        language = 'tsx' if filename.lower().endswith('.tsx') else 'typescript'
+        grammar = tree_sitter_typescript.language_tsx if language == 'tsx' else tree_sitter_typescript.language_typescript
+        content = source_bytes(loaded)
+        tree = parsed_tree(loaded, language, lambda data: Parser(Language(grammar())).parse(data))
+        nodes, limited = declaration_candidates(tree.root_node, {'line': line})
+        if limited:
+            return None
+        result = []
+        for item in nodes:
+            if item.has_error:
+                continue
+            result.append({'line': item.start_point.row + 1, 'endLine': item.end_point.row + 1,
+                           'start': item.start_byte, 'end': item.end_byte, 'kind': 'method',
+                           'anchorLines': {item.start_point.row + 1, binding_anchor(item).start_point.row + 1},
+                           'name': callable_name(item, content)})
+        return result
     if isinstance(loaded, dict) and Path(filename).suffix.lower() in {'.js', '.jsx', '.mjs', '.cjs'}:
         from ..flow_languages.javascript import callable_declarations
         from ..flow_languages.javascript_support.declarations import anchor_lines, name_of
@@ -129,7 +151,11 @@ def resolve(root, graph, body, nodes):
     current_hash = current.get('sourceByteHash')
     if body.expectedSourceHash and body.expectedSourceHash.lower() != current_hash:
         raise PositionContextError('Current source differs from expectedSourceHash', 409, 'position_source_changed')
-    ranges = inventory(analysis, filename, body.line)
+    try:
+        ranges = inventory(analysis, filename, body.line)
+    except (ImportError, TypeError, ValueError, RuntimeError):
+        # Missing optional grammars must keep the existing unknown contract.
+        ranges = None
     matches = [] if ranges is None else [item for item in ranges if item['line'] <= body.line <= item['endLine']
                                        and (item['kind'] != 'class' or body.line <= item.get('declarationLine', item['line']))]
     inner = [item for item in matches if not any(

@@ -6,10 +6,11 @@ from urllib.parse import quote, urlencode
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from .code_patterns.guidance import AllocationBasis
 from .mcp_response_budget import json_bytes
 
 
-PATTERN_TOOLS = ["search_code_patterns", "get_code_pattern"]
+PATTERN_TOOLS = ["search_code_patterns", "get_code_pattern", "recommend_code_patterns"]
 MAX_RESPONSE_BYTES = 64_000
 QUERY = Annotated[str, Field(max_length=500)]
 SHORT = Annotated[str, Field(max_length=100)]
@@ -31,6 +32,20 @@ def _bounded(result: dict) -> dict:
 def register_pattern_tools(server, request) -> None:
     """Register public read-only tools; all validation and data remain in core."""
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def recommend_code_patterns(
+        task: Annotated[str, Field(min_length=1, max_length=500)], allocationBasis: AllocationBasis = "none",
+    ) -> dict:
+        """Describe a task in Russian or English without source or secrets. Follow items[].read for exact cards.
+
+        Use for MR overlap, module boundaries, async I/O, bounded parallelism or buffering.
+        Keep readable code by default. Select user-requested only for an explicit zero-allocation
+        request, measured-hotspot only with a real profile. A keyword alone never authorizes tuning.
+        """
+        result = await request("POST", "/api/code-patterns/recommend",
+                               {"task": task, "allocationBasis": allocationBasis})
+        return _bounded(result)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def search_code_patterns(
         query: QUERY = "", category: SHORT = "", language: SHORT = "",
         status: SHORT = "",
@@ -39,7 +54,7 @@ def register_pattern_tools(server, request) -> None:
         catalogVersion: IDENTITY | None = None,
     ) -> dict:
         """
-        Find local design/coding patterns by problem and applicability.
+        Find local design/coding patterns by literal terms. Use recommend_code_patterns for natural language.
 
         Read the exact card before use. A catalogue status is not proof of
         consumer qualification. Continue with nextOffset and the same catalogue

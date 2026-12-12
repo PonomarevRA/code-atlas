@@ -90,8 +90,10 @@ def test_diagnostics_and_typescript_provider_share_gui_node_choice(tmp_path, mon
         return process.ProcessResult(0, b'{"version":"5.9.2","supported":true}', b'')
 
     monkeypatch.setattr(typescript, 'run_bounded', compatible_probe)
-    assert discovery._typescript(tmp_path) == {'nodePath': [str(node)], 'enginePath': [str(compiler)]}
-    result = typescript.TypeScriptProvider('fixture-typescript').probe(context(tmp_path), Event())
+    checkout = tmp_path / 'checkout'
+    checkout.mkdir()
+    assert discovery._typescript(checkout) == {'nodePath': [str(node)], 'enginePath': [str(compiler)]}
+    result = typescript.TypeScriptProvider('fixture-typescript').probe(context(checkout), Event())
     assert result.availability.status == 'available'
     assert seen == [[str(node), str(typescript.WORKER), str(compiler), '--probe']]
     assert result.assets[:2] == (node, compiler)

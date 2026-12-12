@@ -6,7 +6,7 @@ ID: `functional-core` · версия: `1.0.0` · статус карточки:
 
 Content hash: `cf8ddd27db59233c84b301175c07100c1dcbbf344c019a5cc78bed3d832325cd`.
 
-Catalog version: `3b1765c0fa5449368237cddb8631362e34807809260037307e3e8e95780f3fa5`.
+Catalog version: `ac84f68dfc9445b120b23c40baded78bb6b7137916a0766f5afb2cf82aca9223`.
 
 Квалификация применения в проекте: **not-assessed**. Чтение карточки не подтверждает внедрение.
 

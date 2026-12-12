@@ -128,9 +128,13 @@ def test_portable_examples_and_public_attribution_are_not_deleted():
     assert not scan_bytes('tests/fixture.py', b"app=App()\\n@app.get('/health')")
 
 
-def test_reviewed_url_fixtures_do_not_exempt_new_credentials():
+@pytest.mark.parametrize('name', [
+    'tests/test_architecture_export.mjs',
+    'tests/test_architecture_saved_view.mjs',
+    'tests/test_change_review_architecture.py',
+])
+def test_reviewed_url_fixtures_do_not_exempt_new_credentials(name):
     """Accept the reviewed redaction fixture only at its source path."""
-    name = 'tests/test_architecture_export.mjs'
     fixture = (SOURCE / name).read_bytes()
     assert not scan_bytes(name, fixture)
     assert scan_bytes('tests/copied_fixture.mjs', fixture)
@@ -145,6 +149,9 @@ def test_export_includes_current_untracked_features_and_excludes_private_state(s
     private = source_repo / 'docs/agent-memory/private.a2a.yaml'
     private.parent.mkdir(parents=True)
     private.write_text('not public')
+    migration = source_repo / 'docs/agent-memory-migrations/history.json'
+    migration.parent.mkdir()
+    migration.write_text('{"recordMappings": ["private"]}')
     subprocess.run(['git', '-C', str(source_repo), 'add', '-f', str(private)], check=True)
     private_registry = private.parent / 'registry.a2a.yaml'
     private_registry.write_text('private registry')
@@ -156,6 +163,7 @@ def test_export_includes_current_untracked_features_and_excludes_private_state(s
     assert (public / 'atlas/new_feature.py').read_text() == 'answer = 42'
     assert not (public / '.git').exists()
     assert not (public / 'docs/agent-memory/private.a2a.yaml').exists()
+    assert not (public / 'docs/agent-memory-migrations').exists()
     assert (public / 'docs/agent-memory/registry.a2a.yaml').read_bytes() == public_memory()['docs/agent-memory/registry.a2a.yaml']
     assert private.read_text() == 'not public'
     assert private_registry.read_text() == 'private registry'

@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from .execution_path_limits import MAX_PATH_NODES
 
 
@@ -114,13 +114,56 @@ class AgentViewInput(BaseModel):
     model_config = {"extra": "forbid"}
 
 
-class AgentSearchInput(BaseModel):
+class NodeSearchInput(BaseModel):
+    """Общие параметры поиска в сохранённой карте и во временной рабочей копии."""
+    query: str = Field(default="", max_length=500)
+    snapshotId: str | None = Field(default=None, min_length=1, max_length=128)
+    limit: int = Field(default=40, ge=1, le=120, strict=True)
+    explore: bool = Field(default=False, strict=True)
+    codeProjectId: str | None = Field(default=None, min_length=1, max_length=4096)
+    file: str | None = Field(default=None, min_length=1, max_length=4096)
+    model_config = {"extra": "forbid"}
+
+    @model_validator(mode="after")
+    def validate_scope(self):
+        """Only explicit similarity requests may descend from a pinned project to one file."""
+        if not self.explore:
+            if self.codeProjectId is not None or self.file is not None:
+                raise ValueError("codeProjectId and file require explore=true")
+            return self
+        if not (self.snapshotId or "").strip() or not self.query.strip():
+            raise ValueError("explore=true requires snapshotId and a non-empty query")
+        if self.codeProjectId is not None and not self.codeProjectId.strip():
+            raise ValueError("codeProjectId cannot be blank")
+        if self.file is not None and (not self.codeProjectId or not self.file.strip()):
+            raise ValueError("Provide codeProjectId and a file from its search results")
+        if "limit" not in self.model_fields_set:
+            self.limit = 10
+        return self
+
+    @classmethod
+    def request_body(cls, *, limit: int | None, **options) -> dict:
+        """Apply the same defaults in MCP and HTTP, retaining the original wire format for ordinary search."""
+        if limit is not None:
+            options["limit"] = limit
+        request = cls(**options)
+        if request.explore:
+            return request.model_dump(exclude_none=True)
+        return request.model_dump(exclude={"explore", "codeProjectId", "file"})
+
+
+class AgentSearchInput(NodeSearchInput):
     """Поиск существующих символов для последующего построения агентского вида."""
     query: str = Field(min_length=1, max_length=500)
-    snapshotId: str | None = Field(default=None, min_length=1, max_length=128)
     limit: int = Field(default=120, ge=1, le=120, strict=True)
     excludeKinds: list[str] = Field(default_factory=list, max_length=30)
-    model_config = {"extra": "forbid"}
+
+    @model_validator(mode="after")
+    def validate_filters(self):
+        """Never silently ignore a caller's ordinary node exclusions."""
+        if self.explore and self.excludeKinds:
+            raise ValueError("excludeKinds is unavailable with explore=true")
+        return self
 
 
 class DocumentationURLInput(BaseModel):
@@ -164,6 +207,7 @@ class FederationInput(BaseModel):
     snapshotId: str = Field(min_length=1, max_length=128)
     relatedProjectIds: list[str] = Field(default_factory=list, max_length=8)
     visitedNodeIds: list[Annotated[str, Field(min_length=1, max_length=4096)]] = Field(default_factory=list, max_length=64)
+    discovery: Literal['configuration', 'full'] = 'full'
 
     model_config = {"extra": "forbid"}
 

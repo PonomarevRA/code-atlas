@@ -13,7 +13,16 @@ internal static class Bootstrap
             return 2;
         string directory = args[1];
         AssemblyLoadContext.Default.Resolving += (_, name) => Resolve(directory, name);
-        try { return Worker.Run(args.Length == 3 && args[2] == "--probe"); }
+        try
+        {
+            if (args.Length == 2) return Worker.Run(false);
+            return args[2] switch
+            {
+                "--probe" => Worker.Run(true),
+                "--bulk" => BulkWorker.Run(),
+                _ => 2
+            };
+        }
         catch (Exception error)
         {
             Console.Error.WriteLine("roslyn-worker-failed:" + error.GetType().Name);

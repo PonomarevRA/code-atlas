@@ -121,7 +121,8 @@ class Flow:
                 result.extend(self.expression(value, depth + 1, context))
             return result
         if isinstance(node, ast.NamedExpr):
-            result = self.expression(node.value, depth + 1, context)
+            # A named expression returns its RHS unchanged, including an awaited value.
+            result = self.expression(node.value, depth + 1, context, awaited=awaited)
             result.extend(self.row(node, 'statement', operationKind='assignment'))
             return result
         if isinstance(node, (ast.Yield, ast.YieldFrom)):

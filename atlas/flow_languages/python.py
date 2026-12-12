@@ -1,10 +1,11 @@
 """Python static method trees from the standard ast; analyzed code is never executed."""
 import ast
 
-from .parsed_source import parsed_tree
+from .parsed_source import parsed_tree, retained_python_context, source_bytes
 from ..node_documentation import empty_documentation
-from .python_support.source import Source, declarations, resolve, has_yield
+from .python_support.source import Source, declaration_context, resolve, has_yield
 from .python_support.flow import Flow
+from .python_support.parameters import parameter_facts
 
 VERSION = 'python-method-flow-v1'
 
@@ -14,7 +15,7 @@ def _empty(reason, status='unresolved'):
     unsupported = [reason] if reason else []
     facts_warning = 'Python detailed parameter/attribute facts are not extracted.'
     return {'kind': 'unknown', 'line': None, 'endLine': None, 'sourceStatus': status,
-            'analyzerVersion': VERSION, 'signature': '', 'parameters': [], 'returnType': '',
+            'analyzerVersion': VERSION, 'signature': '', 'parameters': [], 'parametersTruncated': False, 'returnType': '',
             'documentation': empty_documentation(), 'typeContext': None,
             'parameterFacts': {'status': 'unavailable', 'parameters': [], 'truncated': False, 'warning': facts_warning},
             'attributeFacts': {'status': 'unavailable', 'attributes': [], 'truncated': False, 'warning': facts_warning},
@@ -37,22 +38,14 @@ def _documentation(declaration):
 
 def _declaration_facts(source, declaration, owners):
     """Extract annotation text and own documentation without evaluating defaults or decorators."""
-    parameters = []
-    arguments = getattr(declaration, 'args', None)
-    if arguments:
-        ordered = [*arguments.posonlyargs, *arguments.args]
-        if arguments.vararg:
-            ordered.append(arguments.vararg)
-        ordered.extend(arguments.kwonlyargs)
-        if arguments.kwarg:
-            ordered.append(arguments.kwarg)
-        for arg in ordered:
-            parameters.append({'name': arg.arg, 'type': source.fragment(arg.annotation)})
+    facts = parameter_facts(source, declaration)
+    parameters = [{'name': item['name'], 'type': item['type']} for item in facts['parameters']]
     kind = 'class' if isinstance(declaration, ast.ClassDef) else 'method'
     signature, signature_truncated = source.header(declaration)
     context = next((o for o in reversed(owners) if isinstance(o, ast.ClassDef)), None)
     return {'kind': kind, 'line': declaration.lineno, 'endLine': declaration.end_lineno,
             'sourceStatus': 'parsed', 'signature': signature[:400], 'parameters': parameters,
+            'parametersTruncated': facts['truncated'], 'parameterFacts': facts,
             'declarationTruncated': signature_truncated,
             'returnType': source.fragment(getattr(declaration, 'returns', None)),
             'documentation': _documentation(declaration),
@@ -68,7 +61,7 @@ def analyze(source: dict, node: dict, *, max_events: int) -> dict:
         tree = parsed_tree(source, 'python', lambda content: ast.parse(text))
     except (SyntaxError, ValueError, RecursionError, MemoryError) as error:
         return _empty('Python ast parse unavailable: ' + type(error).__name__, 'unavailable')
-    found, limited = declarations(tree)
+    found, limited = retained_python_context(source, tree, lambda: declaration_context(tree))
     if limited:
         result = _empty('Python AST node budget exceeded (20000).', 'unavailable')
         result['methodFlow']['truncated'] = result['controlFlow']['truncated'] = True
@@ -77,7 +70,8 @@ def analyze(source: dict, node: dict, *, max_events: int) -> dict:
     if selected is None:
         return _empty('Exact Python declaration is missing or ambiguous; neighboring bodies are excluded.')
     declaration, owners = selected
-    reader = Source(text)
+    reader = retained_python_context(source, tree, lambda: Source(text, source_bytes(source)),
+                                     name='_atlas_python_reader')
     result.update(_declaration_facts(reader, declaration, owners))
     flow = Flow(reader, max_events)
     if isinstance(declaration, ast.ClassDef):

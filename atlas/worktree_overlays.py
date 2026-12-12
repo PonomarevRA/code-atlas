@@ -187,8 +187,8 @@ class WorktreeOverlays:
             declarations, total, partial = self._declarations(entry, sources, query, limit)
         config = any(configuration_path(name) or language_for(name) is None for name in sources)
         with self.sessions.access(entry.base_session) as base:
-            result = base.store.search_project_nodes(base.project_id, entry.snapshot, query, limit,
-                                                     exclude_files=set(sources), cache_query=True)
+            result = base.store.search_worktree_nodes(base.project_id, entry.snapshot, query, limit,
+                                                     exclude_files=set(sources))
             base.store.assert_snapshot(base.project_id, entry.snapshot)
             response = {**result, **self._handle(key, entry), 'declarations': declarations,
                         'declarationTotal': total, 'declarationTruncated': partial or total > limit,

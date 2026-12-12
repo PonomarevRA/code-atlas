@@ -11,6 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from .api_models import AgentSearchInput
 from .test_coverage_mcp import project_test_coverage, validate_coverage_query
 from .node_comments import COMMENT_FIELDS
 from .data_mcp import register_data_tools
@@ -25,6 +26,7 @@ from .module_proposal_mcp import register_module_proposal_tools
 from .library_mcp import register_library_tools
 from .code_health_mcp import register_health_tools
 from .mcp_response_budget import bound_list_response, compact_description
+from .checkout_compact import compact_checkout_search
 from .mcp_transport import LoopbackTransport
 from .code_health_record_mcp import register_health_record_tool
 from .test_dataset_mcp import register_test_data_tools
@@ -35,6 +37,7 @@ from .document_mcp import register_document_tools
 from .document_search_mcp import register_document_search_tools
 from .semantic_engine_mcp import register_semantic_engine_tools
 from .release_update_mcp import register_release_update_tools
+from .integration_shadow_mcp import register_integration_shadow_tools
 
 
 def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str | None = None) -> FastMCP:
@@ -59,11 +62,25 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
     base = f"http://127.0.0.1:{port}"
     transport = LoopbackTransport(port)
     server = FastMCP("Code Atlas · сохранённые виды", instructions=(
+        "При mapState=building выполняйте get_checkout_map из nextCalls с waitMs до готовности. "
+        "Пока карта строится, используйте activeJob.progress.outline и поиск по файлам. "
+        "Для связей повторите поиск с project.snapshotId после mapState=ready. "
+        "При ошибке или закрытии сессии остановите ожидание. "
+        "При таймауте MCP проверьте GET /api/checkout-sessions/{sessionId} на том же локальном Atlas. "
+        "При state=capacity карта ещё не создана. Следуйте nextCalls с тем же ownerKey и retryAfterMs. "
+        "Вытеснение требует разрешения удалить одну простаивающую временную карту. "
+        "Для первого знакомства с готовой временной картой используйте get_checkout_brief. "
+        "Начинайте поиск search_checkout_nodes и search_nodes с compact=true; "
+        "затем запросите детали выбранных raw-ID и проверьте исходники. "
+        "Учитывайте partial/truncated; отсутствие ребра не доказывает отсутствие зависимости. "
         "При анализе кода проверяйте readabilityRecommendations в describe_node. "
         "Это рекомендации для улучшения дерева, а не ошибки. При разрешённом изменении кода "
         "рассмотрите выделение сложного return в result с последующим return result;, сохраняя семантику. "
         "При запросе только схемы помечайте рекомендацию заметкой, не изменяя исходники. "
         "Полные правила доступны в skill Code Atlas (/api/agent-setup/skill). "
+        "Для декомпозиции, конфликтов MR и обработки потоков вызовите recommend_code_patterns, "
+        "затем get_code_pattern. Сохраняйте читаемость. Zero-allocation требует замера узкого места "
+        "или прямой просьбы пользователя. "
         "Before authorized code changes, capture working-tree health, plan_code_changes, then measure/compare after editing. "
         "Health forecasts are estimates and documentation presence is not semantic accuracy or behavioral proof."
     ), lifespan=transport.lifespan)
@@ -79,6 +96,7 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
 
     request = transport.request
     register_architecture_tools(server, request, selected_project)
+    register_integration_shadow_tools(server, request, selected_project, project_id, data_map_id)
     register_semantic_engine_tools(server, request, selected_project, project_id)
     register_release_update_tools(server, request)
 
@@ -111,7 +129,10 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def search_nodes(query: str, projectId: str | None = None, snapshotId: str | None = None,
-                           limit: int = 120, excludeKinds: list[str] | None = None) -> dict:
+                           limit: Annotated[int, Field(strict=True, ge=1, le=120)] | None = None,
+                           excludeKinds: list[str] | None = None, compact: bool = False,
+                           explore: bool = False, codeProjectId: str | None = None,
+                           file: str | None = None) -> dict:
         """
         Найти raw-ID по имени/пути; comment и implementationComment показывают захваченные пояснения, если они есть.
 
@@ -127,16 +148,29 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
             query: Подстрока имени, пути или raw-ID.
             projectId: Явная регистрация либо привязка текущего MCP.
             snapshotId: Ожидаемая ревизия либо текущая карта.
-            limit: Бюджет результатов, проверяемый HTTP API.
-            excludeKinds: Необязательные исключаемые типы узлов.
+            limit: До 120 результатов. По умолчанию 120, при explore=true — 10.
+            excludeKinds: Исключаемые типы узлов при обычном поиске.
+            compact: Только координаты и границы охвата; подробные факты через get_node/describe_node.
+            explore: При true ищет по сходству имён и путей. Обязателен snapshotId. Сходство не доказывает связь.
+            codeProjectId: Из results уровня projects. Укажите для поиска файлов, запрос можно изменить.
+            file: Из results уровня files. Вместе с codeProjectId открывает символы и их raw-ID.
         Returns:
             Ограниченная страница с независимыми от обрезки счётчиками неполноты.
         """
         projectId = selected_project(projectId)
-        body = {"query": query, "limit": limit, "excludeKinds": excludeKinds or []}
-        if snapshotId:
-            body["snapshotId"] = snapshotId
-        result = await request("POST", f"/api/projects/{quote(projectId, safe='')}/search-nodes", body)
+        body = AgentSearchInput.request_body(query=query, snapshotId=snapshotId, limit=limit,
+                                             excludeKinds=excludeKinds or [], explore=explore,
+                                             codeProjectId=codeProjectId, file=file)
+        if snapshotId is None:
+            body.pop("snapshotId", None)
+        result = await transport.search_nodes(f"/api/projects/{quote(projectId, safe='')}/search-nodes", body)
+        if explore:
+            bounded = bound_list_response(result, ("results",))
+            if bounded is None:
+                raise ValueError("Similarity metadata exceeds the MCP response budget")
+            return bounded
+        if compact:
+            result = compact_checkout_search(result, detail_tool="describe_node")
         bounded = bound_list_response(result, ("nodes",))
         if bounded is None:
             return {"snapshotId": result.get("snapshotId"), "total": result.get("total"), "nodes": [],

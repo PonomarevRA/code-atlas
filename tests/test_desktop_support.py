@@ -194,7 +194,7 @@ def test_private_manual_update_describes_public_feed_and_opens_private_listing(m
     """Private editions use public notes as context and open their own official release index."""
     monkeypatch.setattr('desktop_support.background.read_installation', lambda *args: SimpleNamespace(close_to_tray=True))
     messages, urls = [], []
-    private_listing = 'https://github.com/PonomarevRA/code-atlas-private/releases'
+    private_listing = 'https://example.invalid/internal/releases'
 
     def display(_title, message):
         """Capture the private update dialog and approve its link."""

@@ -106,6 +106,8 @@ export class SvgViewport {
 
 /** Очищает и экранный слой, и удержанные вне экрана элементы предыдущей сцены. */
 export function resetSvgViewport(view) {
+  // A response may replace the map while the previous pointer gesture is still active.
+  view.cancelCameraDrag?.();
   const window = view.viewportWindow;
   if (window) {
     window.entries = [];

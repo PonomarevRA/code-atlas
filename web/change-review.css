@@ -85,3 +85,52 @@
 @media (max-width: 24rem) {
   .review-map-directions { grid-template-columns: minmax(0, 1fr); }
 }
+
+.review-architecture-modes { display: flex; flex-wrap: wrap; gap: .4rem; }
+.review-architecture-modes button { min-block-size: 2.5rem; padding-inline: .7rem; }
+.review-architecture-modes button[aria-pressed=true] {
+  background: var(--atlas-surfaceAlt, #eaf3ed);
+  border-color: var(--atlas-accent, #286754);
+  font-weight: 650;
+}
+.review-architecture-viewport {
+  max-inline-size: 100%;
+  max-block-size: 32rem;
+  overscroll-behavior: contain;
+  overflow: auto;
+  border: 1px solid var(--atlas-border, #dce5dc);
+  border-radius: .5rem;
+}
+.review-architecture-canvas {
+  position: relative;
+  inline-size: var(--map-width);
+  block-size: var(--map-height);
+}
+.review-architecture-canvas svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
+.review-architecture-canvas path[data-status] { stroke: currentColor; stroke-width: 1.5; }
+.review-architecture-canvas path[data-status=added] { stroke-width: 2.5; }
+.review-architecture-canvas path[data-status=removed] { stroke-dasharray: 6 4; }
+.review-architecture-canvas path[data-status=unknown] { stroke-dasharray: 2 4; }
+.review-architecture-node {
+  position: absolute;
+  inset-inline-start: var(--node-x);
+  inset-block-start: var(--node-y);
+  inline-size: 182px;
+  block-size: 52px;
+  padding: .3rem .45rem;
+  text-align: start;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--atlas-surfaceAlt, #eaf3ed);
+}
+.review-architecture-node[aria-pressed=true] { outline: 2px solid var(--atlas-accent, #286754); }
+.review-architecture-node[data-status=added], .review-architecture-node[data-status=modified] { border-width: 2px; }
+.review-architecture-node[data-status=removed], .review-architecture-node[data-status=unknown] { border-style: dashed; }
+
+.review-architecture-excerpt {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: .55rem .75rem;
+  border-inline-start: 2px solid var(--atlas-accent, #286754);
+  background: var(--atlas-surfaceAlt, #eaf3ed);
+}

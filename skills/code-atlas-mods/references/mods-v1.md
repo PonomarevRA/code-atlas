@@ -82,6 +82,31 @@ Call actions from explicit events, not during rendering. `api.onDispose(callback
 registers cleanup. At most eight decorators/cleanup callbacks per mod. Stateful
 side effects outside the API require reload to undo; no sandbox is claimed.
 
+## Workspaces in the Atlas sidebar
+
+Declare `"frontend": "mod.js"` and register up to eight workspaces inside `activate(api)`. Registration takes effect after a successful activation of the pinned package. A local ID uses lowercase letters, digits and hyphens, starts with a letter, and has at most 48 characters. Supply a localized label of at most 100 characters.
+
+For a mod with ID `review-tools`:
+
+```js
+export function activate(api) {
+  api.registerWorkspace({
+    id: 'overview',
+    label: 'Обзор проверки',
+    mount({ document, signal, getScope }) {
+      const element = document.createElement('p');
+      const { projectId } = getScope();
+      element.textContent = projectId ?? 'Выберите проект';
+      return { element };
+    },
+  });
+}
+```
+
+Atlas adds a named icon to its left rail and opens the workspace at `/?workspace=review-tools.overview`. The URL may also carry the Atlas repository and map context. Atlas owns the address, Back/Forward, focus, theme and return to the map. Use the public host APIs for other actions. The optional read-only scope returned by `getScope()` contains the current `projectId` and `snapshotId`, which can be null. It grants no additional access.
+
+Mount synchronously returns a detached element from the supplied document and an optional `dispose()`. Pass `signal` to asynchronous reads and event listeners, and release observers and other resources in `dispose`. Atlas aborts the signal before disposal. Keep durable selection or drafts outside the mounted element if they should survive switching workspaces. A failed mount keeps the previous view usable. An unavailable workspace from a saved URL falls back to the built-in map. Disabling or changing the active package via the mod manager refreshes the Atlas tab. Safe mode skips executable frontend registration.
+
 ## Custom Python grouping
 
 ```python

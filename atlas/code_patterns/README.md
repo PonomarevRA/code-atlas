@@ -7,7 +7,7 @@
 ## Публичный интерфейс и состояние
 
 Потребители импортируют `PatternCatalog` и `PatternCatalogError` из
-`atlas.code_patterns`. Основные операции — `search(...)` и `get(...)`; идентичность
+`atlas.code_patterns`. Основные операции — `search(...)`, `recommend(...)` и `get(...)`. Идентичность
 каталога доступна как `catalog_version`. Параметр `root` задаёт доверенная сборка
 или композиция приложения, а не запрос пользователя.
 
@@ -24,6 +24,7 @@
 | `resources/code-patterns/*.json` | Единый версионированный источник карточек |
 | `schema.py` | Форма, ограничения и ошибки карточек |
 | `catalog.py` | Загрузка, bounded поиск, точное чтение и hash |
+| `guidance.py` | Темы задачи на русском и английском, проверка основания для оптимизации |
 | `wiki.py` | Детерминированная проекция того же каталога для сборки wiki |
 | `atlas/pattern_catalog_api.py` | HTTP-параметры и отображение ошибок |
 | `atlas/pattern_catalog_mcp.py` | MCP-контракт и бюджет ответа |
@@ -33,7 +34,15 @@
 возвращает кандидатов; чтение не подтверждает внедрение. Ссылки с версией, hash
 или редакцией каталога проверяются явно, без подмены на текущую карточку.
 
-Проверки: `tests/test_code_patterns.py`, `tests/test_pattern_module_adapters.py`
+Агент вызывает `recommend_code_patterns` через MCP или `POST /api/code-patterns/recommend`
+с полем `task` до 500 символов без исходников и секретов. Это подбор по словам
+и фразам. В `items[].read` находятся инструмент и аргументы для точной карточки.
+`allocationBasis` по умолчанию равен `none`. Основания `user-requested` и
+`measured-hotspot` сообщает клиент. Atlas не верифицирует профиль. Указание
+основания само по себе не добавляет оптимизацию к несвязанной задаче.
+Справочный поиск по ключевым словам и чтение по ID доступны независимо от рекомендаций.
+
+Проверки включают `tests/test_pattern_guidance.py`, `tests/test_code_patterns.py`, `tests/test_pattern_module_adapters.py`
 и `tests/test_pattern_module_mcp.py`; parity сборки —
 `node scripts/build_project_wiki.mjs --check`.
 

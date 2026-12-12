@@ -116,3 +116,47 @@ def test_readme_symlink_does_not_capture_outside_content(tmp_path):
     (tmp_path / 'secret').write_text('Do not expose')
     (root / 'README.md').symlink_to(tmp_path / 'secret')
     assert capture_overview({}, root)['metadata']['projectOverview']['purpose']['status'] == 'unknown'
+
+
+def test_purpose_and_starts_reference_declaration_and_readme_separately(tmp_path):
+    """Language bars are not prose and a decorator's line is distinct from its callable."""
+    text = ('# Portal\n\n**Русский** · [English](README.en.md)\n\n'
+            '[![Build](a)](b)\n\n**Run the local portal.**\n\n'
+            '## Quick start\n\n```sh\nrun-local\n```\n\n## Glossary\nTicket — request.\n'
+            '## Configuration\nAPI_KEY=not-for-publication\n')
+    (tmp_path / 'README.md').write_text(text)
+    digest = 'a' * 64
+    entry = {'id': 'e', 'kind': 'http', 'file': 'src/service.py', 'line': 7, 'sourceHash': digest,
+             'httpMethod': 'GET', 'label': '/tickets', 'handlerNodeIds': ['h']}
+    discovery = {'status': 'partial', 'coverage': {'readFiles': 3, 'candidateFiles': 5}, 'entries': [entry]}
+    graph = capture_overview({
+        'metadata': {'entrypointDiscovery': discovery},
+        'nodes': [{'file': entry['file'], 'id': 'h', 'line': 8, 'entrypointFacts': [entry]}],
+    }, tmp_path)
+    (tmp_path / 'README.md').unlink()
+    overview = build_project_overview({'id': PROJECT, 'snapshotId': SNAPSHOT}, graph)
+    assert overview['purpose']['text'] == 'Run the local portal.'
+    source = overview['purpose']['provenance'][0]
+    assert source['line'] == source['endLine'] == 7 and source['snapshotId'] == SNAPSHOT
+    startup, handler = overview['suggestedStarts']
+    assert startup['action'] == 'excerpt' and 'run-local' in startup['text']
+    assert handler['action'] == 'graph' and handler['nodeId'] == 'h' and handler['line'] == 8
+    assert handler['sourceHash'] == digest and handler['provenance'][0]['registrationLine'] == 7
+    assert overview['entrypointDiscovery'] == {'status': 'partial', 'coverage': discovery['coverage']}
+    assert [item['kind'] for item in overview['readingNotes']] == ['glossary']
+    assert 'not-for-publication' not in str(overview)
+
+
+def test_overview_excludes_ambiguous_starts_and_places_large_tests_after_source(tmp_path):
+    """Do not infer a resolved target or use a locale menu as the only description."""
+    (tmp_path / 'README.md').write_text('# Alpha\n\n[RU](ru) · **English**\n\n## Install\n\nUse pip.\n')
+    bad = {'id': 'e', 'file': 'api/routes.py', 'handlerNodeIds': ['a', 'b'], 'kind': 'http', 'label': '/'}
+    nodes = [{'id': 'a', 'line': 2, 'file': bad['file'], 'entrypointFacts': [bad]}]
+    nodes.extend({'id': str(i), 'file': 'tests/a.py'} for i in range(90))
+    nodes.extend({'id': f'area{i}', 'file': f'src/feature{i}/a.py'} for i in range(30))
+    overview = build_project_overview({'id': PROJECT, 'snapshotId': SNAPSHOT},
+                                      capture_overview({'nodes': nodes}, tmp_path))
+    assert overview['areas'][0]['responsibility'] == 'API'
+    assert overview['coverage']['areaCount'] == 32 and not overview['coverage']['areaDirectoryTruncated']
+    assert len(overview['moreAreas']) == 8 and overview['moreAreas'][-1]['role'] == 'tests'
+    assert overview['suggestedStarts'] == [] and overview['purpose']['status'] == 'unknown'

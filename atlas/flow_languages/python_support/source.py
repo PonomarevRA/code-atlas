@@ -1,23 +1,28 @@
 """Bounded Python declaration lookup and UTF-8 source coordinates; never imports project code."""
 import ast
 import io
+import re
 import tokenize
 
 DECLARATIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 MAX_AST_NODES = 20_000
+LINE_END = re.compile(rb'\r\n?|\n')
 
 
 class Source:
     """Read ast byte offsets against the original UTF-8 lines without normalizing source."""
 
-    def __init__(self, text):
-        """Cache encoded source once; all later fragments use original byte offsets."""
+    def __init__(self, text, data=None):
+        """Index original byte offsets without retaining copies of every source line."""
         self.text = text
-        self.data = text.encode('utf-8')
-        self.lines = self.data.splitlines(keepends=True)
+        self.data = text.encode('utf-8') if data is None else data
         self.offsets = [0]
-        for line in self.lines:
-            self.offsets.append(self.offsets[-1] + len(line))
+        # bytes.splitlines recognises CR, LF and CRLF; matching their ends avoids
+        # materialising a second full set of line-byte strings on a large file.
+        for match in LINE_END.finditer(self.data):
+            self.offsets.append(match.end())
+        if self.offsets[-1] != len(self.data):
+            self.offsets.append(len(self.data))
 
     def span(self, node):
         """Match the host's one-based byte columns with exclusive end coordinates."""
@@ -75,6 +80,12 @@ def declarations(tree):
         for child in reversed(list(ast.iter_child_nodes(item))):
             pending.append((child, child_owners))
     return found, False
+
+
+def declaration_context(tree):
+    """Build the bounded immutable inventory without indexing unselected source text."""
+    found, limited = declarations(tree)
+    return tuple(found), limited
 
 
 def resolve(found, node):

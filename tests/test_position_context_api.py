@@ -77,9 +77,10 @@ def position_api(tmp_path):
     (root / 'sample.py').write_text(PROGRAM)
     digest = sha256(PROGRAM.encode()).hexdigest()
     graph = {'metadata': {'snapshotId': 'one', 'analysisStatus': 'partial'}, 'nodes': [],
-             'edges': [{'source': a, 'target': b, 'relation': 'calls', 'confidence': 1}
-                       for a, b in [('top', 'middle'), ('middle', 'bottom'),
-                                    ('bottom', 'leaf'), ('sibling', 'middle')]]}
+             'edges': [{'source': a, 'target': b, 'relation': 'calls', 'confidence': 1,
+                        'source_location': f'L{line}'}
+                       for a, b, line in [('top', 'middle', 2), ('middle', 'bottom', 5),
+                                          ('bottom', 'leaf', 8), ('sibling', 'middle', 14)]]}
     for name, line in [('top', 1), ('middle', 4), ('bottom', 7), ('leaf', 10), ('sibling', 13)]:
         graph['nodes'].append({'id': name, 'label': name+'()', 'file': 'sample.py',
             'kind': 'function', 'line': line,
@@ -134,9 +135,73 @@ def test_real_engine_http_default_depth_and_scope_parity(position_api):
     assert len(json.dumps(second, ensure_ascii=False).encode()) <= 64_000
 
 
+def test_compact_position_parity_and_stale_source(position_api):
+    """Compact publishes the same fresh graph and no historical nodes or edges."""
+    client, published, _, _, sid = position_api
+    path = '/api/checkout-sessions/'+sid+'/position-dependencies'
+    body = {'snapshotId': 'one', 'file': 'sample.py', 'line': 5}
+    full = client.post(path, json=body).json()
+    compact = client.post(path, json={**body, 'view': 'compact'}).json()
+    assert compact['status'] == 'resolved'
+    assert compact['dependencyFreshness']['status'] == 'match'
+    assert compact['anchorId'] == full['anchorId']
+    assert {edge['edgeHash'] for edge in compact['edges']} == {edge['edgeHash'] for edge in full['edges']}
+    assert {edge['bindingStatus'] for edge in compact['edges']} == {'snapshot-candidate'}
+    assert compact['coverage']['graphAnalysisStatus'] == 'partial'
+    assert 'sourceEvidence' not in compact
+    assert len(json.dumps(compact)) < len(json.dumps(full))
+
+    (published.root / 'sample.py').write_text(PROGRAM.replace('bottom(value)', 'bottom(value) # changed', 1))
+    stale = client.post(path, json={**body, 'view': 'compact'}).json()
+    assert stale['status'] == 'unknown' and stale['dependencyFreshness']['status'] == 'changed'
+    assert stale['anchorId'] is None and stale['edges'] == stale['nodes'] == []
+
+
+def test_compact_withholds_edges_when_caller_changed(position_api):
+    """A matched target hash does not authorize publishing stale cross-file edges."""
+    client, published, _, _, _ = position_api
+    caller = published.graph['nodes'][0]
+    caller['file'] = 'caller.py'
+    (published.root / 'caller.py').write_text(PROGRAM + '\n# stale caller')
+    body = {'snapshotId': 'one', 'file': 'sample.py', 'line': 5, 'view': 'compact'}
+    result = client.post('/api/projects/permanent/position-dependencies', json=body).json()
+    assert result['sourceProvenance']['status'] == 'match'
+    assert result['dependencyFreshness']['status'] == 'changed'
+    assert result['dependencyFreshness']['file'] == 'caller.py'
+    assert result['status'] == 'unknown' and result['edges'] == result['nodes'] == []
+
+
+def test_compact_rejects_old_edge_with_new_enrichment_hash(position_api):
+    """Matching node hashes cannot resurrect a call removed before enrichment."""
+    client, published, _, _, _ = position_api
+    edited = PROGRAM.replace('return middle(None)', 'return 1')
+    (published.root / 'sample.py').write_text(edited)
+    digest = sha256(edited.encode()).hexdigest()
+    for node in published.graph['nodes']:
+        node['commentSource']['sourceHash'] = digest
+    body = {'snapshotId': 'one', 'file': 'sample.py', 'line': 5}
+    full = client.post('/api/projects/permanent/position-dependencies', json=body).json()
+    compact = client.post('/api/projects/permanent/position-dependencies',
+                          json={**body, 'view': 'compact'}).json()
+    assert any(edge['source'] == 'top' and edge['target'] == 'middle' for edge in full['edges'])
+    assert full['sourceProvenance']['status'] == 'match'
+    assert compact['dependencyFreshness']['reason'] == 'edge-call-site-unverified'
+    assert compact['status'] == 'unknown' and compact['edges'] == compact['nodes'] == []
+
+
+def test_compact_requires_captured_call_site_line(position_api):
+    """A matching callee name alone cannot verify the original site."""
+    client, published, _, _, _ = position_api
+    del published.graph['edges'][0]['source_location']
+    body = {'snapshotId': 'one', 'file': 'sample.py', 'line': 5, 'view': 'compact'}
+    result = client.post('/api/projects/permanent/position-dependencies', json=body).json()
+    assert result['dependencyFreshness']['reason'] == 'edge-call-site-unverified'
+    assert result['status'] == 'unknown' and result['edges'] == []
+
+
 @pytest.mark.parametrize('extra', [{'line': 0}, {'line': True}, {'line': '5'}, {'depth': 0},
     {'depth': 9}, {'maxNodes': 121}, {'maxEdges': 241}, {'maxEdges': True},
-    {'direction': 'up'}, {'expectedSourceHash': 'short'}, {'graph': {}}, {'sourceFacts': []}])
+    {'direction': 'up'}, {'view': 'tiny'}, {'expectedSourceHash': 'short'}, {'graph': {}}, {'sourceFacts': []}])
 def test_http_strict_contract_never_reads_or_renews_on_invalid_input(position_api, extra):
     client, published, manager, clocks, sid = position_api
     before = manager.status(sid)['expiresAt']

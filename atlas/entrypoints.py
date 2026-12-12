@@ -71,8 +71,18 @@ def _handler_ids(item: dict, source: dict, handler_index: dict) -> list[str]:
     for node in candidates:
         if node.get("codeProjectId") != source["codeProjectId"] or node.get("kind") == "external":
             continue
-        if node.get("label") in labels:
-            matches.append(node)
+        if node.get("label") not in labels:
+            continue
+        roslyn = (node.get("metadata") or {}).get("roslyn")
+        if roslyn is not None:
+            # Local functions and constructors share method labels. Consumer registrations name types.
+            if item["kind"] == "http":
+                parts = roslyn.get("qualifiedName", "").rsplit(".", 2)
+                if node.get("kind") != "method" or len(parts) < 2 or parts[-2] != item["controller"]:
+                    continue
+            elif node.get("kind") not in {"class", "record", "struct"}:
+                continue
+        matches.append(node)
     if len(matches) > 1:
         # При перегрузках и одинаковых именах строка снимка может устареть.
         # Не назначаем несколько обработчиков без доказанного соответствия.

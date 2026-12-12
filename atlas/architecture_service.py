@@ -8,6 +8,7 @@ from uuid import uuid4
 from .architecture_facts import capture
 from .architecture_engine import evaluate
 from .architecture_rules import Rules
+from .architecture_map_findings import finding_scopes
 from .source_viewer import read_node_source, SourceError
 from .store import StoreError
 from .mcp_response_budget import bound_list_response
@@ -40,6 +41,7 @@ class ArchitectureChecks:
         try:
             root, graph = self._snapshot(project_id, snapshot_id)
             result = evaluate(config, capture(root, graph, snapshot_id, config))
+            result['mapFindings'] = finding_scopes(root, graph, project_id, result['findings'])
             self.store.assert_snapshot(project_id, snapshot_id)
             size = len(json.dumps(result, ensure_ascii=False).encode())
             if size > MAX_RUN_BYTES:
@@ -89,6 +91,26 @@ class ArchitectureChecks:
                                             'snapshotId', 'runId', 'projectId', 'status', 'counts',
                                             'findingsTruncated', 'retentionSeconds', 'interpretation')}
         return self._bounded_page({**meta, 'collection': collection}, items, offset, len(values))
+
+    def map_findings(self, project_id, snapshot_id, offset=0, limit=20):
+        """Read the latest saved run for one map without running rules on render."""
+        self.store.assert_snapshot(project_id, snapshot_id)
+        with self.lock:
+            self._expire()
+            result = next((entry[1] for entry in reversed(self.runs.values())
+                           if entry[1]['projectId'] == project_id), None)
+        meta = {'projectId': project_id, 'snapshotId': snapshot_id}
+        if result is None:
+            return {**meta, 'state': 'missing'}
+        if result['snapshotId'] != snapshot_id:
+            return {**meta, 'state': 'stale'}
+        items = result['mapFindings']
+        page = self._bounded_page({**meta, 'state': 'ready', 'runId': result['runId'],
+                                   'status': result['status'], 'counts': result['counts'],
+                                   'findingsTruncated': result['findingsTruncated']},
+                                  items[offset:offset + limit], offset, len(items))
+        self.store.assert_snapshot(project_id, snapshot_id)
+        return page
 
     def _finding(self, result, finding_id):
         """ID выбирает только сохранённое доказательство; произвольный путь не принимается."""

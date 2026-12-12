@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 from .lsp_base import CapturedLspProvider, read_context
-from ..semantic_process import SemanticProcessError, discover_executable, run_bounded
+from ..semantic_process import outside_checkout, SemanticProcessError, discover_executable, run_bounded
 
 
 class GoplsProvider(CapturedLspProvider):
@@ -23,7 +23,7 @@ class GoplsProvider(CapturedLspProvider):
         if os.environ.get('GOROOT'):
             locations.insert(0, Path(os.environ['GOROOT']) / 'bin' / 'go')
         tool = discover_executable('go', project_candidates=locations)
-        if tool is None:
+        if tool is None or not outside_checkout(tool, root):
             raise ValueError('Go toolchain is missing')
         try:
             with tempfile.TemporaryDirectory(prefix='atlas-go-version-') as directory:

@@ -53,6 +53,17 @@ def test_remote_endpoints_merge_but_loopback_does_not(repository_snapshots):
     assert len([node for node in result['nodes'] if node['kind'] == 'package']) == 1
 
 
+def test_one_db_host_does_not_merge_distinct_configured_databases(repository_snapshots):
+    """Same server/alias in two repositories is insufficient to identify one database."""
+    for index, snapshot in enumerate(repository_snapshots):
+        (snapshot['path'] / 'appsettings.json').write_text(json.dumps({
+            'ConnectionStrings': {'Main': f'Host=shared-db.example;Database=database{index}'}}))
+    result = build(repository_snapshots)
+    databases = [node for node in result['nodes'] if node['kind'] == 'database']
+    assert len(databases) == 2
+    assert {node['repositoryId'] for node in databases} == {'one', 'two'}
+
+
 def test_cross_repository_reference_requires_exact_manifest_path(repository_snapshots):
     """Ссылка на соседний выбранный manifest разрешается; совпадения названия недостаточно."""
     result = build(repository_snapshots)

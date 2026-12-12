@@ -28,6 +28,8 @@ EMAIL = re.compile(rb'(?<![A-Za-z0-9._%+\\-])[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9.
 
 # Synthetic URL origins used to test credential redaction. Each pin applies to one exact file.
 REVIEWED_TEST_URLS = {
+    'tests/test_architecture_saved_view.mjs': {'1175475b7402a96bb576f5d9935728530386eed1be3f6243fb4bbacb430ca9b1'},
+    'tests/test_change_review_architecture.py': {'2c45f25f2626ac90554ac699f6b285846faf497f796f3d1c05acb7fef231d0a9'},
     'tests/test_architecture_enrichment.py': {
         '6784215effd6e34990809c9ce8a986d09fdc63d0125e8000a1c2f0bff7ad6ce3',
         'ad8bdd3584c59dcb2d76f9b64cfe2daad273e3e021f52bd6a62c1deb237f8e08',

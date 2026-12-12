@@ -7,7 +7,8 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from .snapshot_object_store import canonical_bytes, checked_object_path, read_object, write_object
+from . import snapshot_pages
+from .snapshot_object_store import MAX_OBJECT_BYTES, canonical_bytes, checked_object_stat, read_object, write_object
 
 VERSION = 'atlas-snapshot-objects-v1'
 MARKER = '_snapshotManifest'
@@ -16,6 +17,7 @@ MAX_EXPANDED_BYTES = 512 * 1024 * 1024
 MAX_RECORDS = 256
 TARGET_CHUNK_BYTES = 1024 * 1024
 MAX_RECORD_COUNT = 2_000_000
+PAGE_THRESHOLD = 500_000
 
 
 def object_root(snapshot: Path) -> Path:
@@ -155,7 +157,8 @@ def _publish_manifest(path: Path, manifest: dict) -> None:
     Replace one manifest only after every referenced immutable object is available.
     """
     encoded = canonical_bytes({MARKER: manifest})
-    if len(encoded) > MAX_MANIFEST_BYTES or manifest['logicalBytes'] > MAX_EXPANDED_BYTES:
+    limit = snapshot_pages.MAX_TOTAL_BYTES if manifest['version'] == snapshot_pages.VERSION else MAX_EXPANDED_BYTES
+    if len(encoded) > MAX_MANIFEST_BYTES or manifest['logicalBytes'] > limit:
         raise ValueError('Snapshot manifest exceeds budget')
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():
@@ -181,11 +184,15 @@ def write_snapshot(path: Path, payload: dict) -> dict:
             or len(payload['nodes']) > MAX_RECORD_COUNT or len(payload['edges']) > MAX_RECORD_COUNT):
         raise ValueError('Invalid graph for snapshot storage')
     root = object_root(path)
+    header = {key: value for key, value in payload.items() if key not in {'nodes', 'edges'}}
+    if len(payload['nodes']) + len(payload['edges']) > PAGE_THRESHOLD or _json_size(header) > MAX_OBJECT_BYTES:
+        manifest = snapshot_pages.write_pages(root, header, payload)
+        _publish_manifest(path, manifest)
+        return manifest
     nodes, facts, times, fact_expanded = _pack_nodes(payload['nodes'])
     by_id = {node['id']: _owner(node) for node in payload['nodes']}
     node_owners = [_owner(node) for node in payload['nodes']]
     edge_owners = [by_id.get(edge.get('source'), '') for edge in payload['edges']]
-    header = {key: value for key, value in payload.items() if key not in {'nodes', 'edges'}}
     manifest = {'version': VERSION, 'logicalBytes': len(canonical_bytes(payload)),
                 'header': write_object(root, header), 'facts': write_object(root, facts),
                 'healthTimes': write_object(root, times),
@@ -204,6 +211,9 @@ def _manifest(value: object) -> dict | None:
     if not isinstance(value, dict) or MARKER not in value:
         return None
     result = value[MARKER]
+    if set(value) == {MARKER} and isinstance(result, dict) and result.get('version') == snapshot_pages.VERSION:
+        snapshot_pages.validate(result)
+        return result
     if (set(value) != {MARKER} or not isinstance(result, dict)
             or set(result) != {'version', 'logicalBytes', 'header', 'facts', 'healthTimes', 'nodes', 'edges'}
             or result.get('version') != VERSION or type(result.get('logicalBytes')) is not int
@@ -232,6 +242,9 @@ def _references(manifest: dict):
     """
     Validate collection descriptors before opening any manifest-selected object.
     """
+    if manifest['version'] == snapshot_pages.VERSION:
+        yield from snapshot_pages.references(manifest)
+        return
     for key in ('header', 'facts', 'healthTimes'):
         reference = manifest[key]
         if (not isinstance(reference, dict) or set(reference) != {'hash', 'bytes'}
@@ -304,6 +317,8 @@ def read_snapshot(path: Path) -> dict:
     manifest = _manifest(value)
     if manifest is None:
         return value
+    if manifest['version'] == snapshot_pages.VERSION:
+        return snapshot_pages.read_pages(object_root(path), manifest)
     references = list(_references(manifest))
     if sum(reference.get('bytes', MAX_EXPANDED_BYTES + 1) for reference in references) > MAX_EXPANDED_BYTES:
         raise ValueError('Snapshot expanded object budget exceeded')
@@ -391,7 +406,6 @@ def snapshot_source_stamp(path: Path) -> list[int]:
     digest = sha256(canonical_bytes(manifest))
     root = object_root(path)
     for reference in _references(manifest):
-        object_path = checked_object_path(root, reference.get('hash'))
-        current = object_path.stat()
+        current = checked_object_stat(root, reference.get('hash'))
         digest.update(canonical_bytes([reference, current.st_mtime_ns, current.st_size]))
     return [int.from_bytes(digest.digest()[:16], 'big'), manifest['logicalBytes']]

@@ -59,7 +59,9 @@ def build_federated_architecture(snapshots: list[dict], primary_snapshot_id: str
             if len(exact_targets) == 1:
                 mapping[node["id"]] = exact_targets[0]
                 continue
-            shared = kind == "package" or (kind not in {"project", "external-project"} and _shared_host(node))
+            # A host does not identify a database/schema, broker cluster or
+            # Rabbit vhost. Keep these configured connections repository-local.
+            shared = kind == "package" or (kind == "http" and _shared_host(node))
             if kind == "package":
                 target = _identifier("shared-package", node["logicalName"].casefold())
             elif shared:
@@ -114,4 +116,4 @@ def build_federated_architecture(snapshots: list[dict], primary_snapshot_id: str
         "repositories": repositories, "coverage": coverage,
         "counts": {"nodes": len(nodes), "edges": len(edges), "projects": kinds["project"], "repositories": len(repositories)},
         "limits": {**(last_view["limits"] if last_view else {}), "maxRelatedRepositories": 8, "fileBudgetScope": "per-repository"},
-        "warning": (last_view["warning"] if last_view else "") + " Общие удалённые адреса объединены по типу, схеме, типу БД и адресу. Общий адрес не доказывает один сервис/БД или поток между репозиториями. Локальные и неизвестные адреса разделены по репозиториям. Межрепозиторные ProjectReference разрешены только по точному пути манифеста."}
+        "warning": (last_view["warning"] if last_view else "") + " HTTP-адреса объединены по схеме и адресу; настроенные БД и брокеры разделены по репозиториям. Общий адрес не доказывает один сервис/БД или поток между репозиториями. Локальные и неизвестные адреса разделены по репозиториям. Межрепозиторные ProjectReference разрешены только по точному пути манифеста."}

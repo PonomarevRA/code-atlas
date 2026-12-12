@@ -56,12 +56,12 @@ def standalone_record():
 
 def test_initial_catalogue_and_public_result_are_independent(catalogue):
     """
-    Discovery covers the twelve actual cards and cannot mutate retained content.
+    Discovery covers the installed cards and cannot mutate retained content.
     """
     page = catalogue.search(limit=20)
-    assert page["total"] == 12
+    assert page["total"] == 17
     assert page["nextOffset"] is None
-    assert len({item["id"] for item in page["items"]}) == 12
+    assert {item["id"] for item in page["items"]} == {path.stem for path in RESOURCES.glob("*.json")}
     result = catalogue.get("functional-core")
     assert result["consumerQualification"]["status"] == "not-assessed"
     assert result["pattern"]["status"] == "draft"
@@ -81,7 +81,7 @@ def test_pages_keep_one_catalogue_identity(catalogue):
             break
         offset = page["nextOffset"]
     assert identifiers == sorted(identifiers)
-    assert len(identifiers) == len(set(identifiers)) == 12
+    assert len(identifiers) == len(set(identifiers)) == 17
     assert catalogue.search(offset=100)["items"] == []
 
 
@@ -217,7 +217,7 @@ def test_wiki_projection_matches_full_agent_cards(catalogue):
     Every card identity, example, constraint and source is shared by both readers.
     """
     pages = render_pages(catalogue)
-    assert len(pages) == 13
+    assert len(pages) == 18
     for summary in catalogue.search(limit=20)["items"]:
         card = catalogue.get(summary["id"])["pattern"]
         page = pages[card["wikiPage"] + ".md"]

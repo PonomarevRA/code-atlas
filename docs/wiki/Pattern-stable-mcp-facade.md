@@ -6,7 +6,7 @@ ID: `stable-mcp-facade` · версия: `1.0.0` · статус карточк�
 
 Content hash: `545207048bf537748217c0ca51e017396388787247b05efd67d9f2cfcdea33b9`.
 
-Catalog version: `3b1765c0fa5449368237cddb8631362e34807809260037307e3e8e95780f3fa5`.
+Catalog version: `ac84f68dfc9445b120b23c40baded78bb6b7137916a0766f5afb2cf82aca9223`.
 
 Квалификация применения в проекте: **not-assessed**. Чтение карточки не подтверждает внедрение.
 

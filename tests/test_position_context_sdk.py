@@ -57,6 +57,7 @@ def test_position_tools_real_sdk_and_http(position_http):
                 for name in ['get_position_dependencies', 'get_checkout_position_dependencies']:
                     assert tools[name].annotations.readOnlyHint is True
                     assert tools[name].inputSchema['properties']['depth']['default'] == 2
+                    assert tools[name].inputSchema['properties']['view']['default'] == 'full'
                 body = {'snapshotId': 'one', 'file': 'sample.py', 'line': 5}
                 async with httpx.AsyncClient(trust_env=False, timeout=10) as http:
                     for tool, identity, path in [
@@ -69,6 +70,9 @@ def test_position_tools_real_sdk_and_http(position_http):
                         assert returned['anchorId'] == direct.json()['anchorId'] == 'middle'
                         for key in ['snapshotId', 'status', 'nodes', 'edges', 'incoming', 'outgoing']:
                             assert returned[key] == direct.json()[key]
+                        compact = unpack(await sdk.call_tool(tool, {**body, **identity, 'view': 'compact'}))
+                        assert compact['view'] == 'compact'
+                        assert [e['edgeHash'] for e in compact['edges']] == [e['edgeHash'] for e in returned['edges']]
                     for invalid in [{'depth': 9}, {'line': True}, {'snapshotId': 'old'},
                                     {'expectedSourceHash': '0' * 64}]:
                         failure = await sdk.call_tool('get_checkout_position_dependencies',

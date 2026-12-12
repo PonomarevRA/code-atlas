@@ -16,12 +16,16 @@ import { projectColor } from './colors.js';
 import { ingressLabel, ingressKindLabel } from './ingress.js';
 import { routeEdge, localRoutingRegions } from './edge-routing.js';
 import { connectionCurve } from './edge-curves.js';
-import { inlineFlowEdgeRouter } from './inline-flow-edges.js';
+import { curveCrossesCards, inlineFlowEdgeRouter } from './inline-flow-edges.js';
+import {architecturePortOffsets, spreadTopologyAnchor} from './architecture-port-spread.js';
+import {MAX_LOCAL_ARCHITECTURE_ROUTES, selectArchitectureRoutes} from './architecture-route-selection.js';
+import {RectangleIndex, cardRectangle} from './rectangle-index.js';
 import { communityGeometry, nodeGeometry } from './layout.js';
 import { classifyCodeNode, codeConnectionCounts, codeRoleSummary } from './code-semantics.js';
 import { MapTooltip } from './map-tooltip.js';
 import { appendComplexityBadge } from './complexity-badge.js';
 import { keyboardPanDelta } from './keyboard-pan.js';
+import { renderStartMapIngress } from './start-map-ingress.js';
 import { architectureResourceKind, decorateArchitectureResource, appendArchitectureTypeBadge, appendArchitectureClusters } from './architecture-resource-style.js';
 import { SvgViewport, resetSvgViewport } from './svg-viewport.js';
 let markerSequence = 0;
@@ -66,23 +70,28 @@ export class GraphView {
     this.bundled = true; this.edgeElements = [];
     svg.addEventListener('wheel', event => {
       event.preventDefault();
+      this.cancelCameraDrag();
       this.zoom(event.deltaY < 0 ? 1.15 : 1 / 1.15);
     }, { passive: false });
     svg.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || this.drag) return;
       // Карточка пути и её кнопки не начинают перетаскивание: иначе захват указателя съедает клик «Далее».
-      if (event.target.closest('.graph-node, .community-node, .inline-hierarchy-card, .inline-method-card, .node-action, .ingress-node, .flow-card, .system-edge, .path-card, .path-decision, .path-exit, .path-edge-label, .path-reference')) return;
+      if (event.target.closest('.graph-node, .community-node, .inline-hierarchy-card, .inline-method-card, .node-action, .ingress-node, .flow-card, .system-edge, .architecture-finding-badges a, .path-card, .path-decision, .path-exit, .path-edge-label, .path-reference')) return;
       svg.focus?.({ preventScroll: true });
-      this.drag = { x: event.clientX, y: event.clientY, camera: { ...this.camera } };
+      this.drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, camera: { ...this.camera } };
       svg.setPointerCapture(event.pointerId);
     });
     svg.addEventListener('pointermove', event => {
-      if (!this.drag) return;
+      if (!this.drag || event.pointerId !== this.drag.pointerId) return;
+      // Pointerup can be lost outside the window; plain hover must not restore the old camera.
+      if (event.buttons === 0) { this.cancelCameraDrag(); return; }
       this.camera.x = this.drag.camera.x + event.clientX - this.drag.x;
       this.camera.y = this.drag.camera.y + event.clientY - this.drag.y;
       this.transform();
     });
-    svg.addEventListener('pointerup', () => { this.drag = null; });
-    svg.addEventListener('pointercancel', () => { this.drag = null; });
+    svg.addEventListener('pointerup', event => this.cancelCameraDrag(event?.pointerId));
+    svg.addEventListener('pointercancel', event => this.cancelCameraDrag(event?.pointerId));
+    svg.addEventListener('lostpointercapture', event => this.cancelCameraDrag(event.pointerId));
     svg.addEventListener('keydown', event => {
       if (event.key === 'Escape') this.mapTooltip?.hide(true);
       const delta = keyboardPanDelta(event, svg);
@@ -162,11 +171,14 @@ export class GraphView {
       point.cardBounds = { left: point.x - width / 2, right: point.x + width / 2, top: point.y - point.r, bottom: point.y + (point.labelBottom || point.r + 80) };
     }
     const lines = [];
+    const firstEdge = this.edgeElements.length;
+    const visibleEdges = [];
     for (const edge of edges) {
       const source = this.positions.get(String(edge.source));
       const target = this.positions.get(String(edge.target));
       if (!source || !target) continue;
       const line = this.createEdge(edge, source, target, { class: 'community-edge', 'stroke-width': Math.min(6, 1 + Math.log1p(edge.weight || 1)) });
+      visibleEdges.push(edge);
       const sourceLabel = communities.find(group => String(group.id) === String(edge.source))?.label || edge.source;
       const targetLabel = communities.find(group => String(group.id) === String(edge.target))?.label || edge.target;
       line.append(element('title', {}, `${sourceLabel} → ${targetLabel}\n${edge.weight || 1} направленных связей${edge.system ? ` · ${edge.relation}` : ''}`));
@@ -182,6 +194,7 @@ export class GraphView {
       this.viewport.append(line);
       lines.push({ line, source: String(edge.source), target: String(edge.target) });
     }
+    this.refineArchitectureTopologyEdges(visibleEdges,this.edgeElements.slice(firstEdge));
     const highlight = edgeHighlighter(lines, 'highlighted');
     const connectionCounts = codeConnectionCounts(edges);
     for (const community of communities) {
@@ -396,11 +409,24 @@ export class GraphView {
   bindPathAction(control, action) { return bindPathAction(this, control, action); }
 
   /**
+   * Ends only the owning pointer's gesture, without changing the camera or selection.
+   * @param {number} [pointerId] Owner to end; omitted for scene replacement or camera commands.
+   * @returns {void} Releases capture when held; a different pointer leaves the gesture intact.
+   */
+  cancelCameraDrag(pointerId) {
+    const drag = this.drag;
+    if (!drag || (pointerId !== undefined && pointerId !== drag.pointerId)) return;
+    this.drag = null;
+    if (this.svg.hasPointerCapture?.(drag.pointerId)) this.svg.releasePointerCapture(drag.pointerId);
+  }
+
+  /**
    * Перемещает обзор на экранные пиксели без изменения масштаба, выбора и геометрии.
    * Публикует один callback на клавишу; владелец истории может заменить текущее состояние без создания перехода.
    */
   panCameraBy(dx, dy) {
     if (!Number.isFinite(dx) || !Number.isFinite(dy) || (!dx && !dy)) return false;
+    this.cancelCameraDrag();
     this.mapTooltip?.hide(true);
     this.camera.x += dx;
     this.camera.y += dy;
@@ -492,6 +518,7 @@ export class GraphView {
     this.selectedId = id;
     this.highlightSelection?.(id);
     this.updatePathRelations();
+    if (this.pathSceneActive) this.onPathSelectionChange?.();
   }
   /**
    * Выделяет следующий шаг и ставит его в центр окна.
@@ -520,8 +547,10 @@ export class GraphView {
   appendPathSuccessorButtons(group, edges, cardWidth, cardHeight) { return appendPathSuccessorButtons(this, group, edges, cardWidth, cardHeight); }
 
   /** Рисует производные входы отдельным слоем; raw positions и membership остаются неизменными. */
-  renderIngress(entries, onSelect) {
+  renderIngress(entries, onSelect, overview = {}) {
+    for (const layer of this.viewport.querySelectorAll('.ingress-layer')) layer.remove();
     this.ingressPositions = [];
+    if (this.startOverview) { renderStartMapIngress(this, overview); return; }
     const mapped = entries.filter(entry => entry.targets.some(id => this.positions.has(id)));
     if (!mapped.length || !this.positions.size) return;
     const bounds = this.geometryBounds();
@@ -564,6 +593,37 @@ ${entry.label}`));
     }
     this.viewport.append(layer);
   }
+  /** Keep topology alternatives only when they clear every unrelated card and existing route. */
+  refineArchitectureTopologyEdges(edges, shapes) {
+    if (edges.length > MAX_LOCAL_ARCHITECTURE_ROUTES) return;
+    const ports = architecturePortOffsets(edges,this.positions,'topology');
+    if (!ports.size) return;
+    const obstacles = [];
+    for (const [id, point] of this.positions) {
+      const box = point.cardBounds;
+      const top = box?.top ?? point.y-point.r, bottom = box?.bottom ?? point.y+(point.labelBottom || point.r+80);
+      obstacles.push({id,x:point.x,y:(top+bottom)/2,w:box ? box.right-box.left : point.labelWidth || point.r*2,h:bottom-top});
+    }
+    const cards = new RectangleIndex(obstacles,cardRectangle);
+    const bundled = this.bundled !== false;
+    const routes = shapes.map((shape,index) => {
+      const edge = edges[index], port = ports.get(edge);
+      const base = {d:routeEdge(shape.source,shape.target,{...shape.options,bundled})};
+      if (!port) return {base};
+      const source = spreadTopologyAnchor(this.positions.get(String(edge.source)),port.source) || shape.source;
+      const target = spreadTopologyAnchor(this.positions.get(String(edge.target)),port.target) || shape.target;
+      const d = routeEdge(source,target,{...shape.options,bundled});
+      const collides = curveCrossesCards(d,cards,card => card.id !== String(edge.source) && card.id !== String(edge.target));
+      return collides ? {base} : {base,spread:{d}};
+    });
+    for (const [index, chosen] of selectArchitectureRoutes(routes).entries()) {
+      if (chosen === routes[index].base) continue;
+      const shape = shapes[index];
+      shape.architectureAlternative = {d:chosen.d,bundled};
+      shape.path.setAttribute('d',chosen.d);
+    }
+  }
+
   /** Создаёт одну кривую на связь и сохраняет данные для переключения без повторной раскладки. */
   createEdge(edge, source, target, attributes) {
     const key = JSON.stringify([edge.source, edge.target, edge.relation || '', edge.id || '']);
@@ -593,7 +653,10 @@ ${entry.label}`));
   setBundled(bundled) {
     this.bundled = bundled;
     this.expansion?.child?.setBundled(bundled);
-    for (const item of this.edgeElements || []) item.path.setAttribute('d', routeEdge(item.source, item.target, { ...item.options, bundled }));
+    for (const item of this.edgeElements || []) {
+      const accepted = item.architectureAlternative;
+      item.path.setAttribute('d', accepted?.bundled === bundled ? accepted.d : routeEdge(item.source,item.target,{...item.options,bundled}));
+    }
     this.viewportWindow?.refreshBounds();
   }
   /** Notify local UI once after a synchronous scene render; camera/virtualizer changes do not reindex Find. */
@@ -739,7 +802,11 @@ ${entry.label}`));
       minX = Math.min(minX, box.x - 20); maxX = Math.max(maxX, box.x + box.width + 20);
       minY = Math.min(minY, box.y - 20); maxY = Math.max(maxY, box.y + box.height + 20);
     }
-    for (const point of this.ingressPositions || []) { minX = Math.min(minX, point.x - 240); maxX = Math.max(maxX, point.x + 240); minY = Math.min(minY, point.y - 30); maxY = Math.max(maxY, point.y + 80); }
+    for (const point of this.ingressPositions || []) {
+      const box = point.cardBounds || { left: point.x - 240, right: point.x + 240, top: point.y - 30, bottom: point.y + 80 };
+      minX = Math.min(minX, box.left); maxX = Math.max(maxX, box.right);
+      minY = Math.min(minY, box.top); maxY = Math.max(maxY, box.bottom);
+    }
     return { minX, minY, maxX, maxY };
   }
   /** Открывает Код в читаемом масштабе у выбранной карточки или начала карты. */
@@ -756,12 +823,13 @@ ${entry.label}`));
     this.transform();
   }
   /** Вмещает текущий набор с запасом для подписей; явная команда сохраняет общий обзор. */
-  fit() {
+  fit({ minimumScale = .02, alignTop = false, alignLeft = false } = {}) {
     if (!this.positions?.size) return;
     const { minX, minY, maxX, maxY } = this.geometryBounds();
     const width = this.svg.clientWidth, height = this.svg.clientHeight;
-    const scale = Math.max(.02, Math.min(1.6, (width - 70) / (maxX - minX), (height - 130) / (maxY - minY)));
-    this.camera = { x: width / 2 - (minX + maxX) / 2 * scale, y: (height - 50) / 2 - (minY + maxY) / 2 * scale, scale };
+    const scale = Math.max(minimumScale, Math.min(1.6, (width - 70) / (maxX - minX), (height - 130) / (maxY - minY)));
+    this.camera = { x: alignLeft ? 24 - minX * scale : width / 2 - (minX + maxX) / 2 * scale,
+      y: alignTop ? 24 - minY * scale : (height - 50) / 2 - (minY + maxY) / 2 * scale, scale };
     this.transform();
   }
 }

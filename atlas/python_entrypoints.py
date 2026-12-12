@@ -9,34 +9,52 @@ from .source_viewer import SourceError, _read_regular_file
 from .python_entrypoint_syntax import PythonUnit, Receiver, bind_registration_parameters, literal, qualified
 
 MAX_FILES, MAX_BYTES, MAX_AST_NODES, MAX_ENTRIES = 1200, 16 * 1024 * 1024, 800_000, 4000
+MAX_TOTAL_AST_NODES = 4 * MAX_AST_NODES
 HTTP_METHODS = {'get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace', 'api_route'}
 MCP_METHODS = {'tool', 'resource', 'prompt'}
 
 
+def _mark_limit(coverage, reason):
+    """Report each constraint once, even if several files exceed it."""
+    coverage['limited'] = True
+    if reason not in coverage['limitReasons']:
+        coverage['limitReasons'].append(reason)
+
+
 def _units(root, by_file, coverage, source_roots):
-    """Read graph-owned regular UTF-8 files, never imports, symlinks or build commands."""
+    """Summarize one file at a time, retaining lexical facts for the cross-file pass.
+
+    The file AST ceiling bounds an individual parse. Independent aggregate
+    caps bound retained facts, source bytes and work on pathological inputs.
+    """
     units, size, ast_count = [], 0, 0
     for index, filename in enumerate(sorted(by_file)):
         if index >= MAX_FILES or size >= MAX_BYTES:
-            coverage['limited'] = True
+            _mark_limit(coverage, 'files' if index >= MAX_FILES else 'bytes')
             break
         try:
             payload = _read_regular_file(root, Path(filename))
             size += len(payload)
             if size > MAX_BYTES:
-                coverage['limited'] = True
+                _mark_limit(coverage, 'bytes')
                 break
             text = payload.decode('utf-8-sig')
             tree = ast.parse(text)
             count = sum(1 for _ in ast.walk(tree))
             ast_count += count
-            if ast_count > MAX_AST_NODES:
-                coverage['limited'] = True
+            if ast_count > MAX_TOTAL_AST_NODES:
+                _mark_limit(coverage, 'totalAstNodes')
                 break
+            if count > MAX_AST_NODES:
+                _mark_limit(coverage, 'fileAstNodes')
+                continue
             units.append(PythonUnit(filename, text, sha256(payload).hexdigest(), tree, source_roots))
             coverage['readFiles'] += 1
         except (OSError, SourceError, UnicodeError, SyntaxError, RecursionError):
             coverage['unavailableFiles'] += 1
+        finally:
+            tree = None
+    coverage['visitedAstNodes'] = ast_count
     return units
 
 
@@ -52,12 +70,16 @@ def _handler(scope, nodes):
     return matches[0] if len(matches) == 1 else None
 
 
-def _http_declarations(call, name, receiver, declaration):
+def _http_declarations(call, name, receiver, declaration, routes):
     """Read local FastAPI paths; router mounting and computed method lists stay unresolved."""
     if name not in HTTP_METHODS or call is None:
         return
     keywords = {item.arg: item.value for item in call.keywords if item.arg}
     route = literal(call.args[0]) if call.args else literal(keywords.get('path'))
+    binding = {}
+    if route is None and call in routes:
+        route, line = routes[call]
+        binding = {'routeSourceLine': line}
     methods = [name.upper()]
     if name == 'api_route':
         expression = keywords.get('methods')
@@ -67,13 +89,13 @@ def _http_declarations(call, name, receiver, declaration):
             methods = [None]
     for method in methods:
         full_route = receiver.prefix + route if route is not None and receiver.prefix is not None else None
-        yield {'kind': 'http', 'route': full_route, 'httpMethod': method.upper() if method else None,
+        yield {**binding, 'kind': 'http', 'route': full_route, 'httpMethod': method.upper() if method else None,
                'routeStatus': 'router-local-path' if receiver.router else 'declared-path',
                'label': full_route if full_route is not None else declaration.name,
                'unresolved': route is None or receiver.prefix is None or method is None}
 
 
-def _mcp_declarations(call, name, receiver, declaration):
+def _mcp_declarations(call, name, receiver, declaration, routes):
     """Separate MCP tool/resource/prompt registrations; a dynamic name is not a known operation."""
     if name not in MCP_METHODS or call is None:
         return
@@ -108,7 +130,7 @@ def _registrations(scope, providers, coverage):
                 coverage['unresolvedReceivers'] += 1
             continue
         strategy = STRATEGIES[receiver.strategy]
-        for registration in strategy(call, function.attr, receiver, declaration):
+        for registration in strategy(call, function.attr, receiver, declaration, scope['parent']['routes']):
             yield decorator, providers[receiver.strategy], registration
 
 
@@ -126,7 +148,8 @@ def capture_python_entrypoints(graph, root, rules):
             nodes = [{key: value for key, value in node.items() if key != 'entrypointFacts'} for node in graph.get('nodes', [])]
             return {**graph, 'nodes': nodes, 'metadata': metadata}
         return graph
-    nodes = [deepcopy(node) for node in graph.get('nodes', [])]
+    # Only top-level entrypointFacts change. Other captured facts remain read-only.
+    nodes = [dict(node) for node in graph.get('nodes', [])]
     by_file = defaultdict(list)
     for node in nodes:
         node.pop('entrypointFacts', None)
@@ -136,19 +159,25 @@ def capture_python_entrypoints(graph, root, rules):
             by_file[filename].append(node)
     coverage = {'candidateFiles': len(by_file), 'readFiles': 0, 'unavailableFiles': 0,
                 'unmappedHandlers': 0, 'unresolvedReceivers': 0, 'unresolvedRegistrations': 0,
-                'limited': False, 'maxEntries': MAX_ENTRIES}
+                'limited': False, 'limitReasons': [], 'maxEntries': MAX_ENTRIES,
+                'maxFiles': MAX_FILES, 'maxBytes': MAX_BYTES,
+                'maxFileAstNodes': MAX_AST_NODES, 'maxTotalAstNodes': MAX_TOTAL_AST_NODES}
     source_roots = [marker for rule in rules.get('projectRules', []) if rule.get('language') == 'python'
                     for marker in rule.get('sourceRootMarkers', [])]
     units = _units(Path(root), by_file, coverage, source_roots)
     bind_registration_parameters(units)
     entries = []
     for unit in units:
+        if 'entries' in coverage['limitReasons']:
+            break
         for scope in unit.scopes:
-            if not isinstance(scope['declaration'], (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if 'entries' in coverage['limitReasons']:
+                break
+            if scope['declaration'] is None:
                 continue
             for decorator, provider, registration in _registrations(scope, providers, coverage):
                 if len(entries) >= MAX_ENTRIES:
-                    coverage['limited'] = True
+                    _mark_limit(coverage, 'entries')
                     break
                 handler = _handler(scope, by_file[unit.filename])
                 identity = f"{unit.filename}:{scope['name']}:{decorator.lineno}:{registration['kind']}:{registration.get('httpMethod')}"
@@ -161,7 +190,7 @@ def capture_python_entrypoints(graph, root, rules):
                     'origin': 'Внешний клиент; выполнение регистрации, окружение и транспорт не установлены.',
                     'codeProjectId': handler.get('codeProjectId', '__unassigned__') if handler else '__unassigned__',
                     'evidence': [{'file': unit.filename, 'line': decorator.lineno,
-                        'declaration': (ast.get_source_segment(unit.text, decorator) or '')[:600],
+                        'declaration': unit.evidence(decorator),
                         'interpretation': 'Lexical registration; execution, mounting and transport are not established.'}]}
                 entry['unresolved'] = ['Имя, маршрут или HTTP-метод вычисляется.'] if registration['unresolved'] else []
                 if registration.get('routeStatus') == 'router-local-path':
@@ -174,7 +203,7 @@ def capture_python_entrypoints(graph, root, rules):
                     coverage['unmappedHandlers'] += 1
                     entry['unresolved'].append('Обработчик не сопоставлен однозначно с узлом карты.')
                 entries.append(entry)
-    metadata = deepcopy(graph.get('metadata') or {})
+    metadata = dict(graph.get('metadata') or {})
     metadata['entrypointDiscovery'] = {'version': 'python-entrypoints-v1', 'sourceKind': 'snapshot-captured-source',
         'status': 'partial' if coverage['limited'] or any(coverage[key] for key in
             ('unavailableFiles', 'unmappedHandlers', 'unresolvedReceivers', 'unresolvedRegistrations')) else 'complete',

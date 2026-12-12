@@ -73,7 +73,7 @@ assert.equal(hiddenTooltip, true, 'Moving map closes an anchored popup instead o
 let focusOptions;
 svg.focus = options => { focusOptions = options; };
 svg.setPointerCapture = () => {};
-svg.listeners.pointerdown({ target: { closest: () => null }, clientX: 10, clientY: 20, pointerId: 1 });
+svg.listeners.pointerdown({ target: { closest: () => null }, button: 0, clientX: 10, clientY: 20, pointerId: 1 });
 assert.deepEqual(focusOptions, { preventScroll: true });
 svg.listeners.pointercancel();
 

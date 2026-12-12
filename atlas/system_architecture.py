@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 
 from .project_scope_context import ProjectScopeContext, absolute_path
 from .source_viewer import SourceError, read_node_source
-from .system_configuration import configured_systems, logical_name
+from .system_configuration import configured_systems, logical_name, json_configuration
 
 MAX_FILES = 80
 MAX_BYTES = 8 * 1024 * 1024
@@ -70,7 +70,7 @@ def _sources(root: Path, projects: list[dict], snapshot_id: str) -> tuple[list, 
             coverage["skippedFiles"] += len(candidates) - index
             break
         try:
-            source = read_node_source(root, {"file": filename}, snapshot_id)
+            source = read_node_source(root, {"file": filename}, snapshot_id, include_syntax=False)
         except SourceError:
             coverage["skippedFiles"] += 1
             continue
@@ -147,7 +147,7 @@ def build_system_architecture(project_path: Path, graph: dict, snapshot_id: str,
                     "configVariant": Path(filename).name if filename.endswith(".json") else None}
         if filename.endswith(".json"):
             try:
-                document = json.loads(text)
+                document, text = json_configuration(text)
             except (ValueError, RecursionError):
                 coverage["parseErrors"] += 1
                 continue

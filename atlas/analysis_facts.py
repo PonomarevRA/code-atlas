@@ -3,6 +3,8 @@ from copy import deepcopy
 import json
 from itertools import islice, chain
 
+from .language_runtime_context import language_runtime_context_for_node
+
 PREVIEW_ITEMS = 4
 DETAIL_BYTES = 10_000
 FACT_FIELDS = ('memberFacts', 'fieldFacts', 'codeProjectFacts', 'testFacts', 'testContainerFacts', 'dataFacts', 'entrypointFacts', 'htmlFacts', 'semanticFacts')
@@ -76,9 +78,20 @@ def _fields(value, fields):
     return {key: value[key] for key in fields if key in value}
 
 
-def analysis_preview(node):
+def analysis_preview(node, graph=None):
     """Expose test intent, annotations, providers and build boundaries without heavy row trees."""
     result = {}
+    if graph is not None:
+        context = language_runtime_context_for_node(graph, node)
+        if context:
+            result['languageRuntimeContext'] = bounded_fact(context, 5000)
+    compiler = node.get('compilerDeclaration') or {}
+    if compiler:
+        result['compilerDeclaration'] = bounded_fact(compiler, 1500)
+    if node.get('dotnetRegistrations'):
+        registrations = node['dotnetRegistrations']
+        result['dotnetRegistrations'] = bounded_fact({'items': registrations[:PREVIEW_ITEMS],
+            'total': len(registrations), 'truncated': len(registrations) > PREVIEW_ITEMS}, 4500)
     if node.get('htmlFacts'):
         result['html'] = bounded_fact(node['htmlFacts'], 4500)
     if node.get('entrypointFacts'):
@@ -121,7 +134,7 @@ def analysis_preview(node):
         result['annotations'] = bounded_fact({'language':attributes.get('language'), 'status':attributes.get('status'),
                                  'items':names, 'total':total, 'detailsAvailable':True,
                                  'truncated':bool(attributes.get('truncated') or total > len(names))}, 2500)
-    language = (node.get('memberFacts') or {}).get('language') or test.get('language') or project.get('language') or attributes.get('language')
+    language = (node.get('memberFacts') or {}).get('language') or test.get('language') or project.get('language') or attributes.get('language') or compiler.get('language')
     if language:
         result['language'] = language
     if result:
@@ -141,7 +154,7 @@ def analysis_context(graph):
 
 def description_analysis_facts(node, graph):
     """Separate snapshot-only mod evidence from the description's current working-tree flow."""
-    result = {'analysisFacts':analysis_preview(node), 'analysisContext':analysis_context(graph)}
+    result = {'analysisFacts':analysis_preview(node, graph), 'analysisContext':analysis_context(graph)}
     for key in FACT_FIELDS:
         if key in node:
             result[key] = bounded_fact(node[key], 5000)

@@ -103,7 +103,8 @@ class SvgElement {
   append(child) { this.children.push(child); child.parent=this; }
   replaceChildren(...children) { this.children=children; }
   addEventListener(name,callback) { this.listeners[name]=callback; }
-  querySelector(selector) { return this.children.find(child=>selector.startsWith('.') ? child.attributes.class===selector.slice(1) : child.tag===selector); }
+  querySelectorAll(selector) { return this.children.filter(child=>selector.startsWith('.') ? child.attributes.class===selector.slice(1) : child.tag===selector); }
+  querySelector(selector) { return this.querySelectorAll(selector)[0]; }
   remove() { this.parent.children=this.parent.children.filter(child=>child!==this); }
 }
 const {GraphView}=await import('../web/graph.js');

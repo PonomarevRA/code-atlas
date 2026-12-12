@@ -118,7 +118,7 @@ def test_invalid_source_reads_do_not_extend_lifetime(running_checkout, tmp_path)
     outside.write_text('def confidential(): pass\n')
     source.with_name('external.py').symlink_to(outside)
     source.with_name('alias.py').symlink_to(source)
-    source.with_name('large.py').write_bytes(b' ' * (checkout_file_search.MAX_SOURCE_BYTES + 1))
+    source.with_name('large.py').write_bytes(b' ' * (16 * 1024 * 1024 + 1))
     source.with_name('binary.py').write_bytes(b'\xff')
     source.with_name('README.md').write_text('Example')
     endpoint = f'/api/checkout-sessions/{sid}/file-search'
@@ -226,10 +226,21 @@ def test_building_graph_search_guides_mcp_to_file_or_status(running_checkout, bu
     assert {key: payload[key] for key in expected} == expected
     assert 'nodes' not in payload and 'total' not in payload
     assert payload['nextCalls'] == [
-        {'tool': 'get_checkout_map', 'arguments': {'sessionId': sid}},
+        {'tool': 'get_checkout_map', 'arguments': {'sessionId': sid, 'waitMs': 1000}},
         {'tool': 'search_checkout_file', 'arguments': {'sessionId': sid}, 'requires': ['path']},
     ]
     assert manager.status(sid)['expiresAt'] == expiry
+
+
+def test_unpinned_search_during_rebuild_waits_for_new_graph(running_checkout):
+    """A previous graph remains explicitly usable but cannot stand in for the pending one."""
+    client, manager, _, _, sid = running_checkout
+    entry = manager.entries[sid]
+    entry.store.projects[entry.project_id].update(snapshotId='f'*32, snapshotAvailable=True)
+    response = client.post(f'/api/checkout-sessions/{sid}/search', json={'query': 'new'})
+    assert response.status_code == 409
+    assert response.json()['previousSnapshotId'] == 'f'*32
+    assert response.json()['state'] == 'building'
 
 
 def test_pinned_and_unrelated_conflicts_do_not_become_building_status(running_checkout):

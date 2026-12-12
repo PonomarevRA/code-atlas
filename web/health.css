@@ -3,3 +3,6 @@
 .health-table td:first-child{max-width:320px;overflow-wrap:anywhere}
 
 #health-evidence { overflow-wrap: anywhere; }
+.health-boundaries { margin-block: 12px; overflow-wrap: anywhere; }
+.health-boundaries summary { cursor: pointer; font-weight: 600; padding-block: 8px; line-height: 1.5; }
+.health-boundaries ul { padding-inline-start: 24px; line-height: 1.5; }

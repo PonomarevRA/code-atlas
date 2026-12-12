@@ -1,0 +1,224 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "repo": "fastapi/fastapi",
+      "commit": "db70c3c1a3369c2a0ae26ceb92239abaf305e17b",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "fastapi/fastapi",
+      "paths": [
+        "docs_src/first_steps/tutorial001.py",
+        "docs_src/dependencies/tutorial001.py",
+        "docs_src/background_tasks/tutorial001.py",
+        "docs_src/dependencies/tutorial003.py"
+      ]
+    },
+    {
+      "repo": "redis/redis-py",
+      "commit": "01f8fd28a205d9430fbac772b39228435165a41f",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "redis/redis-py",
+      "paths": [
+        "redis/client.py",
+        "redis/asyncio/client.py"
+      ]
+    },
+    {
+      "repo": "pika/pika",
+      "commit": "e2ccddc409848ceae4e21aa84a58e1c41d7ac53c",
+      "license": "BSD-3-Clause",
+      "license_path": "LICENSE",
+      "family": "pika/pika",
+      "paths": [
+        "examples/blocking_consume.py",
+        "examples/asynchronous_consumer_example.py",
+        "examples/basic_publish.py",
+        "examples/consume.py"
+      ]
+    },
+    {
+      "repo": "minio/minio-py",
+      "commit": "5d3f09ccb5179b4102c00fe8bddb71564bb69e86",
+      "license": "Apache-2.0",
+      "license_path": "LICENSE",
+      "family": "minio/minio-py",
+      "paths": [
+        "examples/fput_object.py",
+        "examples/get_object.py",
+        "examples/put_object.py",
+        "examples/list_objects.py"
+      ]
+    },
+    {
+      "repo": "expressjs/express",
+      "commit": "43fca52d28a422c8be48fd489cbd4f2d6152bab6",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "expressjs/express",
+      "paths": [
+        "examples/hello-world/index.js",
+        "examples/web-service/index.js",
+        "examples/route-map/index.js",
+        "examples/error-pages/index.js"
+      ]
+    },
+    {
+      "repo": "tulios/kafkajs",
+      "commit": "55b0b416308b9e597a5a6b97b0a6fd6b846255dc",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "tulios/kafkajs",
+      "paths": [
+        "examples/consumer.js",
+        "examples/producer.js",
+        "examples/admin.js",
+        "examples/idempotentProducer.js"
+      ]
+    },
+    {
+      "repo": "boto/boto3",
+      "commit": "08134dd01748fca8856ba0e701b1614b75e4ac80",
+      "license": "Apache-2.0",
+      "license_path": "LICENSE",
+      "family": "boto/boto3",
+      "paths": [
+        "boto3/session.py",
+        "boto3/s3/transfer.py",
+        "boto3/resources/base.py",
+        "boto3/docs/utils.py"
+      ]
+    },
+    {
+      "repo": "encode/httpx",
+      "commit": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "license": "BSD-3-Clause",
+      "license_path": "LICENSE.md",
+      "family": "encode/httpx",
+      "paths": [
+        "httpx/_client.py",
+        "httpx/_config.py",
+        "httpx/_urls.py",
+        "httpx/_types.py"
+      ]
+    },
+    {
+      "repo": "psf/requests",
+      "commit": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
+      "license": "Apache-2.0",
+      "license_path": "LICENSE",
+      "family": "psf/requests",
+      "paths": [
+        "src/requests/api.py",
+        "src/requests/sessions.py",
+        "src/requests/structures.py",
+        "src/requests/status_codes.py"
+      ]
+    },
+    {
+      "repo": "pallets/click",
+      "commit": "656c391b60c93f2cb052967f7e9c66a8d678900d",
+      "license": "BSD-3-Clause",
+      "license_path": "LICENSE.txt",
+      "family": "pallets/click",
+      "paths": [
+        "src/click/core.py",
+        "src/click/parser.py",
+        "src/click/termui.py",
+        "src/click/types.py"
+      ]
+    },
+    {
+      "repo": "Textualize/rich",
+      "commit": "3a109ccdffe5b2d0e30684a304fbd388e99ce57b",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "Textualize/rich",
+      "paths": [
+        "rich/console.py",
+        "rich/color.py",
+        "rich/style.py",
+        "rich/text.py"
+      ]
+    },
+    {
+      "repo": "jmespath/jmespath.py",
+      "commit": "2812594e69d43098ef60f81f4efc404c071b0418",
+      "license": "MIT",
+      "license_path": "LICENSE.txt",
+      "family": "jmespath/jmespath.py",
+      "paths": [
+        "jmespath/parser.py",
+        "jmespath/lexer.py",
+        "jmespath/visitor.py",
+        "jmespath/functions.py"
+      ]
+    },
+    {
+      "repo": "pallets/flask",
+      "commit": "49943b5a94413a530761350f04e896f76e8d620e",
+      "license": "BSD-3-Clause",
+      "license_path": "LICENSE.txt",
+      "family": "pallets/flask",
+      "paths": [
+        "src/flask/app.py",
+        "src/flask/config.py",
+        "src/flask/blueprints.py",
+        "examples/tutorial/flaskr/__init__.py"
+      ]
+    },
+    {
+      "repo": "sqlalchemy/sqlalchemy",
+      "commit": "c3c8a1f40d787ae9e693de7130454f491589daf9",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "sqlalchemy/sqlalchemy",
+      "paths": [
+        "lib/sqlalchemy/engine/create.py",
+        "lib/sqlalchemy/sql/selectable.py",
+        "lib/sqlalchemy/pool/base.py",
+        "examples/asyncio/basic.py"
+      ]
+    },
+    {
+      "repo": "nodejs/undici",
+      "commit": "ddf6e3aa6df7130d62b451fa8ca5e127ad94f703",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "nodejs/undici",
+      "paths": [
+        "index.js",
+        "lib/api/api-request.js",
+        "lib/dispatcher/client.js",
+        "lib/core/connect.js"
+      ]
+    },
+    {
+      "repo": "redis/ioredis",
+      "commit": "9f9b93779d20fc49e02cb6fc2c6287a31138e1c9",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "redis/ioredis",
+      "paths": [
+        "lib/Redis.ts",
+        "lib/redis/event_handler.ts",
+        "lib/DataHandler.ts",
+        "lib/utils/index.ts"
+      ]
+    },
+    {
+      "repo": "aio-libs/aiokafka",
+      "commit": "7bd54ee1b56f66eaad9516114ffbb622ea13ada6",
+      "license": "Apache-2.0",
+      "license_path": "LICENSE",
+      "family": "aio-libs/aiokafka",
+      "paths": [
+        "examples/simple_consumer.py",
+        "examples/simple_producer.py",
+        "aiokafka/consumer/consumer.py",
+        "aiokafka/producer/producer.py"
+      ]
+    }
+  ]
+}

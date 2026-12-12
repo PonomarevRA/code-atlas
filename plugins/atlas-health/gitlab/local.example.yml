@@ -1,0 +1,15 @@
+# Copy gitlab/templates/atlas-health.yml to .gitlab/atlas-health.yml first.
+# Merge this entry into the root .gitlab-ci.yml and replace the Atlas SHA.
+include:
+  - local: '/.gitlab/atlas-health.yml'
+    inputs:
+      stage: test
+      atlas-sha: 'REPLACE_WITH_ATLAS_COMMIT_SHA'
+      min-score-drop: '5'
+
+# If the root pipeline does not yet support MRs, merge the following conditions
+# into its workflow rules. Do not replace rules needed by other jobs.
+# workflow:
+#   rules:
+#     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+#     - if: '$CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

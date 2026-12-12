@@ -6,9 +6,15 @@ from fastapi import FastAPI, Path
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from .api_models import NodeSearchInput
 from .checkout_file_search import search_checkout_file
+from .checkout_health_page import compact_checkout_health
+from .checkout_node_pages import CURSOR_PATTERN, DescriptionCursorError, checkout_description_page
 from .checkout_maps import CheckoutMapError, CheckoutMaps
-from .checkout_maps.errors import CheckoutMapBuilding
+from .checkout_maps.errors import CheckoutCapacity, CheckoutMapBuilding
+from .checkout_maps.orientation import BriefQuery, TestsQuery, checkout_brief, checkout_tests
+from . import early_declarations
+from .build_progress import progress_for
 from .code_health_comparison import compare_assessments
 from .code_health_models import HealthQuery, HealthPlanQuery, HealthCompareQuery
 from .code_health_planning import plan_changes
@@ -16,6 +22,7 @@ from .execution_path import ExecutionPathError
 from .mcp_response_budget import json_bytes
 from .node_description import build_node_description
 from .store import StoreError
+from .architecture_overview import ArchitectureOverviewInput, build_overview, overview_page
 from .worktree_overlays import WorktreeOverlays
 
 
@@ -65,12 +72,9 @@ class CheckoutEnsureInput(BaseModel):
     overlayBase: bool = Field(default=False, strict=True)
 
 
-class CheckoutSearchInput(BaseModel):
+class CheckoutSearchInput(NodeSearchInput):
     """Search the current private snapshot or enforce an exact expected revision."""
-    model_config = ConfigDict(extra='forbid')
-    query: str = Field(default='', max_length=500)
-    snapshotId: str | None = Field(default=None, min_length=1, max_length=128)
-    limit: int = Field(default=40, ge=1, le=120, strict=True)
+    compact: bool = Field(default=False, strict=True)
 
 
 class CheckoutFileSearchInput(BaseModel):
@@ -104,22 +108,33 @@ class WorktreeSearchInput(BaseModel):
     overlayRevision: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
 
 
-def _bounded(session_id, result):
+class CheckoutDescriptionInput(CheckoutNodeInput):
+    """Keep an opaque continuation on the same private node and snapshot."""
+    cursor: str | None = Field(default=None, pattern=CURSOR_PATTERN)
+    limit: int = Field(default=12, ge=1, le=40, strict=True)
+
+
+def _bounded(session_id, result, *, on_overflow=None):
     """
     Attach explicit session identity before a read can renew its lifetime.
 
     Args:
         session_id: Selected opaque temporary session, never a filesystem path.
         result: JSON facts produced by existing Atlas readers in that private store.
+        on_overflow: Optional projection for an oversized response including its session fields.
     Returns:
         Response retaining original project/snapshot identities and temporary scope.
     Raises:
         StoreError: More than 64000 encoded bytes; callers must narrow their scope.
     """
     response = {'checkoutSessionId': session_id, 'temporary': True, **result}
-    if json_bytes(response) > MAX_RESPONSE_BYTES:
-        raise StoreError('Temporary-map response is too large; narrow the query or file scope.', 413)
-    return response
+    if json_bytes(response) <= MAX_RESPONSE_BYTES:
+        return response
+    if on_overflow:
+        compact = on_overflow(response, budget=MAX_RESPONSE_BYTES)
+        if compact is not None and json_bytes(compact) <= MAX_RESPONSE_BYTES:
+            return compact
+    raise StoreError('Temporary-map response is too large; narrow the query or file scope.', 413)
 
 
 def register_checkout_routes(app: FastAPI, sessions) -> None:
@@ -136,6 +151,11 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
     async def checkout_error(request, error):
         """Expose the controlled checkout failure without a traceback."""
         payload = {'error': str(error), 'code': error.code}
+        if isinstance(error, CheckoutCapacity):
+            payload.update(error.details)
+            seconds = error.details['retryAfterMs'] // 1000
+            headers = {'Retry-After': str(seconds)} if seconds else {}
+            return JSONResponse(payload, status_code=error.status, headers=headers)
         if isinstance(error, CheckoutMapBuilding):
             payload.update(error.details)
             return JSONResponse(payload, status_code=error.status, headers={'Retry-After': '1'})
@@ -191,18 +211,39 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
 
     @app.post('/api/checkout-sessions/{session_id}/search')
     def search(session_id: SessionId, body: CheckoutSearchInput):
-        """Search one actual Atlas snapshot; only a successfully bounded read renews TTL."""
+        """Pinned reads always use the snapshot. Unpinned builds may expose provisional declarations."""
         with sessions.access(session_id) as entry:
+            if body.explore:
+                from .map_explore import explore
+                result = explore(entry.store, entry.project_id, body.snapshotId, body.query, limit=body.limit,
+                                 code_project_id=body.codeProjectId, file=body.file)
+                return _bounded(session_id, result)
             if body.snapshotId is None:
+                preview = early_declarations.search(entry.store, entry.project_id, body.query, body.limit,
+                                                    session_id=session_id)
+                if preview is not None:
+                    progress = progress_for(entry.store, {'id': preview['jobId']})
+                    if progress:
+                        preview['buildProgress'] = progress
+                    return _bounded(session_id, preview)
                 state = entry.store.list_projects()
                 project = next(row for row in state['projects'] if row['id'] == entry.project_id)
                 job = state.get('activeJob')
-                if (job and not project.get('snapshotId')
-                        and project['status'] in {'queued', 'running'}):
-                    raise CheckoutMapBuilding(session_id, entry.project_id, project['status'], job['id'])
+                if job and project['status'] in {'queued', 'running'}:
+                    pending = CheckoutMapBuilding(session_id, entry.project_id, project['status'], job['id'])
+                    if project.get('snapshotAvailable'):
+                        pending.details['previousSnapshotId'] = project['snapshotId']
+                    progress = progress_for(entry.store, job)
+                    if progress:
+                        pending.details['buildProgress'] = progress
+                    raise pending
             result = entry.store.search_project_nodes(entry.project_id, body.snapshotId,
-                                                      body.query, body.limit, None)
+                                                      body.query, body.limit, None, body.compact)
             entry.store.assert_snapshot(entry.project_id, result['snapshotId'])
+            if body.compact:
+                # Trim previews before applying the HTTP byte cap, just as MCP requests.
+                from .checkout_compact import compact_checkout_search
+                result = compact_checkout_search(result)
             return _bounded(session_id, result)
 
     @app.post('/api/checkout-sessions/{session_id}/file-search')
@@ -211,8 +252,20 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
         with sessions.access(session_id) as entry:
             return _bounded(session_id, search_checkout_file(entry, body.path, body.query, body.limit))
 
+    @app.post('/api/checkout-sessions/{session_id}/brief')
+    def brief(session_id: SessionId, body: BriefQuery):
+        """Keep project orientation and optional handoff verification under one private lease."""
+        with sessions.access(session_id) as entry:
+            return _bounded(session_id, checkout_brief(entry, body))
+
+    @app.post('/api/checkout-sessions/{session_id}/test-coverage')
+    def coverage(session_id: SessionId, body: TestsQuery):
+        """Page static test evidence without ever opening the permanent map."""
+        with sessions.access(session_id) as entry:
+            return _bounded(session_id, checkout_tests(entry, body))
+
     @app.post('/api/checkout-sessions/{session_id}/describe')
-    def describe(session_id: SessionId, body: CheckoutNodeInput):
+    def describe(session_id: SessionId, body: CheckoutDescriptionInput):
         """Reuse Atlas node/source evidence and preserve stale-snapshot failures."""
         with sessions.access(session_id) as entry:
             def read_description(root, graph):
@@ -224,18 +277,47 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
                                                              read_description)
             except ExecutionPathError as error:
                 raise StoreError(str(error), error.status) from error
-            return _bounded(session_id, result)
+            try:
+                return checkout_description_page(result, session_id, body.snapshotId, body.nodeId,
+                                                 body.cursor, body.limit)
+            except DescriptionCursorError as error:
+                raise StoreError(str(error), 409) from error
 
     @app.post('/api/checkout-sessions/{session_id}/health')
     def health(session_id: SessionId, body: HealthQuery, summaryOnly: bool = False):
-        """Capture actual health in the private store; working-tree mode reads but never writes checkout."""
+        """
+        Store the full private assessment before projecting a summary or limiting response size.
+
+        Args:
+            session_id: Temporary map owning the assessment and its snapshot.
+            body: Source selection and analysis limits for this read.
+            summaryOnly: Omit method rows without narrowing the assessment.
+        Returns:
+            Measured facts with responseTruncated set when delivery omits details.
+        """
         with sessions.access(session_id) as entry:
             result = entry.health.assess(entry.project_id, body)
             entry.store.assert_snapshot(entry.project_id, result['snapshotId'])
             if summaryOnly:
                 result = {key: value for key, value in result.items() if key != 'nodes'}
                 result['responseMode'] = 'summary'
-            return _bounded(session_id, result)
+            return _bounded(session_id, result, on_overflow=compact_checkout_health)
+
+    @app.post('/api/checkout-sessions/{session_id}/architecture')
+    def architecture(session_id: SessionId, body: ArchitectureOverviewInput):
+        """Pin this private store while reading the common architecture; no permanent scope leaks."""
+        if body.relatedProjectIds:
+            raise StoreError('Private architecture cannot select permanent related repositories.', 422)
+        with sessions.access(session_id) as entry:
+            snapshots = entry.store.federation_snapshots(entry.project_id, body.snapshotId, [], architecture_only=True)
+            try:
+                view = build_overview(snapshots, body.snapshotId, body.visitedNodeIds,
+                                      entry.project_id, body.discovery, code_offset=body.codeOffset,
+                                      expected_code_revision=body.expectedCodeRevision)
+            except ExecutionPathError as error:
+                raise StoreError(str(error), error.status) from error
+            entry.store.assert_snapshot(entry.project_id, body.snapshotId)
+            return _bounded(session_id, overview_page(view, body))
 
     @app.post('/api/checkout-sessions/{session_id}/plan')
     def plan(session_id: SessionId, body: HealthPlanQuery):

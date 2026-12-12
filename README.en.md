@@ -10,6 +10,9 @@ Atlas helps you understand an unfamiliar project: locate an operation's entrypoi
 
 [Install](docs/install.en.md) · [Install with an agent](INSTALL_AGENT.md#english) · [Use the map](#using-atlas) · [Architecture](#how-it-works) · [Documentation](#documentation)
 
+For unfamiliar code, use the [isolated launcher](docs/analysis-sandbox.md#english).
+macOS can run it without Docker. Regular application maps run with your user permissions.
+
 ## What you can do
 
 | Task | Atlas capability |
@@ -114,7 +117,7 @@ Additional semantic engines are optional. Distinguish local discovery, compatibi
 
 [Mods and independent Graphify](docs/mods-and-graphify.md) · [Semantic search](docs/semantic-search.md) · [LangGraph workflows](docs/mods-langgraph.md) · [Code health](docs/code-health.md).
 
-[Atlas Health for GitLab and GitHub](plugins/atlas-health/README.en.md) reports metrics and line findings for changed code without blocking merges.
+[Atlas Health in CI](plugins/atlas-health/README.en.md) compares readability and documentation scores for edited methods and flags lines for review. The check is advisory. [GitHub Actions](plugins/atlas-health/github/atlas-health.example.yml) · [GitLab CI](plugins/atlas-health/gitlab/local.example.yml)
 
 ## How it works
 

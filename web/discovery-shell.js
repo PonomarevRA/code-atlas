@@ -7,7 +7,7 @@ export class DiscoveryShell {
     this.onLayout = onLayout;
     this.document = root.ownerDocument || globalThis.document;
     this.fields = {};
-    for (const [mode, id] of [['code', 'navigation-search'], ['meaning', 'semantic-query'], ['entries', 'ingress-catalog-search']]) {
+    for (const [mode, id] of [['code', 'navigation-search'], ['similar', 'similar-query'], ['meaning', 'semantic-query'], ['entries', 'ingress-catalog-search']]) {
       const field = this.document?.getElementById?.(id);
       if (!field) continue;
       this.fields[mode] = field;

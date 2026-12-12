@@ -338,7 +338,14 @@ class DataMapStore:
             return deepcopy(self.jobs[job_id])
 
     def _build(self, job_id):
-        """Собирает staging и атомарно переключает каталог лишь после всех проверок."""
+        """
+        Импортирует захваченные CSV/JSON/XML/Gherkin и публикует только проверенный снимок.
+
+        Args:
+            job_id: Уже зарегистрированное задание с собственным событием отмены.
+        Returns:
+            None. Прогресс и итог записываются в задание; ошибка сохраняет прежний снимок.
+        """
         with self.lock:
             job = self.jobs[job_id]
             item = deepcopy(self._map(job["mapId"]))
@@ -355,6 +362,7 @@ class DataMapStore:
         try:
             from .data_csv import import_csv
             from .data_json import import_json
+            from .data_xml import import_xml
             from .data_gherkin import import_gherkin
             staging = self._path("maps", "data-maps", self._identifier(item["id"]), ".staging-" + job_id)
             staging.mkdir(parents=True)
@@ -368,6 +376,8 @@ class DataMapStore:
                 progress(file=file["path"], phase="parse")
                 if path.suffix == ".csv":
                     import_csv(path, file, writer, item["options"])
+                elif path.suffix == ".xml":
+                    import_xml(path, file, writer)
                 elif path.suffix == ".feature":
                     nodes = import_gherkin(path, file, writer)
                     gherkin_bytes += len(encode(nodes).encode())

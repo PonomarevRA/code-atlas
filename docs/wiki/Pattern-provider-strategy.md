@@ -6,7 +6,7 @@ ID: `provider-strategy` · версия: `1.0.0` · статус карточк�
 
 Content hash: `861bc7f3c469827c06c71209e3b2f4f64bfc49d9dc1c3e547bd3f9584c5ba01c`.
 
-Catalog version: `3b1765c0fa5449368237cddb8631362e34807809260037307e3e8e95780f3fa5`.
+Catalog version: `ac84f68dfc9445b120b23c40baded78bb6b7137916a0766f5afb2cf82aca9223`.
 
 Квалификация применения в проекте: **not-assessed**. Чтение карточки не подтверждает внедрение.
 

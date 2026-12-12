@@ -9,6 +9,7 @@ from .reference_documents import MAX_DOCUMENT_CHARS
 
 REFERENCE_TOOLS = ["list_language_references", "search_language_reference", "get_language_reference"]
 MCP_BUDGET = 64000
+CATALOG_PAGE_SIZE = 40
 
 
 def compact_pack(pack: dict) -> dict:
@@ -28,16 +29,19 @@ def register_reference_tools(server, request):
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def list_language_references(
         offset: Annotated[int, Field(strict=True, ge=0, le=1024)] = 0,
-        limit: Annotated[int, Field(strict=True, ge=1, le=40)] = 40,
+        limit: Annotated[int, Field(strict=True, ge=1)] = CATALOG_PAGE_SIZE,
     ) -> dict:
         """List installed language/library documentation editions, import dates and index coverage.
 
         Shared across projects. Choose the matching language/runtime version before lookup.
+        A positive limit is an upper bound. Pages contain at most 40 packs and may
+        be shorter for large entries. Pass nextOffset as offset until it is null.
         Missing corpora are added manually in Atlas; this tool never downloads documents.
         """
         result = await request("GET", "/api/language-references")
         total = len(result["packs"])
-        result["packs"] = [compact_pack(pack) for pack in result["packs"][offset:offset + limit]]
+        end = offset + min(limit, CATALOG_PAGE_SIZE)
+        result["packs"] = [compact_pack(pack) for pack in result["packs"][offset:end]]
         result.update(totalPacks=total, offset=offset, truncated=offset + len(result["packs"]) < total)
         while result["packs"] and payload_size(result) > MCP_BUDGET - 100:
             result["packs"].pop()

@@ -6,7 +6,8 @@ from pathlib import Path, PurePosixPath
 
 from .data_models import DataError, MAX_INPUT_BYTES, require
 
-EXTENSIONS = {".csv", ".json", ".jsonl", ".ndjson", ".feature"}
+EXTENSIONS = {".csv", ".json", ".jsonl", ".ndjson", ".xml", ".feature"}
+COPY_BUFFER_BYTES = 65536
 SKIP_DIRECTORIES = {".git", ".venv", "venv", "node_modules", "bin", "obj", "__pycache__", ".code-atlas", "dist", "build"}
 
 
@@ -34,7 +35,7 @@ def source_path(root: Path, relative: str) -> Path:
         path = path / part
         require(not path.is_symlink(), "INVALID_PATH", "Символические ссылки не импортируются.")
     require(path.is_file() and path.resolve().is_relative_to(root), "SOURCE_MISSING", "Выбранный файл отсутствует или вышел за корень.", 409)
-    require(path.suffix.lower() in EXTENSIONS, "INVALID_FORMAT", "Поддерживаются CSV, JSON/JSONL и Gherkin .feature.")
+    require(path.suffix.lower() in EXTENSIONS, "INVALID_FORMAT", "Поддерживаются CSV, JSON/JSONL, XML и Gherkin .feature.")
     return path
 
 
@@ -75,28 +76,64 @@ def fingerprint(path: Path) -> list[int]:
 
 
 def digest(path: Path, cancelled=lambda: False) -> str:
-    """Хеширует потоково; отмена не требует дочитывания гигабайтного файла."""
+    """
+    Хеширует исходные байты одним буфером; отмена проверяется перед каждым блоком.
+
+    Args:
+        path: Выбранный обычный файл, проверенный владельцем импорта.
+        cancelled: Функция отмены; по умолчанию чтение продолжается до EOF.
+    Returns:
+        SHA-256 исходных байтов без перекодирования.
+    Raises:
+        DataError: Импорт отменён между блоками.
+        OSError: Исходный файл невозможно прочитать.
+    """
     result = sha256()
+    buffer = bytearray(COPY_BUFFER_BYTES)
+    view = memoryview(buffer)
     with path.open("rb") as stream:
-        while block := stream.read(1024 * 1024):
+        while True:
             require(not cancelled(), "CANCELLED", "Импорт отменён.", 409)
-            result.update(block)
+            count = stream.readinto(buffer)
+            if not count:
+                break
+            result.update(view[:count])
     return result.hexdigest()
 
 
 def capture(root: Path, files: list[str], target: Path, progress, cancelled) -> list[dict]:
-    """Копирует снимок с хешем и повторной проверкой источника до публикации."""
+    """
+    Копирует явно выбранные файлы блоками с повторной проверкой перед публикацией.
+
+    Args:
+        root: Канонический корень разрешённых источников.
+        files: Относительные пути без символических ссылок.
+        target: Новый приватный каталог captured-файлов.
+        progress: Обработчик небольших счётчиков прогресса; исходники не передаются.
+        cancelled: Проверка отмены перед каждым блоком.
+    Returns:
+        Идентичность, размер и путь копии каждого файла; один буфер используется для всех файлов.
+    Raises:
+        DataError: Небезопасный путь, отмена, превышение 1 ГБ или изменение исходника.
+        OSError: Ошибка создания копии или чтения исходника.
+    """
     paths = [source_path(root, name) for name in files]
     require(sum(path.stat().st_size for path in paths) <= MAX_INPUT_BYTES, "INPUT_LIMIT", "Суммарный вход превышает 1 ГБ.")
     results, total = [], 0
+    buffer = bytearray(COPY_BUFFER_BYTES)
+    view = memoryview(buffer)
     target.mkdir(parents=True, exist_ok=True)
     for number, (relative, path) in enumerate(zip(files, paths)):
         before, checksum = fingerprint(path), sha256()
         destination = target / f"{number}{path.suffix.lower()}"
         with path.open("rb") as incoming, destination.open("xb") as outgoing:
-            while block := incoming.read(1024 * 1024):
+            while True:
                 require(not cancelled(), "CANCELLED", "Импорт отменён.", 409)
-                total += len(block)
+                count = incoming.readinto(buffer)
+                if not count:
+                    break
+                block = view[:count]
+                total += count
                 require(total <= MAX_INPUT_BYTES, "INPUT_LIMIT", "Файлы выросли сверх общего лимита 1 ГБ.")
                 outgoing.write(block)
                 checksum.update(block)

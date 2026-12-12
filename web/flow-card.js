@@ -36,7 +36,8 @@ export function appendFlowCard(group, { width, height, left = -width / 2, top = 
   title, context = '', note = '', semantic, palette, color, counts = { incoming: 0, outgoing: 0 },
   showSemantics = true, showCounts = true, contextLines = 1, contextIsCode = false, footerHeight = 0, documentation = null,
   bodyClass = '', portClass = '', roleClass = '', noteClass = '', inPort = true, outPort = true, complexity = null, health = null,
-  titleFontSize = null, titleColumns = null, titleLines = 2, titleLineHeight = 17, headerHeight = FLOW_CARD.header, contextY = null, noteY = null, contextFontSize = null }) {
+  titleFontSize = null, titleColumns = null, titleLines = 2, titleLineHeight = 17, titleY = 18, headerHeight = FLOW_CARD.header,
+  contextY = null, noteY = null, contextFontSize = null, contextLineHeight = 17, noteFontSize = null }) {
   group.setAttribute('data-card-design', 'flow');
   group.classList.toggle('atlas-flow-card', true);
   const contentHeight = height - footerHeight;
@@ -58,13 +59,13 @@ export function appendFlowCard(group, { width, height, left = -width / 2, top = 
   const titleInset = complexity ? 44 : 12;
   const titleLimit = titleColumns ?? Math.max(5, Math.floor((width - titleInset - 12) / (titleFontSize ? titleFontSize * .62 : 9.4)));
   for (const [line, text] of wrapDiagramText(label, titleLimit, titleLines).lines.entries()) {
-    appendCodeText(group, { x: left + titleInset, y: top + 18 + line * titleLineHeight, class: 'flow-card-name',
+    appendCodeText(group, { x: left + titleInset, y: top + titleY + line * titleLineHeight, class: 'flow-card-name',
       ...(titleFontSize ? { style: `font-size:${titleFontSize}px` } : {}) }, text);
   }
   appendComplexityBadge(group, complexity, left + 24, top + 20, health);
-  const contextLimit = Math.max(5, Math.floor((width - 24) / 6.7));
+  const contextLimit = Math.max(5, Math.floor((width - 24) / (contextFontSize ? contextFontSize * .56 : 6.7)));
   for (const [line, text] of wrapDiagramText(context, contextLimit, contextLines).lines.entries()) {
-    const attributes = { x: left + 12, y: top + (contextY ?? bodyHeight / 2 + 7) + line * 17, class: 'flow-card-context',
+    const attributes = { x: left + 12, y: top + (contextY ?? bodyHeight / 2 + 7) + line * contextLineHeight, class: 'flow-card-context',
       ...(contextFontSize ? { style: `font-size:${contextFontSize}px` } : {}) };
     if (contextIsCode) appendCodeText(group, attributes, text);
     else group.append(svg('text', attributes, text));
@@ -83,6 +84,7 @@ export function appendFlowCard(group, { width, height, left = -width / 2, top = 
     group.append(description);
   }
   group.append(svg('text', { x: centerX, y: top + (noteY ?? contentHeight - 7),
-    'text-anchor': 'middle', class: `flow-card-note ${noteClass}`.trim() }, short(note, Math.max(5, Math.floor((width - 24) / 6)))));
+    'text-anchor': 'middle', class: `flow-card-note ${noteClass}`.trim(),
+    ...(noteFontSize ? { style: `font-size:${noteFontSize}px` } : {}) }, short(note, Math.max(5, Math.floor((width - 24) / (noteFontSize ? noteFontSize * .56 : 6))))));
   applyModTheme(group);
 }

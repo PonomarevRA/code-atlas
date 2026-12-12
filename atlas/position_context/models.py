@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 VERSION = 'atlas-position-dependencies/v1'
+PositionView = Literal['full', 'compact']
 
 
 class PositionContextError(ValueError):
@@ -26,3 +27,4 @@ class PositionContextInput(BaseModel):
     maxNodes: int = Field(default=60, strict=True, ge=1, le=120)
     maxEdges: int = Field(default=120, strict=True, ge=1, le=240)
     expectedSourceHash: str | None = Field(default=None, pattern=r'^[a-fA-F0-9]{64}$')
+    view: PositionView = 'full'

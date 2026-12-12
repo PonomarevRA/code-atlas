@@ -252,6 +252,30 @@ def test_actual_mcp_reference_tools_are_english_and_read_only(monkeypatch):
     assert len(calls) == 3
 
 
+def test_catalog_large_limit_uses_bounded_continuation():
+    """A gateway client's limit=100 still respects the server page size and cursor."""
+    from mcp.server.fastmcp import FastMCP
+    from atlas.reference_mcp import register_reference_tools
+
+    async def request(method, path):
+        assert (method, path) == ("GET", "/api/language-references")
+        return {"packs": [{"id": str(i)} for i in range(45)]}
+
+    async def scenario():
+        mcp = FastMCP("reference-pagination")
+        register_reference_tools(mcp, request)
+        ids = []
+        for offset, following in [(0, 40), (40, None)]:
+            result = await mcp.call_tool("list_language_references", {"limit": 100, "offset": offset})
+            page = result[1] if isinstance(result, tuple) else json.loads(result[0].text)
+            assert page["nextOffset"] == following
+            assert page["truncated"] == (following is not None)
+            ids.extend(pack["id"] for pack in page["packs"])
+        assert ids == [str(i) for i in range(45)]
+
+    asyncio.run(scenario())
+
+
 def test_mcp_utf8_budget_preserves_catalog_cursor_and_document_tail():
     """Много редакций и Unicode читаются продолжением, без потери хвоста документа."""
     from mcp.server.fastmcp import FastMCP

@@ -322,6 +322,7 @@ function activityFixture({ mobile = false, saved = null } = {}) {
   }
   for (const [id, side] of [['repository','left'],['search','left'],['map','left'],['details','right'],['health','right'],['tools','right']]) {
     const element = document.createElement('section'), button = document.createElement('button');
+    button.setAttribute('data-activity', id);
     const heading = document.createElement('h2'); heading.id = `heading-${id}`; element.append(heading);
     element.setAttribute('aria-labelledby', heading.id);
     element.setAttribute('id', `activity-${id}`); (side === 'left' ? root : rightRoot).append(button); panels[side].append(element);
@@ -518,7 +519,9 @@ function verifyActualMarkup(tree) {
   const railActions = layout.rail.querySelector('.activity-rail-actions');
   assert.ok(railActions.contains(find('workspace-menu')), 'map commands survive removal of the web window toolbar');
   assert.ok(railActions.contains(document.querySelector('.workspace-pages')), 'Atlas navigation stays independent of native capability');
-  assert.equal(layout.rail.children.length, 4); assert.equal(layout.rightRail.children.length, 3);
+  assert.equal(layout.rail.children.length, 6); assert.equal(layout.rightRail.children.length, 3);
+  assert.equal(layout.extensionSlots.coreButton.hidden, true, 'extension return action starts hidden');
+  assert.equal(layout.extensionSlots.rail.hidden, true, 'extension rail starts hidden');
   for (const block of Object.values(layout.blocks)) {
     assert.equal(block.element.parentElement, find(`workspace-${block.side}`));
     const region = block.side === 'left' ? layout.rail : layout.rightRail;

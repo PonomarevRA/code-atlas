@@ -22,7 +22,7 @@ def build_worker(dotnet: Path, sdk: Path, output: Path) -> Path:
                '/target:exe', '/nullable:enable', '/langversion:latest', '/deterministic+',
                '/main:Bootstrap', '/out:' + str(target)]
     command.extend('/reference:' + str(path) for path in references)
-    command.extend([str(sources / 'Bootstrap.cs'), str(sources / 'Worker.cs')])
+    command.extend(str(sources / name) for name in ('Bootstrap.cs', 'Worker.cs', 'BulkWorker.cs', 'BulkSyntax.cs'))
     subprocess.run(command, check=True, timeout=60, cwd=output)
     target.with_suffix('.runtimeconfig.json').write_text(json.dumps({'runtimeOptions': {
         'tfm': 'net8.0', 'rollForward': 'LatestMajor',

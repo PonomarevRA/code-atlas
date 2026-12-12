@@ -1,7 +1,6 @@
 """Whitelisted logical configuration names, without passwords, URI paths or connection strings."""
-import json
 import re
-from ..system_configuration import configured_systems, _key_lines
+from ..system_configuration import configured_systems, _key_lines, json_configuration
 
 
 def safe_name(value):
@@ -11,11 +10,7 @@ def safe_name(value):
 
 def configuration(source):
     """Read JSON variants without selecting an active environment or exposing credential values."""
-    # appsettings supports JSON comments/trailing commas. Preserve strings and line numbers.
-    tokens = r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?\*/'
-    cleaned = re.sub(tokens, lambda m: m[0] if m[0].startswith('"') else ''.join('\n' if c == '\n' else ' ' for c in m[0]), source['text'])
-    cleaned = re.sub(r'"(?:\\.|[^"\\])*"|,(?=\s*[}\]])', lambda m: ' ' if m[0] == ',' else m[0], cleaned)
-    document = json.loads(cleaned)
+    document, cleaned = json_configuration(source['text'])
     lines = _key_lines(cleaned)
     result = []
     for system in configured_systems(document, cleaned):

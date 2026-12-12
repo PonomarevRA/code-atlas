@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "repo": "fastapi/fastapi",
+      "commit": "db70c3c1a3369c2a0ae26ceb92239abaf305e17b",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "fastapi/fastapi",
+      "paths": [
+        "docs_src/first_steps/tutorial001.py",
+        "docs_src/dependencies/tutorial001.py"
+      ]
+    },
+    {
+      "repo": "redis/redis-py",
+      "commit": "01f8fd28a205d9430fbac772b39228435165a41f",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "redis/redis-py",
+      "paths": [
+        "redis/client.py",
+        "redis/asyncio/client.py"
+      ]
+    },
+    {
+      "repo": "pika/pika",
+      "commit": "e2ccddc409848ceae4e21aa84a58e1c41d7ac53c",
+      "license": "BSD-3-Clause",
+      "license_path": "LICENSE",
+      "family": "pika/pika",
+      "paths": [
+        "examples/blocking_consume.py",
+        "examples/asynchronous_consumer_example.py"
+      ]
+    },
+    {
+      "repo": "minio/minio-py",
+      "commit": "5d3f09ccb5179b4102c00fe8bddb71564bb69e86",
+      "license": "Apache-2.0",
+      "license_path": "LICENSE",
+      "family": "minio/minio-py",
+      "paths": [
+        "examples/fput_object.py",
+        "examples/get_object.py"
+      ]
+    },
+    {
+      "repo": "expressjs/express",
+      "commit": "43fca52d28a422c8be48fd489cbd4f2d6152bab6",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "expressjs/express",
+      "paths": [
+        "examples/hello-world/index.js",
+        "examples/web-service/index.js"
+      ]
+    },
+    {
+      "repo": "tulios/kafkajs",
+      "commit": "55b0b416308b9e597a5a6b97b0a6fd6b846255dc",
+      "license": "MIT",
+      "license_path": "LICENSE",
+      "family": "tulios/kafkajs",
+      "paths": [
+        "examples/consumer.js",
+        "examples/producer.js"
+      ]
+    },
+    {
+      "repo": "boto/boto3",
+      "commit": "08134dd01748fca8856ba0e701b1614b75e4ac80",
+      "license": "Apache-2.0",
+      "license_path": "LICENSE",
+      "family": "boto/boto3",
+      "paths": [
+        "boto3/session.py",
+        "boto3/s3/transfer.py",
+        "boto3/resources/base.py",
+        "boto3/docs/utils.py"
+      ]
+    }
+  ]
+}

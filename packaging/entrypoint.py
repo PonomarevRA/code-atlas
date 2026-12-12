@@ -29,7 +29,7 @@ def main() -> None:
     configure_windowed_streams()
     if len(sys.argv) > 2 and sys.argv[1] == "-m":
         module = sys.argv[2]
-        if module not in {"atlas.offline_runner", "atlas.agent_mcp", "atlas.mod_worker", "atlas.architecture_cli"}:
+        if module not in {"atlas.offline_runner", "atlas.agent_mcp", "atlas.mod_worker", "atlas.architecture_cli", "atlas.sandbox_launcher", "atlas.sandbox_worker"}:
             raise SystemExit("Этот standalone runtime запускает только внутренние модули Atlas.")
         sys.argv = [module, *sys.argv[3:]]
         runpy.run_module(module, run_name="__main__", alter_sys=True)

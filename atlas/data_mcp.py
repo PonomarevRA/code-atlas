@@ -56,7 +56,15 @@ def register_data_tools(server, request, selected_project, project_id=None, map_
 
     @server.tool(annotations=read)
     async def discover_data_files(projectId: str | None = None, root: str | None = None) -> dict:
-        """Найти CSV/JSON/JSONL/.feature по именам. Содержимое не читается, карта не строится."""
+        """
+        Найти CSV/JSON/JSONL/XML/.feature по именам без чтения содержимого и построения.
+
+        Args:
+            projectId: Выбранный проект; root в этом режиме не передаётся.
+            root: Явно выбранный самостоятельный каталог, если проект не задан.
+        Returns:
+            Ограниченный список путей, форматов и размеров; импорт требует отдельного запроса.
+        """
         if map_id:
             raise ValueError("Подключение фиксированной карты не обнаруживает другие источники.")
         if project_id or projectId:

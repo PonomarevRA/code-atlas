@@ -20,6 +20,8 @@ def probe():
 
 def column(text, row, utf16_column):
     """Convert a UTF-16 endpoint to Python codepoints without rounding split surrogate pairs."""
+    if type(row) is not int or type(utf16_column) is not int or row < 0 or utf16_column < 0:
+        raise ValueError('invalid-query-coordinate')
     lines = text.split('\n')
     if not 0 <= row < len(lines):
         raise ValueError('query-row-outside-source')

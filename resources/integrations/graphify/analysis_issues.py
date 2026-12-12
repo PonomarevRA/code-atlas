@@ -1,12 +1,13 @@
 """Safe per-file failure records shared by both standalone extraction runtimes."""
 
 from hashlib import sha256
-import json
-from pathlib import PurePosixPath
+import runpy
+from pathlib import Path, PurePosixPath
 
 POLICY_VERSION = 'atlas-file-isolation-v1'
 MAX_ISSUES = 256
 DATA_VALIDATION_BYTES = 8 * 1024 * 1024
+_PROBE_DATA = runpy.run_path(str(Path(__file__).with_name('json_data_probe.py')))['probe_data']
 # Conservative filename exclusions follow the pinned Graphify 0.9.85 config policy.
 CONFIG_JSON_NAMES = {'package.json', 'tsconfig.json', 'jsconfig.json', 'composer.json',
     'deno.json', 'bower.json', 'manifest.json', 'app.json', 'now.json', 'vercel.json',
@@ -43,20 +44,17 @@ def file_issue(path, root, result):
     if path.suffix.lower() == '.json' and error == 'json file too large to index':
         issue.update(code='JSON_CODE_INDEX_LIMIT', message='JSON превышает лимит кодового индексатора; доступен отдельный анализ данных.')
         issue['alternative'] = {'kind': 'data-map', 'file': relative, 'status': 'not-built'}
-        # This narrow classification mirrors Graphify's intentional data-array skip.
-        # A byte cap bounds input, not json.loads CPU or expanded Python memory.
+        # Known artifact arrays and explicit journal envelopes are data; unknown
+        # objects and configuration files retain the failed-code diagnostic.
+        # The event probe validates the whole bounded input without retaining its tree.
         parts = PurePosixPath(relative).parts
-        generated = ('docs' in parts and 'reports' in parts) or bool(set(parts) & {'benchmark-results', 'test-results', 'artifacts'})
+        generated = ('docs' in parts and 'reports' in parts) or bool(set(parts) & {'benchmark-results', 'test-results', 'artifacts', 'playtests'})
         config = path.name.lower() in CONFIG_JSON_NAMES or path.name.lower().endswith(
             ('.config.json', '.schema.json', '.eslintrc.json', '.prettierrc.json',
              '.babelrc.json', 'tsconfig.json', 'jsconfig.json')) or path.name.lower().startswith('appsettings.')
         if generated and not config and path.stat().st_size <= DATA_VALIDATION_BYTES:
-            try:
-                with path.open('rb') as stream:
-                    content = stream.read(DATA_VALIDATION_BYTES + 1)
-                if len(content) <= DATA_VALIDATION_BYTES and isinstance(json.loads(content), list):
-                    issue['excludedData'] = True
-                    issue['sourceHash'] = sha256(content).hexdigest()
-            except (OSError, ValueError, UnicodeError, RecursionError):
-                pass
+            source_hash = _PROBE_DATA(path, DATA_VALIDATION_BYTES, allow_report='playtests' in parts)
+            if source_hash is not None:
+                issue['excludedData'] = True
+                issue['sourceHash'] = source_hash
     return issue

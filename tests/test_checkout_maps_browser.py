@@ -35,4 +35,3 @@ def test_temporary_checkout_settings(atlas_server, tmp_path):
     assert '"status":"PASS"' in result.stdout
     assert program.read_bytes() == payload
     assert all(path.read_bytes() == before for path, before in original.items())
-

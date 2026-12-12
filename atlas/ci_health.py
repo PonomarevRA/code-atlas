@@ -11,15 +11,16 @@ import sys
 from tempfile import TemporaryDirectory
 
 from . import ci_health_git as git
+from .ci_health_report import finding_priority, markdown, summarize
 from .code_health import ANALYZER_VERSION, calculate_health
 from .code_health_policy import policy
 from .code_health_source import language_for, parse_health_source
 from .readability_assessment import readability_policy
 
 
-_MAX_FILES = 128
+_MAX_FILES = 256
 _MAX_TOTAL_BYTES = 16 * 1024 * 1024
-_MAX_METHODS = 120
+_MAX_METHODS = 512
 _MIN_SCORE_DROP = 5
 _STATUS_LABELS = {"A": "added", "D": "deleted", "M": "modified", "R": "renamed", "T": "type-changed"}
 _METRIC_KEYS = (
@@ -94,7 +95,7 @@ def _finding(path, identity, line, rule, severity, message):
             "severity": severity, "location": {"path": path, "lines": {"begin": line}}}
 
 
-def _advisories(path, identity, line, documentation_line, documentation_rules, before, after, delta):
+def _advisories(path, identity, line, documentation_line, documentation_rules, before, after, delta, threshold):
     """Emit new method warnings and measurable local regressions only on edited HEAD lines."""
     if after is None:
         return []
@@ -116,13 +117,13 @@ def _advisories(path, identity, line, documentation_line, documentation_rules, b
     for key, template, location in (("readability", _READABILITY_REGRESSION, line),
                                     ("documentation", _DOC_REGRESSION, documentation_line)):
         difference = delta[key]
-        if location is not None and difference is not None and difference <= -_MIN_SCORE_DROP:
+        if location is not None and difference is not None and difference <= -threshold:
             findings.append(_finding(path, identity, location, f"{key}-regression", "minor",
                                      template.format(drop=-difference)))
     return findings
 
 
-def _compare(change, before_nodes, after_nodes, removed, added):
+def _compare(change, before_nodes, after_nodes, removed, added, threshold):
     """Compare intersecting methods in a file, including documentation-only changes."""
     left, left_ambiguous = _index(before_nodes)
     right, right_ambiguous = _index(after_nodes)
@@ -162,12 +163,14 @@ def _compare(change, before_nodes, after_nodes, removed, added):
         # A removed-only documentation change has no honest HEAD annotation.
         documentation_line = doc_line if doc_line or old_doc_line else line
         findings.extend(_advisories(change.after_path, identity, line, documentation_line,
-                                   documentation_rules, before_health, after_health, delta))
+                                   documentation_rules, before_health, after_health, delta, threshold))
     return methods, findings, len(ambiguous)
 
 
-def analyze(repo, base, head):
+def analyze(repo, base, head, *, min_score_drop=_MIN_SCORE_DROP):
     """Run a bounded source-only analysis against exactly two Git commits."""
+    if type(min_score_drop) is not int or not 1 <= min_score_drop <= 100:
+        raise ValueError("Score threshold must be between 1 and 100")
     base, head = git.commit(repo, base), git.commit(repo, head)
     files, methods, findings = [], [], []
     supported = considered = analyzed = used_bytes = 0
@@ -219,7 +222,7 @@ def analyze(repo, base, head):
             row["reason"] = old_error or new_error
             partial = True
             continue
-        measured, warnings, ambiguous = _compare(change, old_nodes, new_nodes, removed, added)
+        measured, warnings, ambiguous = _compare(change, old_nodes, new_nodes, removed, added, min_score_drop)
         analyzed += 1
         row.update(analysis="partial" if ambiguous else "complete", ambiguousIdentities=ambiguous,
                    removedLines=sum(end - start + 1 for start, end in removed),
@@ -228,49 +231,15 @@ def analyze(repo, base, head):
         methods.extend(measured)
         findings.extend(warnings)
     methods.sort(key=lambda item: (item["file"], item["line"] or item["beforeLine"] or 0, item["identity"]))
-    findings.sort(key=lambda item: (item["location"]["path"], item["location"]["lines"]["begin"], item["check_name"]))
-    readability_deltas = [item["delta"]["readability"] for item in methods if item["delta"]["readability"] is not None]
-    documentation_deltas = [item["delta"]["documentation"] for item in methods if item["delta"]["documentation"] is not None]
-    unknown = sum(item["afterReadabilityStatus"] == "unavailable" for item in methods)
-    summary = {
-        "changedFiles": len(files), "supportedFiles": supported, "analyzedFiles": analyzed,
-        "skippedFiles": len(files) - analyzed, "changedMethods": len(methods),
-        "comparedMethods": sum(item["kind"] == "modified" for item in methods),
-        "addedMethods": sum(item["kind"] == "added" for item in methods),
-        "removedMethods": sum(item["kind"] == "removed" for item in methods),
-        "readabilityCompared": len(readability_deltas),
-        "readabilityRegressions": sum(delta <= -_MIN_SCORE_DROP for delta in readability_deltas),
-        "documentationCompared": len(documentation_deltas),
-        "documentationRegressions": sum(delta <= -_MIN_SCORE_DROP for delta in documentation_deltas),
-        "notApplicableMethods": sum(item["afterReadabilityStatus"] == "not-applicable" for item in methods),
-        "unknownMethods": unknown, "findingCount": len(findings),
-    }
+    findings.sort(key=finding_priority)
+    summary = summarize(files, methods, supported, analyzed, findings, min_score_drop)
     return {"schemaVersion": "atlas-ci-health-v1", "base": base, "head": head,
             "analyzerVersion": ANALYZER_VERSION, "policyVersion": policy()["version"],
             "readabilityPolicyVersion": readability_policy()["version"],
-            "mode": "advisory", "status": "partial" if partial or unknown else "complete",
+            "mode": "advisory", "minScoreDrop": min_score_drop,
+            "status": "partial" if partial or summary["unknownMethods"] else "complete",
             "graphCoverage": "unavailable", "summary": summary, "files": files,
             "methods": methods, "findings": findings}
-
-
-def _markdown(report):
-    """Render aggregate values only, so untrusted project names never reach markup."""
-    counts = report["summary"]
-    return (
-        "## Atlas health · advisory\n\n"
-        f"Compared `{report['base'][:12]}` → `{report['head'][:12]}`. "
-        f"Source analysis coverage: **{report['status']}**.\n\n"
-        f"- Files analyzed: {counts['analyzedFiles']} / {counts['changedFiles']} changed "
-        f"({counts['supportedFiles']} supported).\n"
-        f"- Edited methods: {counts['changedMethods']}, paired before and after: {counts['comparedMethods']}.\n"
-        f"- Readability comparisons: {counts['readabilityCompared']}; "
-        f"regressions of at least {_MIN_SCORE_DROP} points: {counts['readabilityRegressions']}.\n"
-        f"- Documentation comparisons: {counts['documentationCompared']}; "
-        f"regressions of at least {_MIN_SCORE_DROP} points: {counts['documentationRegressions']}.\n"
-        f"- Unknown local readability on HEAD: {counts['unknownMethods']}. "
-        f"Inline findings: {counts['findingCount']}.\n"
-        "- Graph-dependent H/O/T: unavailable in this source-only job.\n"
-    )
 
 
 def _write(output, report):
@@ -281,7 +250,7 @@ def _write(output, report):
     payloads = (
         ("atlas-health.json", json.dumps(report, indent=2) + "\n"),
         ("gl-code-quality-report.json", json.dumps(report["findings"], indent=2) + "\n"),
-        ("atlas-health.md", _markdown(report)),
+        ("atlas-health.md", markdown(report)),
     )
     for name, _ in payloads:
         path = output / name
@@ -302,9 +271,13 @@ def main(argv=None):
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--min-score-drop", type=int, default=_MIN_SCORE_DROP,
+                        help="Report paired score decreases of 1–100 points (default 5)")
     args = parser.parse_args(argv)
+    if not 1 <= args.min_score_drop <= 100:
+        parser.error("--min-score-drop must be between 1 and 100")
     try:
-        report = analyze(args.repo, args.base, args.head)
+        report = analyze(args.repo, args.base, args.head, min_score_drop=args.min_score_drop)
         _write(args.output, report)
     except git.GitInputError as error:
         print(f"atlas-health: {error}", file=sys.stderr)
@@ -312,7 +285,11 @@ def main(argv=None):
     except (OSError, ValueError):
         print("atlas-health: analysis or report output failed", file=sys.stderr)
         return 2
-    print(f"atlas-health: {report['status']}, {report['summary']['findingCount']} advisory findings")
+    counts = report["summary"]
+    print(f"atlas-health: {report['status']}, {counts['findingCount']} advisory findings, "
+          f"{counts['analyzedFiles']}/{counts['supportedFiles']} supported files analyzed, "
+          f"{counts['readabilityRegressions']} readability and "
+          f"{counts['documentationRegressions']} documentation regressions")
     return 0
 
 
