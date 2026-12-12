@@ -255,7 +255,12 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None):
                                    query: Annotated[str, Field(max_length=500)] = '',
                                    limit: Annotated[int, Field(strict=True, ge=1, le=40)] = 20) -> dict:
         """
-        Search static declarations in one exact repository-relative file, even while a map builds.
+        Search one exact repository-relative file even while a map builds.
+
+        Nonempty JS/TS queries include simple variable declarations. HTML finds IDs, classes, data-msg/data-i18n
+        keys and local scripts/styles. CSS finds class and ID selectors. For these web files up
+        to 1 MiB, a nonempty query also returns literalMatches.lines (1-based, including strings
+        and comments). Check these even when total=0. Text matches do not prove dependencies.
 
         Matches use a case-insensitive substring of the lexical name, optionally qualified by
         its owner. Coordinates and sourceHash identify the working-tree bytes. Use get_checkout_map

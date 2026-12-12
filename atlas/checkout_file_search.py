@@ -9,6 +9,7 @@ from pathlib import Path
 from tree_sitter import Language, Parser
 
 from .code_health_source import language_for
+from .checkout_web_search import WEB_TYPES, literal_lines, web_declarations
 from .build_progress import progress_for
 from .language_analysis.runtime import AnalysisCache, compact, language_name
 from .mcp_response_budget import json_bytes
@@ -20,7 +21,7 @@ from .store import StoreError
 
 MAX_AST_NODES = 20_000
 MAX_DECLARATION_CHARS = 240
-VERSION = 'checkout-file-declarations-v2'
+VERSION = 'checkout-file-declarations-v3'
 _FILE_ALIASES = {'.pyi': '.py', '.cts': '.ts', '.mts': '.ts'}
 
 
@@ -76,7 +77,9 @@ def _declaration(node, source, language) -> tuple[str, str, str]:
             return name, kind, params
         if language.name in {'javascript', 'typescript'} and node.type == 'variable_declarator':
             name, params = declaration_parts(node, source, callable_value=True)
-            return name, 'callable', params
+            if name:
+                return name, 'callable', params
+            return _variable(node, source)
         return '', '', ''
     if node.type in language.classes:
         return declaration_name(node, source), 'type', ''
@@ -91,7 +94,16 @@ def _declaration(node, source, language) -> tuple[str, str, str]:
             if not params and parameter is not None:
                 params = source[parameter.start_byte:parameter.end_byte].decode('utf-8')
             return declaration_name(node, source), 'callable', params
+        return _variable(node, source)
     return '', '', ''
+
+
+def _variable(node, source):
+    """Report simple JS/TS bindings without leaking initializer text or misnaming destructuring."""
+    name = node.child_by_field_name('name')
+    if name is None or name.type != 'identifier':
+        return '', '', ''
+    return source[name.start_byte:name.end_byte].decode('utf-8'), 'variable', ''
 
 
 def _search_declarations(tree, source, language, query: str, limit: int) -> dict:
@@ -127,7 +139,9 @@ def _search_declarations(tree, source, language, query: str, limit: int) -> dict
                 if not isinstance(source, bytes) and len(qualified) > MAX_DECLARATION_CHARS:
                     source.truncated = True
                     qualified = qualified[:MAX_DECLARATION_CHARS]
-                if term in qualified.casefold():
+                # Keep the default callable overview and avoid matching every local in a named function.
+                candidate = name if kind == 'variable' and '.' not in term else qualified
+                if (term or kind != 'variable') and term in candidate.casefold():
                     total += 1
                     if len(matches) < limit:
                         matches.append({
@@ -138,7 +152,8 @@ def _search_declarations(tree, source, language, query: str, limit: int) -> dict
                             'textTruncated': max(len(name), len(owner), len(params)) > MAX_DECLARATION_CHARS
                                              or getattr(source, 'truncated', False),
                         })
-                owner = qualified
+                if kind != 'variable':
+                    owner = qualified
             # TreeCursor keeps an O(depth) path rather than allocating all siblings.
             if cursor.goto_first_child():
                 owners.append(owner)
@@ -151,13 +166,16 @@ def _search_declarations(tree, source, language, query: str, limit: int) -> dict
     limited = not finished
     text_limited = getattr(source, 'truncated', False)
     syntax_errors = tree.root_node.has_error
+    kinds = ['type', 'callable', 'constructor']
+    if term and language.name in {'javascript', 'typescript'}:
+        kinds.append('variable')
     return {'declarations': matches, 'total': total,
             'truncated': limited or text_limited or total > limit,
             'coverage': {'status': 'partial' if syntax_errors or limited or text_limited else 'complete',
                          'syntaxErrors': syntax_errors, 'astLimited': limited,
                          'visitedAstNodes': visited, 'maxAstNodes': MAX_AST_NODES,
                          'maxFileBytes': getattr(source, 'max_bytes', MAX_SOURCE_BYTES), 'resultLimit': limit,
-                         'declarationKinds': ['type', 'callable', 'constructor']}}
+                         'declarationKinds': kinds}}
 
 
 def _next_search(entry, build, result, path, query, limit):
@@ -202,7 +220,7 @@ def search_checkout_file(entry, path: str, query: str, limit: int) -> dict:
     Args:
         entry: Live leased checkout session supplied by the existing API boundary.
         path: Exact repository-relative source path without aliases or symlinks.
-        query: Case-insensitive lexical declaration filter.
+        query: Case-insensitive declaration or anchor filter. Web queries also return literal lines.
         limit: Existing validated maximum number of returned declarations.
     Returns:
         File-local evidence with raw source hash and a rechecked build generation.
@@ -217,22 +235,51 @@ def search_checkout_file(entry, path: str, query: str, limit: int) -> dict:
         # Additional suffixes use the exact same grammar only for file-local analysis.
         suffix = relative.suffix.lower()
         language = language_for('file' + _FILE_ALIASES.get(suffix, suffix))
-        if language is None:
+        web_type = WEB_TYPES.get(suffix)
+        if language is None and not web_type:
             raise SourceError('No declaration grammar is available for this source type.', 415)
         try:
             content = _read_regular_file(root, relative)
         except SourceError as error:
-            if error.status != 413:
+            if error.status != 413 or web_type:
                 raise
             return _large_search(entry, root, relative, path, language, query, limit, build_before)
         read_at = datetime.now(timezone.utc).isoformat()
         if b'\0' in content:
             raise SourceError('Source must be UTF-8 text.', 415)
-        source = content.decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n').encode('utf-8')
+        text = content.decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n')
     except SourceError as error:
         raise StoreError(str(error), error.status) from error
     except UnicodeDecodeError as error:
         raise StoreError('Source must be UTF-8 text.', 415) from error
+    if web_type:
+        result = web_declarations(text, web_type, query, limit)
+        digest = sha256(content).hexdigest()
+    else:
+        result, digest = _code_search(entry, path, language, content, text, query, limit)
+    if query and (web_type or language.name in {'javascript', 'typescript'}):
+        result['literalMatches'] = literal_lines(text, query, limit)
+    try:
+        unchanged = _read_regular_file(root, relative) == content
+    except SourceError:
+        unchanged = False
+    if not unchanged:
+        raise StoreError('Source changed during file search. Retry with current source.', 409)
+
+    build = _build_info(entry)
+    if _generation(build) != _generation(build_before):
+        raise StoreError('Checkout map build changed during file search. Retry.', 409)
+    _next_search(entry, build, result, path, query, limit)
+    revision = json.dumps([VERSION, entry.session_id, _generation(build), path, digest],
+                          separators=(',', ':')).encode()
+    return {'scope': 'file', 'sourceKind': 'working-tree', 'projectId': entry.project_id,
+            'file': path, 'language': web_type or language.name, 'sourceHash': digest, 'sourceReadAt': read_at,
+            'previewRevision': sha256(revision).hexdigest(), 'build': build, **result}
+
+
+def _code_search(entry, path, language, content, text, query, limit):
+    """Reuse the parsed tree for file diagnostics when normalization preserves byte offsets."""
+    source = text.encode('utf-8')
     try:
         module = import_module(language.module)
         parser = Parser(Language(getattr(module, language.language_function)()))
@@ -248,22 +295,7 @@ def search_checkout_file(entry, path: str, query: str, limit: int) -> dict:
             result['languageAnalysis'] = compact(facts, budget, query)
     else:
         digest = sha256(content).hexdigest()
-    try:
-        unchanged = _read_regular_file(root, relative) == content
-    except SourceError:
-        unchanged = False
-    if not unchanged:
-        raise StoreError('Source changed during file search. Retry with current source.', 409)
-
-    build = _build_info(entry)
-    if _generation(build) != _generation(build_before):
-        raise StoreError('Checkout map build changed during file search. Retry.', 409)
-    _next_search(entry, build, result, path, query, limit)
-    revision = json.dumps([VERSION, entry.session_id, _generation(build), path, digest],
-                          separators=(',', ':')).encode()
-    return {'scope': 'file', 'sourceKind': 'working-tree', 'projectId': entry.project_id,
-            'file': path, 'language': language.name, 'sourceHash': digest, 'sourceReadAt': read_at,
-            'previewRevision': sha256(revision).hexdigest(), 'build': build, **result}
+    return result, digest
 
 
 def _large_search(entry, root, relative, path, language, query, limit, before):
