@@ -7,11 +7,12 @@ _WORDS = re.compile(r'[\w]+(?:[./:-][\w]+)*')
 _STOP = frozenset("""
 a an and are as at by can calls call called do does for from get how in is it of on or return
 returns show that the this to type what when where which who with find uses used locate
+configured defined declared declaration definition signature whose returning attribute decorated annotated
 function functions method methods file files class tests test code implementation configuration
 в во к на от у о по при где когда из это как что чем кто какой какая какой какие каких который
 метод метода методе функцию функция функции код класс класса как найти покажи определён
 объявлен вызывается вызывают вызывает возвращает результат тип типа имя файл файле тесты
-тест конфигурация конфигурации настройки работает для или есть и его ли за с со мне
+тестируют тестируется настраивается настроен объявлена определена сигнатура атрибут тест конфигурация конфигурации настройки работает для или есть и его ли за с со мне
 """.split())
 # Small bilingual navigation vocabulary. Keep identifiers intact and never infer an edge.
 _ALIASES = (
@@ -21,10 +22,35 @@ _ALIASES = (
     ('сохран', 'save'), ('расчёт', 'calculat'), ('расчет', 'calculat'),
     ('маршрут', 'route'), ('портфел', 'portfolio'), ('ключ', 'key'),
 )
-_TEST = re.compile(r'(?:^|/)(?:[^/]*tests?|__tests__|specs?)/|(?:^|/)test_|(?:[._]spec|[._]test|tests?)\.\w+$', re.I)
+_TEST = re.compile(r'(?:^|/)(?:[^/]*tests|test|__tests__|specs?)/|(?:^|/)test_|(?:[._]spec|[._]test|tests)\.\w+$', re.I)
 _CONFIG = re.compile(r'(?:^|/)(?:Dockerfile|Makefile|APKBUILD|Kconfig|config-[^/]+|'
                      r'[^/]+\.(?:json|toml|ini|yaml|yml|conf|config|properties|props|csproj|xml))$', re.I)
+_SINGLE_TEST = re.compile(r'[A-Za-z0-9]Test\.\w+$')
+_LOCATE = re.compile(r'\b(?:return types?|returns?|declar\w+|defined|signature|возвраща\w+|объявлен\w*|определ[её]н\w*|сигнатур\w*)\b', re.I)
+_DECLARATION_DETAIL = re.compile(r'\b(?:атрибут\w*|аннотаци\w*|attributes?|decorators?|annotations?|значение|value)\b', re.I)
+_CONTEXT = re.compile(r'\b(?:tests?|config\w*|тест\w*|конфиг\w*|настро\w*|зависим\w*|dependenc\w*)\b', re.I)
 _CALLER = re.compile(r'\b(?:callers?|calls|invokes|вызыва\w*|вызыв\w*)\b', re.I)
+
+
+def member_parts(term):
+    """Split qualified program names but keep filenames, routes and package paths searchable."""
+    if '.' not in term or '/' in term or ':' in term:
+        return term, None
+    owner, _, member = term.rpartition('.')
+    if member in {'cs','js','ts','jsx','tsx','py','mjs','c','cpp','h','go','java','rs','sh','html','css','md'} or _CONFIG.search(term):
+        return term, None
+    return member, owner.rsplit('.', 1)[-1]
+
+
+def locate_only(question, terms, incoming):
+    """Automatically use a smaller page only for a single declaration question."""
+    if incoming:
+        return False
+    if len(terms) == 1 and _LOCATE.search(question) and not _CONTEXT.search(question):
+        return True
+    quoted = re.findall(r'[`]+([\w.]+)[`]+', question)
+    return (len(quoted) == 1 and terms[0] == quoted[0].casefold()
+            and bool(_DECLARATION_DETAIL.search(question)))
 
 
 def plan(question):
@@ -33,15 +59,21 @@ def plan(question):
     for match in _WORDS.finditer(question):
         raw = match.group()
         word = raw.casefold()
-        if word in _STOP or len(word) < 2 or word.isdecimal():
+        quoted = match.start() and question[match.start()-1] == chr(96)
+        if not quoted and (word in _STOP or len(word) < 2 or word.isdecimal()):
             continue
-        if not word.isascii():
+        if not quoted and not word.isascii():
             for prefix, alias in _ALIASES:
                 if word.startswith(prefix):
                     word = alias
                     break
         identifier = any(c in raw for c in '_./:') or any(c.isupper() for c in raw[1:])
-        priorities[word] = max(priorities.get(word, 0), 2 if identifier else int(word.isascii()))
+        priorities[word] = max(priorities.get(word, 0), 3 if quoted else 2 if identifier else int(word.isascii()))
+    if not priorities:
+        # A capitalized API like Get may be the only meaningful word left after filtering.
+        identifiers = [w for w in _WORDS.findall(question) if w.isascii() and w[0].isupper()]
+        if identifiers:
+            priorities[identifiers[-1].casefold()] = 1
     ordered = sorted(priorities, key=priorities.get, reverse=True)
     return tuple(ordered[:6]), len(ordered) > 6, bool(_CALLER.search(question))
 
@@ -55,7 +87,7 @@ def path_classifier():
         group = 'matches'
         if _CONFIG.search(folded):
             group = 'configs'
-        elif _TEST.search(folded):
+        elif _TEST.search(folded) or _SINGLE_TEST.search(path):
             group = 'tests'
         return folded, group
     return classify
@@ -68,7 +100,13 @@ def lexical_score(node, path, terms):
     score = 0
     reason = 'path'
     for term in terms:
-        if term == name or term == label:
+        member, owner = member_parts(term)
+        if owner and name == member:
+            score += 100
+            if owner in label or owner == path.rsplit('/', 1)[-1].rsplit('.', 1)[0]:
+                score += 40
+            reason = 'name'
+        elif term == name or term == label:
             score += 100
             reason = 'name'
         elif term in label:

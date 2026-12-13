@@ -162,10 +162,12 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
         projectId: Annotated[str, Field(min_length=1, max_length=128)] | None = None,
         sessionId: Annotated[str, Field(pattern=r'^[a-f0-9]{32}$')] | None = None,
         limit: Annotated[int, Field(strict=True, ge=1, le=10)] = 5,
+        mode: Literal['auto', 'context', 'locate'] = 'auto',
     ) -> dict:
         """Find code, callers, tests and config candidates for one RU/EN task on a pinned map.
 
         Include a symbol, route or keyword and select projectId OR temporary sessionId.
+        Auto uses locate for simple declaration questions. Use context for raw IDs and neighbors.
         Limit applies per group. Only reason=edge reports a captured one-hop relation.
         Incoming points to anchorId. Name and location hints do not prove execution,
         active settings or test coverage. Verify relevant coordinates in source.
@@ -179,7 +181,7 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
         else:
             selected = selected_project(projectId)
             path = f"/api/projects/{quote(selected, safe='')}/search-task"
-        body = dict(question=question, snapshotId=snapshotId, limit=limit)
+        body = dict(question=question, snapshotId=snapshotId, limit=limit, mode=mode)
         return await transport.search_nodes(path, body)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))

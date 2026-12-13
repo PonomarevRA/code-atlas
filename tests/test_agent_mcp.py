@@ -169,6 +169,12 @@ def test_agent_mcp_real_stdio_create_and_get(atlas_server):
                 assert [node['id'] for node in compact['nodes']]==[node['id'] for node in found['nodes']]
                 assert compact['projection']['next']=='describe_node'
                 assert 'comment' not in next(node for node in compact['nodes'] if node['id']=='a')
+                task = unpack(await session.call_tool('search_task', {
+                    'projectId': 'legacy-fixture', 'snapshotId': found['snapshotId'],
+                    'question': 'Handle', 'mode': 'context'}))
+                assert task['matches'][0]['id'] == 'b'
+                assert task['related'][0]['id'] == 'c'
+                assert task['related'][0]['relation'] == 'calls'
                 metadata_found=unpack(await session.call_tool('search_nodes',{'projectId':'legacy-fixture','query':'agent-contract-tag'}))
                 assert metadata_found['nodes'][0]['id']=='a'
                 assert metadata_found['nodes'][0]['analysisFacts']['test']['framework']=='xunit'

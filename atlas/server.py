@@ -383,7 +383,7 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     @app.post("/api/projects/{project_id}/search-task")
     def agent_search_task(project_id: str, body: TaskQuery):
         """Collect a bounded task context from one pinned permanent snapshot."""
-        return search_task(store, project_id, body.snapshotId, body.question, body.limit)
+        return search_task(store, project_id, body.snapshotId, body.question, body.limit, body.mode)
 
     @app.post("/api/projects/{project_id}/search-nodes")
     def agent_search_nodes(project_id: str, body: AgentSearchInput):

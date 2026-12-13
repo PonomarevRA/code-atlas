@@ -4,7 +4,7 @@ Run with --suite local.json --backend rg|atlas|definitions and optional --tokeni
 (js-tiktoken ranks, local tiktoken installation). A suite contains root, snapshot
 and cases. Each case has a question with one backticked identifier, a kind
 (return, test or setting), an expected {file,line,value} and source sha256.
-For setting questions, include the variable name before the identifier.
+For settings use the variable name as the last ASCII word before the identifier.
 Use simple single-line declarations and quoted assignments, not arbitrary source syntax.
 Retry unanswered rg or atlas queries once with a declaration-aware search.
 No questions, paths, source, answers or tokenizer data are sent to a service.
@@ -57,7 +57,9 @@ def baseline(root, question, definitions=False):
                '-g', '*.{c,cs,sh}', '-g', '!**/{bin,obj}/**']
     if definitions:
         # Parallel rg is a strong alternative. Its hit order can vary between runs.
-        pattern = r'^\s*(?:[\w<>\[\]?]+\s+)*' + re.escape(name) + r'\s*\('
+        symbol = re.escape(name)
+        pattern = (r'^\s*(?:(?:[\w<>\[\]?]+\s+)+' + symbol + r'\s*\('
+                   r'|' + symbol + r'\s*\(\s*\)\s*\{)')
         command.extend(['-e', pattern, '.'])
     else:
         command.extend(['--sort', 'path', '-F', '-w', '-e', name, '.'])
@@ -145,34 +147,44 @@ def verify(root, question, kind, page, transcript):
     return None
 
 
+def metrics(transcript, tokenizer, elapsed, status):
+    """Count the complete simulated dialogue including the final reply or abstention."""
+    encoded = [json.dumps(turn, ensure_ascii=False, separators=(',', ':')) for turn in transcript]
+    tokens = sum(len(tokenizer.encode_ordinary(text)) for text in encoded) if tokenizer else None
+    reads = sum('start' in turn for turn in transcript if isinstance(turn, dict))
+    return dict(status=status, elapsedMs=round(elapsed * 1000, 2), tokens=tokens,
+                bytes=sum(len(text.encode()) for text in encoded), sourceReads=reads)
+
+
 def measure(root, case, retrieve, tokenizer, retry=True):
-    """Time one attempt and count its entire simulated dialogue, including failed attempts."""
+    """Only abstentions get a second search. Hidden answers are used after retrieval ends."""
     question = case['question']
     transcript = [question]
-    fallback = False
+    before_retry = None
     started = perf_counter()
     try:
         page = retrieve(question)
         transcript.append(page)
         answer = verify(root, question, case['kind'], page, transcript)
         if answer is None and retry:
-            fallback = True
+            before_retry = (len(transcript), perf_counter() - started)
             page = baseline(root, question, definitions=True)
             transcript.append(page)
             answer = verify(root, question, case['kind'], page, transcript)
-        status = 'answered' if answer else 'unresolved'
+        status = 'unresolved'
     except Exception as error:
+        # Keep individual tool failures visible while replaying the other cases.
         status = type(error).__name__
         answer = None
-    elapsed = (perf_counter() - started) * 1000
-    transcript.append(answer or status)
-    encoded = [json.dumps(turn, ensure_ascii=False, separators=(',', ':')) for turn in transcript]
-    tokens = sum(len(tokenizer.encode_ordinary(text)) for text in encoded) if tokenizer else None
+    elapsed = perf_counter() - started
     if answer:
         status = 'correct' if answer == case['expected'] else 'incorrect'
-    reads = sum('start' in turn for turn in transcript if isinstance(turn, dict))
-    return dict(status=status, fallback=fallback, elapsedMs=round(elapsed, 2), tokens=tokens,
-                bytes=sum(len(text.encode()) for text in encoded), sourceReads=reads)
+    result = metrics(transcript + [answer or status], tokenizer, elapsed, status)
+    result['fallback'] = before_retry is not None
+    if before_retry:
+        turns, first_elapsed = before_retry
+        result['beforeRetry'] = metrics(transcript[:turns] + ['unresolved'], tokenizer, first_elapsed, 'unresolved')
+    return result
 
 
 def run(suite, backend, tokenizer, rounds):
@@ -226,7 +238,7 @@ def run(suite, backend, tokenizer, rounds):
 
 
 def main():
-    """Emit aggregate metrics and ordered case results only. Nonanswers remain failures."""
+    """Emit anonymous metrics in case order. Nonanswers remain failures."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--suite', type=Path, required=True)
     parser.add_argument('--backend', choices=['atlas', 'rg', 'definitions'], required=True)

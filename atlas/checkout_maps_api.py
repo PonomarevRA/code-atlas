@@ -259,7 +259,7 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
     def task_context(session_id: SessionId, body: TaskQuery):
         """Pin the private checkout for this lookup, with no switch to a permanent map."""
         with sessions.access(session_id) as entry:
-            result = search_task(entry.store, entry.project_id, body.snapshotId, body.question, body.limit)
+            result = search_task(entry.store, entry.project_id, body.snapshotId, body.question, body.limit, body.mode)
             return _bounded(session_id, result)
 
     @app.post('/api/checkout-sessions/{session_id}/file-search')
