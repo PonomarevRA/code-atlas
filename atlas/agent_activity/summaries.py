@@ -6,7 +6,7 @@ import re
 from .events import text
 
 RESULT_FIELDS = ("nodes", "results", "items", "matches", "projects", "documents")
-TOOLS = {"search-nodes": "search_nodes", "graph-node": "get_node", "node-description": "describe_node",
+TOOLS = {"search-task": "search_task", "search-nodes": "search_nodes", "graph-node": "get_node", "node-description": "describe_node",
          "graph-neighbors": "get_neighbors"}
 
 

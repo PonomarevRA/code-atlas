@@ -25,6 +25,7 @@ from .execution_path import ExecutionPathError
 from .mcp_response_budget import json_bytes
 from .node_description import build_node_description
 from .store import StoreError
+from .task_search import TaskQuery, search_task
 from .architecture_overview import ArchitectureOverviewInput, build_overview, overview_page
 from .worktree_overlays import WorktreeOverlays
 
@@ -252,6 +253,13 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
                 # Trim previews before applying the HTTP byte cap, just as MCP requests.
                 from .checkout_compact import compact_checkout_search
                 result = compact_checkout_search(result)
+            return _bounded(session_id, result)
+
+    @app.post('/api/checkout-sessions/{session_id}/search-task')
+    def task_context(session_id: SessionId, body: TaskQuery):
+        """Pin the private checkout for this lookup, with no switch to a permanent map."""
+        with sessions.access(session_id) as entry:
+            result = search_task(entry.store, entry.project_id, body.snapshotId, body.question, body.limit)
             return _bounded(session_id, result)
 
     @app.post('/api/checkout-sessions/{session_id}/file-search')

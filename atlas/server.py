@@ -29,6 +29,7 @@ from .mcp_bridge import describe_node, query_graph
 from .git_compare import compare_graph
 from .grouping_providers import DEFAULT_ALGORITHM, list_grouping_algorithms
 from .store import ProjectStore, StoreError
+from .task_search import TaskQuery, search_task
 from .remote_repositories import RemoteRepositories
 from .runtime_paths import managed_repositories_dir, default_data_dir, resource_root
 from .source_viewer import read_node_source
@@ -379,6 +380,11 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
             raise AgentViewError("Локальный PNG-renderer недоступен или не завершил изображение.", 503) from None
         return FileResponse(path, media_type="image/png", filename=f"code-atlas-{view_id}.png")
 
+    @app.post("/api/projects/{project_id}/search-task")
+    def agent_search_task(project_id: str, body: TaskQuery):
+        """Collect a bounded task context from one pinned permanent snapshot."""
+        return search_task(store, project_id, body.snapshotId, body.question, body.limit)
+
     @app.post("/api/projects/{project_id}/search-nodes")
     def agent_search_nodes(project_id: str, body: AgentSearchInput):
         """Во время сборки открывает ранний поиск C# для запросов без закреплённого снимка."""
@@ -391,7 +397,11 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
             preview = early_declarations.search(store, project_id, body.query, body.limit, excluded=body.excludeKinds)
             if preview is not None:
                 return preview
-        return store.search_project_nodes(project_id, body.snapshotId, body.query, body.limit, body.excludeKinds)
+        result = store.search_project_nodes(project_id, body.snapshotId, body.query, body.limit,
+                                            body.excludeKinds, body.compact)
+        if body.compact:
+            result['projection']['next'] = 'describe_node'
+        return result
 
     @app.get("/api/health")
     def health():

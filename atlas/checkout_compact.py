@@ -1,6 +1,13 @@
 """Компактная проекция результатов поиска без изменения идентичности снимка."""
 
 
+def first_page_limit(limit, compact, explore):
+    """Start ordinary compact MCP searches with five candidates unless the caller chose a limit."""
+    if compact and not explore and limit is None:
+        return 5
+    return limit
+
+
 def compact_checkout_search(result, detail_tool="describe_checkout_node"):
     """Сохраняет идентичность и границы покрытия, указывая инструмент подробностей."""
     if not isinstance(result.get("nodes"), list):

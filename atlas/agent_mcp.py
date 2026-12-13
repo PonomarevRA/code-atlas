@@ -26,7 +26,7 @@ from .module_proposal_mcp import register_module_proposal_tools
 from .library_mcp import register_library_tools
 from .code_health_mcp import register_health_tools
 from .mcp_response_budget import bound_list_response, compact_description
-from .checkout_compact import compact_checkout_search
+from .checkout_compact import compact_checkout_search, first_page_limit
 from .mcp_transport import LoopbackTransport
 from .code_health_record_mcp import register_health_record_tool
 from .test_dataset_mcp import register_test_data_tools
@@ -73,8 +73,9 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
         "При state=capacity карта ещё не создана. Следуйте nextCalls с тем же ownerKey и retryAfterMs. "
         "Вытеснение требует разрешения удалить одну простаивающую временную карту. "
         "Для первого знакомства с готовой временной картой используйте get_checkout_brief. "
-        "Начинайте поиск search_checkout_nodes и search_nodes с compact=true; "
-        "затем запросите детали выбранных raw-ID и проверьте исходники. "
+        "Для вопроса о задаче используйте search_task с snapshotId, именем или маршрутом. "
+        "Начинайте поиск search_checkout_nodes и search_nodes с compact=true (первые 5). "
+        "При неоднозначности уточните запрос или limit. Сверьте raw-ID и исходники. "
         "Учитывайте partial/truncated; отсутствие ребра не доказывает отсутствие зависимости. "
         "При анализе кода проверяйте readabilityRecommendations в describe_node. "
         "Это рекомендации для улучшения дерева, а не ошибки. При разрешённом изменении кода "
@@ -154,6 +155,33 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
         selected = selected_project(projectId)
         return await request('GET', f"/api/projects/{quote(selected, safe='')}/progress")
 
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def search_task(
+        question: Annotated[str, Field(min_length=1, max_length=500)],
+        snapshotId: Annotated[str, Field(min_length=1, max_length=128)],
+        projectId: Annotated[str, Field(min_length=1, max_length=128)] | None = None,
+        sessionId: Annotated[str, Field(pattern=r'^[a-f0-9]{32}$')] | None = None,
+        limit: Annotated[int, Field(strict=True, ge=1, le=10)] = 5,
+    ) -> dict:
+        """Find code, callers, tests and config candidates for one RU/EN task on a pinned map.
+
+        Include a symbol, route or keyword and select projectId OR temporary sessionId.
+        Limit applies per group. Only reason=edge reports a captured one-hop relation.
+        Incoming points to anchorId. Name and location hints do not prove execution,
+        active settings or test coverage. Verify relevant coordinates in source.
+        """
+        if data_map_id is not None:
+            raise ValueError('Use a code-map connection for task search.')
+        if sessionId is not None:
+            if projectId is not None or project_id is not None:
+                raise ValueError('Use sessionId alone on an unbound connection.')
+            path = f'/api/checkout-sessions/{sessionId}/search-task'
+        else:
+            selected = selected_project(projectId)
+            path = f"/api/projects/{quote(selected, safe='')}/search-task"
+        body = dict(question=question, snapshotId=snapshotId, limit=limit)
+        return await transport.search_nodes(path, body)
+
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def search_nodes(query: str, projectId: str | None = None, snapshotId: str | None = None,
                            limit: Annotated[int, Field(strict=True, ge=1, le=120)] | None = None,
@@ -175,7 +203,7 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
             query: Подстрока имени, пути или raw-ID.
             projectId: Явная регистрация либо привязка текущего MCP.
             snapshotId: Ожидаемая ревизия либо текущая карта.
-            limit: До 120 результатов. По умолчанию 120, при explore=true — 10.
+            limit: До 120 результатов. По умолчанию 5 при compact=true, 10 при explore=true, иначе 120.
             excludeKinds: Исключаемые типы узлов при обычном поиске.
             compact: Только координаты и границы охвата; подробные факты через get_node/describe_node.
             explore: При true ищет по сходству имён и путей. Обязателен snapshotId. Сходство не доказывает связь.
@@ -185,9 +213,14 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
             Ограниченная страница с независимыми от обрезки счётчиками неполноты.
         """
         projectId = selected_project(projectId)
+        limit = first_page_limit(limit, compact, explore)
         body = AgentSearchInput.request_body(query=query, snapshotId=snapshotId, limit=limit,
                                              excludeKinds=excludeKinds or [], explore=explore,
                                              codeProjectId=codeProjectId, file=file)
+        if compact and not explore:
+            body['compact'] = True
+        else:
+            body.pop('compact', None)
         if snapshotId is None:
             body.pop("snapshotId", None)
         result = await transport.search_nodes(f"/api/projects/{quote(projectId, safe='')}/search-nodes", body)

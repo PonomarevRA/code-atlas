@@ -92,3 +92,28 @@ def test_permanent_search_compact_is_opt_in_and_preserves_identity(monkeypatch):
     assert compact["truncated"] is True and compact["coverage"]["failedFileCount"] == 1
     assert compact["nodes"] == [{"id": "n", "file": "a.py", "line": 3}]
     assert compact["projection"]["next"] == "describe_node"
+
+
+def test_compact_first_page_is_bounded_at_source_and_explicit_limit_wins(monkeypatch):
+    """Both MCP scopes pass a small page to HTTP, preserving full defaults and explicit limits."""
+    requests = []
+
+    async def request(method, path, body):
+        """Keep the original request for each public tool invocation."""
+        requests.append(body)
+        return {'nodes': [], 'snapshotId': 's', 'total': 0}
+
+    async def transport(self, method, path, body=None, timeout=30):
+        """Record permanent search bodies through the actual transport interface."""
+        return await request(method, path, body)
+
+    monkeypatch.setattr(LoopbackTransport, 'request', transport)
+    registry = Registry()
+    register_checkout_tools(registry, request)
+    permanent = create_mcp()._tool_manager.get_tool('search_nodes').fn
+    temporary = registry.tools['search_checkout_nodes']
+    for tool, scope, default in ((permanent, {'projectId': 'p'}, 120), (temporary, {'sessionId': 'a' * 32}, 40)):
+        for options, limit in (({}, default), ({'compact': True}, 5), ({'compact': True, 'limit': 23}, 23)):
+            asyncio.run(tool(query='Name', snapshotId='s', **scope, **options))
+            assert requests[-1]['limit'] == limit
+            assert requests[-1].get('compact', False) == options.get('compact', False)

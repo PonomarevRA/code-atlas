@@ -62,7 +62,7 @@ SKILLS = {
         "resources": ["SKILL.md", "agents/openai.yaml", "references/mods-v1.md"],
     },
 }
-TOOLS = ["list_projects", "get_map_progress", "search_nodes", "get_node", "get_neighbors", "describe_node",
+TOOLS = ["list_projects", "get_map_progress", "search_task", "search_nodes", "get_node", "get_neighbors", "describe_node",
          "open_analysis_context", "close_analysis_context", "get_analysis_section",
          "get_method_flow_chunk", "get_semantic_engine_status", *ENGINE_TOOLS,
          "get_test_coverage", "search_documentation", "index_documentation",

@@ -429,3 +429,37 @@ def test_interned_endpoint_expansion_stops_before_full_hydration(tmp_path, monke
         read_snapshot(path)
     assert len(calls) < 30
     assert not any(isinstance(row, dict) and 'source' in row and 'target' in row for row in calls)
+
+
+def test_revision_plan_is_content_bound_and_preserves_canonical_identity(tmp_path, monkeypatch):
+    """Rechecking an unchanged manifest skips parsing, while edited bytes always invalidate it."""
+    from hashlib import sha256
+    from atlas import snapshot_objects as snapshots
+    path = path_for(tmp_path)
+    write_snapshot(path, graph())
+    manifest = document(path)[MARKER]
+    expected = sha256(canonical_bytes(manifest))
+    for ref in snapshots._references(manifest):
+        info = checked_object_path(object_root(path), ref['hash']).stat()
+        expected.update(canonical_bytes([ref, info.st_mtime_ns, info.st_size]))
+    first = snapshot_source_stamp(path)
+    assert first == [int.from_bytes(expected.digest()[:16], 'big'), manifest['logicalBytes']]
+    with monkeypatch.context() as scoped:
+        scoped.setattr(snapshots, '_manifest', lambda _: pytest.fail('decoded twice'))
+        assert snapshot_source_stamp(path) == first
+    manifest['nodes']['order'].reverse()
+    path.write_bytes(canonical_bytes({MARKER: manifest}))
+    assert snapshot_source_stamp(path) != first
+
+
+def test_stamp_checks_shard_even_after_warm_read(tmp_path):
+    """Replacing a directory by a link to the same objects must invalidate a warm plan."""
+    path = path_for(tmp_path)
+    write_snapshot(path, graph())
+    snapshot_source_stamp(path)
+    key = document(path)[MARKER]['header']['hash']
+    shard = object_root(path) / key[:2]
+    moved = shard.rename(tmp_path / 'moved-shard')
+    shard.symlink_to(moved, target_is_directory=True)
+    with pytest.raises((OSError, ValueError)):
+        snapshot_source_stamp(path)

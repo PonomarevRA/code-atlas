@@ -433,7 +433,8 @@ def snapshot_source_stamp(path: Path) -> list[int]:
         prefix = source.read(80)
         if b'"_snapshotManifest"' not in prefix:
             return [stat.st_mtime_ns, stat.st_size]
-        content = prefix + source.read(MAX_MANIFEST_BYTES + 1 - len(prefix))
+        source.seek(0)
+        content = source.read(MAX_MANIFEST_BYTES + 1)
     if len(content) > MAX_MANIFEST_BYTES:
         raise ValueError('Snapshot manifest exceeds budget')
     seed, logical_bytes, hashes, prefixes = _verification_plan(content)

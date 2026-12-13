@@ -1,16 +1,34 @@
-"""Bounded in-memory search inputs for large snapshots. Never retain the full graph."""
+"""Bounded block search inputs for large snapshots. Never retain the full graph."""
 
 import json
 import zlib
 from dataclasses import dataclass
 
-from .agent_views import search_nodes
-from .fact_search_index import build_fact_index
+from .agent_views import ranked_page, searchable_coordinates
+from .search_relevance import caption_matches
+from .analysis_facts import searchable_fact_strings
+from .fact_search_index import MAX_FACT_INDEX_BYTES
 
 
-MAX_ROWS = 120_000
-MAX_JSON_BYTES = 32 * 1024 * 1024
+MAX_ROWS = 200_000
+BLOCK_ROWS = 256
+MAX_BLOCKS = (MAX_ROWS + BLOCK_ROWS - 1) // BLOCK_ROWS
+MAX_BLOCK_COORDINATES = 4 * 1024 * 1024
+MAX_BLOCK_TERMS = 1024 * 1024
+MAX_JSON_BYTES = 64 * 1024 * 1024
 MAX_PACKED_BYTES = 6 * 1024 * 1024
+
+
+def _inflate(block, maximum):
+    """Bound each decoded frame including disk cache reads, rejecting trailing or incomplete streams."""
+    stream = zlib.decompressobj()
+    try:
+        data = stream.decompress(block, maximum + 1)
+    except zlib.error as error:
+        raise ValueError('Corrupt compact search block') from error
+    if len(data) > maximum or not stream.eof or stream.unused_data or stream.unconsumed_tail:
+        raise ValueError('Invalid compact search block')
+    return data
 
 
 def _row(node):
@@ -28,54 +46,114 @@ def _row(node):
 
 
 @dataclass(frozen=True)
+class SearchBlock:
+    """Compressed coordinates and a case-folded filter aligned with the same slice of nodes."""
+
+    rows: bytes | memoryview
+    terms: bytes | memoryview
+    has_controls: bool
+
+    def coordinates(self):
+        """Decode coordinates only for selected blocks and enforce their row limit."""
+        rows = json.loads(_inflate(self.rows, MAX_BLOCK_COORDINATES))
+        if not isinstance(rows, list) or not 1 <= len(rows) <= BLOCK_ROWS:
+            raise ValueError('Invalid coordinate count')
+        return rows
+
+
+def _terms(window):
+    """Bound even highly compressible facts before joining up to 256 rows."""
+    block = bytearray()
+    for node in window:
+        # Neither delimiter occurs in UTF-8. Substrings cannot cross facts or nodes.
+        if block:
+            block.append(254)
+        block.extend(searchable_coordinates(node).encode('utf-8', 'surrogatepass'))
+        for value in searchable_fact_strings(node):
+            block.append(255)
+            block.extend(value.encode('utf-8', 'surrogatepass'))
+            if len(block) > MAX_BLOCK_TERMS:
+                return None
+        if len(block) > MAX_BLOCK_TERMS:
+            return None
+    return zlib.compress(block, 1)
+
+
+@dataclass(frozen=True)
 class CompactSearchIndex:
-    """One exact compact projection per store, keyed by snapshot and all overlay revisions."""
+    """Bounded projection for one immutable snapshot and its overlay revisions."""
 
     identity: tuple
-    packed: bytes
-    facts: tuple
+    header: bytes | memoryview
+    blocks: tuple
+
+    def _controls(self):
+        """Pass only potential markup controls to the cross-block caption matcher."""
+        for block in self.blocks:
+            if block.has_controls:
+                yield from block.coordinates()
+
+    def _candidates(self, needle, excluded, captions, aliases):
+        """Stream a single decoded block at a time, including nonlexical UI matches."""
+        for block in self.blocks:
+            include_ui = block.has_controls and (captions or aliases)
+            folded = _inflate(block.terms, MAX_BLOCK_TERMS) if needle else b''
+            if needle not in folded and not include_ui:
+                continue
+            rows = block.coordinates()
+            fields = folded.split(b'\xfe', BLOCK_ROWS) if needle else [b''] * len(rows)
+            for row, text in zip(rows, fields, strict=True):
+                if str(row.get('kind', '')).casefold() in excluded:
+                    continue
+                hit = needle in text
+                if hit or include_ui:
+                    yield row, hit
 
     def search(self, query, limit, excluded):
-        """Use the ordinary ranking and coverage logic with fresh, response-owned rows."""
-        graph = json.loads(zlib.decompress(self.packed))
-        return search_nodes(graph, query, limit, excluded, load_fact_index=lambda: self.facts)
+        """Apply the shared ranking to candidate blocks, including UI hints from other files."""
+        needle = query.strip().casefold()
+        kinds = {kind.casefold() for kind in excluded or ()}
+        graph = {'metadata': json.loads(_inflate(self.header, MAX_JSON_BYTES)), 'nodes': self._controls()}
+        captions, aliases = caption_matches(graph, needle, kinds, set())
+        encoded = needle.encode('utf-8', 'surrogatepass')
+        candidates = self._candidates(encoded, kinds, captions, aliases)
+        return ranked_page(graph, needle, limit, captions, aliases, candidates)
 
 
 def build_compact_index(identity, graph):
-    """Return a complete index or None to fall back to the original search without losing matches.
-
-    Folded facts have their own 16 MiB budget. Stream coordinates through a compressor
-    in batches so an oversized map never needs a second full copy during admission.
-    """
+    """Admit all blocks or fall back to full search. Never silently omit a suffix of the map."""
     nodes = graph['nodes']
     if len(nodes) > MAX_ROWS:
-        return None
-    facts = build_fact_index(graph)
-    if facts is None:
         return None
     metadata = graph['metadata']
     header = {key: metadata[key] for key in ('snapshotId', 'htmlPreviewText', 'analysisDiagnostics',
                                               'analysisMods') if key in metadata}
     encoder = json.JSONEncoder(ensure_ascii=False, separators=(',', ':'))
-    prefix = b'{"metadata":' + encoder.encode(header).encode() + b',"nodes":['
-    if len(prefix) + 2 > MAX_JSON_BYTES:
+    raw = encoder.encode(header).encode()
+    size = len(raw)
+    packed = zlib.compress(raw, 1)
+    if size > MAX_JSON_BYTES or len(packed) > MAX_PACKED_BYTES:
         return None
-    compressor = zlib.compressobj(level=1)
-    packed = bytearray(compressor.compress(prefix))
-    size = len(prefix) + 2
-    for start in range(0, len(nodes), 256):
-        rows = [_row(node) for node in nodes[start:start + 256]]
-        block = encoder.encode(rows)[1:-1].encode()
-        size += len(block) + bool(start)
-        if size > MAX_JSON_BYTES:
+    row_size, term_size = len(packed), 0
+    blocks = []
+    captions = header.get('htmlPreviewText') or {}
+    caption_ids = {key for values in captions.values() if isinstance(values, dict) for key in values}
+    for start in range(0, len(nodes), BLOCK_ROWS):
+        window = nodes[start:start + BLOCK_ROWS]
+        rows = [_row(node) for node in window]
+        raw = encoder.encode(rows).encode()
+        size += len(raw)
+        if size > MAX_JSON_BYTES or len(raw) > MAX_BLOCK_COORDINATES:
             return None
-        if start:
-            packed.extend(compressor.compress(b','))
-        packed.extend(compressor.compress(block))
-        if len(packed) > MAX_PACKED_BYTES:
+        coordinates = zlib.compress(raw, 1)
+        folded = _terms(window)
+        if folded is None:
             return None
-    packed.extend(compressor.compress(b']}'))
-    packed.extend(compressor.flush())
-    if len(packed) > MAX_PACKED_BYTES:
-        return None
-    return CompactSearchIndex(identity, bytes(packed), facts)
+        row_size += len(coordinates)
+        term_size += len(folded)
+        if row_size > MAX_PACKED_BYTES or term_size > MAX_FACT_INDEX_BYTES:
+            return None
+        controls = bool(captions) and any(
+            row.get('id') in caption_ids or row.get('entrypointFacts') for row in rows)
+        blocks.append(SearchBlock(coordinates, folded, controls))
+    return CompactSearchIndex(identity, packed, tuple(blocks))

@@ -221,3 +221,21 @@ def test_early_search_hands_off_to_pinned_graph(private_api, monkeypatch):
     assert payload['coverage']['astLimited']
     assert payload['nextCalls'][0]['arguments']['snapshotId'] == snapshot
     assert payload['nextCalls'][0]['tool'] == 'search_checkout_nodes'
+
+
+def test_search_blocks_preserve_cross_block_controls_unicode_and_exclusions(monkeypatch):
+    """A later route must survive a caption match, even when unrelated blocks are skipped."""
+    from atlas import compact_search_index as module
+    nodes = [{'id': str(i), 'kind': 'function', 'label': 'Other'} for i in range(780)]
+    nodes[0].update(label='button#send', kind='markup', file='view', htmlFacts={'tag': 'button'})
+    nodes[515].update(label='Küche', memberFacts={'name': 'Straße'})
+    nodes[-1].update(label='Run', entrypointFacts=[{'kind': 'http', 'route': '/api/send'}])
+    graph = {'nodes': nodes, 'metadata': {'htmlPreviewText': {'view': {'0': 'Начать'}}}}
+    index = module.build_compact_index(('s',), graph)
+    for query in ('начать', 'strasse', 'küche', '', 'other', 'absent', 'other 22'):
+        for excluded in ([], ['markup'], ['function']):
+            actual = index.search(query, 3, excluded)
+            expected = search_nodes(graph, query, 3, excluded)
+            assert compact_checkout_search(actual) == compact_checkout_search(expected)
+    monkeypatch.setattr(module, 'MAX_BLOCK_TERMS', 12)
+    assert module.build_compact_index(('s',), graph) is None

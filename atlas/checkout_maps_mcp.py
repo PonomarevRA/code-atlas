@@ -11,7 +11,7 @@ from .code_health_models import DraftFile, HealthPlanQuery, HealthProjection, He
 from .checkout_comparison_page import CheckoutComparison, DetailSection
 from .mcp_response_budget import json_bytes
 from .mcp_transport import CheckoutBuildPending, CheckoutSlotsFull
-from .checkout_compact import compact_checkout_search
+from .checkout_compact import compact_checkout_search, first_page_limit
 from .checkout_fallback import permanent_fallback
 from .checkout_guidance import guide_comparison, guide_next_calls
 from .checkout_wait import StatusPoller, guide_search, guide_status
@@ -259,8 +259,9 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None, 
         For name/path similarity set explore=true with snapshotId and a non-empty query.
         Start with projects, then pass a returned codeProjectId for files, and both
         codeProjectId and file for symbols. Query may change between calls. Similarity
-        does not prove a dependency. Limit defaults to 10 for explore, 40 otherwise.
+        does not prove a dependency. Limit defaults to 10 for explore, 5 for compact, 40 otherwise.
         """
+        limit = first_page_limit(limit, compact, explore)
         body = NodeSearchInput.request_body(query=query, snapshotId=snapshotId, limit=limit,
                                             explore=explore, codeProjectId=codeProjectId, file=file)
         if compact:
@@ -279,6 +280,7 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None, 
         """
         Search one exact repository-relative file even while a map builds.
 
+        C (.c) and shell (.sh) find function definitions without running code.
         Nonempty JS/TS queries include simple variable declarations. HTML finds IDs, classes, data-msg/data-i18n
         keys and local scripts/styles. CSS finds class and ID selectors. For these web files up
         to 1 MiB, a nonempty query also returns literalMatches.lines (1-based, including strings

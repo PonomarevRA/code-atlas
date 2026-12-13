@@ -157,6 +157,7 @@ class AgentSearchInput(NodeSearchInput):
     query: str = Field(min_length=1, max_length=500)
     limit: int = Field(default=120, ge=1, le=120, strict=True)
     excludeKinds: list[str] = Field(default_factory=list, max_length=30)
+    compact: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def validate_filters(self):

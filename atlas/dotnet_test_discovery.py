@@ -272,10 +272,31 @@ def _merge(graph: dict, rules: dict) -> tuple[dict, dict, list]:
     return result, provider, frameworks
 
 
-def _capture_sources(graph: dict, result: dict, root: Path, provider: dict) -> tuple:
+def _source_priority(path: str, nodes: list, known: set) -> int:
+    """Scan attribute definitions and imports before tests when the file cap binds.
+
+    Paths only influence scan order. Tests still require exact method coordinates
+    and a matching framework annotation in the captured source.
+    """
+    parts = path.casefold().split("/")
+    if parts[-1] in {"usings.cs", "globalusings.cs"} or parts[-1].endswith("attribute.cs"):
+        return 0
+    for node in nodes:
+        name = str(node.get("label") or "").rsplit(".", 1)[-1]
+        if _canonical(name) in known:
+            return 0
+    if parts[-1].endswith(("test.cs", "tests.cs", "spec.cs", "specs.cs")):
+        return 1
+    if any(part in {"test", "tests", "spec", "specs"} or part.endswith(".tests") for part in parts[:-1]):
+        return 2
+    return 3
+
+
+def _capture_sources(graph: dict, result: dict, root: Path, provider: dict, rules: list) -> tuple:
     """Read graph-owned source paths once and return bounded syntax indexes and their budget."""
     raw_graph = {**graph, "nodes": [node for node in result["nodes"]
-                 if node.get("kind") in {"symbol", "method", "function"} and not node.get("_origin")]}
+                 if node.get("kind") in {"symbol", "method", "function"}
+                 and (not node.get("_origin") or (node["_origin"] == "ast" and node.get("file_type") == "code"))]}
     source_graph = {**graph, "nodes": [node for node in result["nodes"]
                     if node.get("kind") not in {"external", "attribute", "attribute_scope"}]}
     indexed = index_raw_files(root, source_graph)
@@ -285,6 +306,12 @@ def _capture_sources(graph: dict, result: dict, root: Path, provider: dict) -> t
            and node["id"] not in safe_ids for node in source_graph["nodes"]):
         provider["warnings"].append("Some C# source paths are unavailable or outside the project; they were not read.")
     limits = dict(DEFAULT_LIMITS)
+    if len(files) > limits["maxSourceFiles"]:
+        known = {_canonical(rule["name"].rsplit(".", 1)[-1]) for framework in rules
+                 for rule in framework.get("annotationRules", [])}
+        files.sort(key=lambda path: _source_priority(path, indexed[path], known))
+        provider["warnings"].append("C# file limit reached. Imports, attribute definitions and likely test files "
+                                    "were prioritized. Unscanned files may declare other imports or shadow attributes.")
     budget = SourceBudget(root, str((graph.get("metadata") or {}).get("snapshotId") or "capture"), limits)
     try:
         collector = _TestContexts(raw_graph["nodes"])
@@ -364,7 +391,7 @@ def enrich_dotnet_test_discovery(graph: dict, root: Path, rules: dict) -> dict:
     if not frameworks:
         metadata["status"] = "partial" if metadata["warnings"] else "complete" if metadata["entries"] else "disabled"
         return result
-    inventory, contexts, local, budget = _capture_sources(graph, result, Path(root).resolve(), provider)
+    inventory, contexts, local, budget = _capture_sources(graph, result, Path(root).resolve(), provider, frameworks)
     unresolved = _publish_entries(result, frameworks, inventory, contexts, local, provider)
     _finish_metadata(metadata, provider, budget, inventory, contexts, unresolved)
     return result

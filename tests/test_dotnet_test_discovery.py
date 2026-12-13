@@ -322,3 +322,33 @@ def test_partial_ast_cannot_publish_half_read_methods(tmp_path, monkeypatch):
     provider = result["metadata"]["testDiscovery"]["dotnet"]
     assert provider["status"] == "partial"
     assert provider["coverage"]["files"] == 0
+
+
+def test_budget_prioritizes_test_evidence_and_respects_shadowing(tmp_path, monkeypatch):
+    """Late test files remain discoverable without mistaking local attributes for xUnit."""
+    graph = project(tmp_path, {
+        "A.cs": "class A { void Run() {} }",
+        "B.cs": "class B { void Run() {} }",
+        "tests/DiscoverTests.cs": "namespace Suite; class D { [Fact] void Found() {} [Theory] void Shadow() {} }",
+        "z/Other.cs": "namespace Suite; class TheoryAttribute : System.Attribute {}",
+        "z/Usings.cs": "global using Xunit;",
+    }, captured=False)
+    graph["nodes"].append({"id": "using-file", "kind": "file", "file": "z/Usings.cs", "label": "Usings.cs"})
+    for node in graph["nodes"]:
+        node.update(_origin="ast", file_type="code")
+    monkeypatch.setitem(dotnet_test_discovery.DEFAULT_LIMITS, "maxSourceFiles", 3)
+    result = enrich_dotnet_test_discovery(graph, tmp_path, rules("xunit"))
+    assert [entry["label"] for entry in entries(result)] == ["Found"]
+    provider = result["metadata"]["testDiscovery"]["dotnet"]
+    assert provider["status"] == "partial"
+    assert provider["coverage"]["files"] == 3
+    assert any("shadow" in warning for warning in provider["warnings"])
+
+
+@pytest.mark.parametrize("origin,file_type", [("inferred", "code"), ("ast", "documentation")])
+def test_synthetic_or_non_code_origin_cannot_be_a_handler(tmp_path, origin, file_type):
+    """An annotation by itself cannot turn a non-source node into an entry."""
+    graph = project(tmp_path, {"tests/Suite.cs": "using Xunit; class C { [Fact] void Run() {} }"}, captured=False)
+    for node in graph["nodes"]:
+        node.update(_origin=origin, file_type=file_type)
+    assert entries(enrich_dotnet_test_discovery(graph, tmp_path, rules("xunit"))) == []

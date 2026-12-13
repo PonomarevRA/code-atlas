@@ -950,6 +950,7 @@ class ProjectStore:
         from .agent_views import search_nodes
         from .checkout_compact import compact_checkout_search
         from .search_activity import interactive_search
+        from .compact_search_storage import MIN_SOURCE_BYTES, save_index
 
         with self._search_pages.lock, interactive_search():
             stamp = self._search_stamp(path)
@@ -959,9 +960,10 @@ class ProjectStore:
                 return result
 
             index = None
-            if stamp[1] + stamp[3] > MAX_PUBLISHED_SOURCE_BYTES:
+            size = stamp[1] + stamp[3]
+            if size > MAX_PUBLISHED_SOURCE_BYTES or (compact and size >= MIN_SOURCE_BYTES):
                 identity = (project_id, path, stamp)
-                result, index = self._large_search(identity, query, limit, exclude_kinds, compact)
+                result, index, built = self._large_search(identity, query, limit, exclude_kinds, compact)
             else:
                 with self.lock:
                     graph = self._published_snapshot(project_id, path)
@@ -972,6 +974,8 @@ class ProjectStore:
             if compact:
                 result = compact_checkout_search(result)
             if index is not None:
+                if built:
+                    save_index(self.data_dir, index)
                 self._search_pages.compact_index = index
             self._search_pages.publish(key, result)
             return result
@@ -981,20 +985,30 @@ class ProjectStore:
 
         Only compact queries can use the reduced search fields. The caller must
         revalidate the source and overlays before publishing either cache entry.
+        Return the page, optional index and whether a fresh index needs persistence.
         """
         from .agent_views import search_nodes
         from .compact_search_index import build_compact_index
+        from .compact_search_storage import load_index
 
-        _, path, _ = identity
+        project_id, path, stamp = identity
         if compact:
             index = self._search_pages.compact_index
-            if index is not None and index.identity == identity:
-                return index.search(query, limit, exclude_kinds), index
-            self._search_pages.compact_index = None
+            if index is None or index.identity != identity:
+                self._search_pages.compact_index = None
+                index = load_index(self.data_dir, identity)
+            if index is not None:
+                try:
+                    return index.search(query, limit, exclude_kinds), index, False
+                except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
+                    # A malformed lazy block is a cache miss, never a partial search result.
+                    self._search_pages.compact_index = None
             del index
-
-        if compact:
-            graph = self._interactive_view(identity).graph
+            if stamp[1] + stamp[3] <= MAX_PUBLISHED_SOURCE_BYTES:
+                with self.lock:
+                    graph = self._published_snapshot(project_id, path)
+            else:
+                graph = self._interactive_view(identity).graph
         else:
             graph = self._read_graph(path)
             graph['metadata']['snapshotId'] = path.parent.name
@@ -1003,9 +1017,9 @@ class ProjectStore:
                 graph = self.semantic_overlay.project(graph, path, self.mods)
         index = build_compact_index(identity, graph) if compact else None
         if index is None:
-            return search_nodes(graph, query, limit, exclude_kinds), None
+            return search_nodes(graph, query, limit, exclude_kinds), None, False
         del graph
-        return index.search(query, limit, exclude_kinds), index
+        return index.search(query, limit, exclude_kinds), index, True
 
     def _search_stamp(self, path):
         """Include every manifest object plus health, semantic and provider inputs in cache identity."""

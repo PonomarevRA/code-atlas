@@ -13,7 +13,9 @@ from .checkout_web_search import WEB_TYPES, literal_lines, web_declarations
 from .build_progress import progress_for
 from .language_analysis.runtime import AnalysisCache, compact, language_name
 from .mcp_response_budget import json_bytes
+from .interface_source import text as node_text
 from .member_declarations import callable_initializer, declaration_name, method_parameters
+from .member_languages import spec
 from .project_file_inventory import SKIP_DIRECTORIES
 from .source_viewer import MAX_SOURCE_BYTES, SourceError, _read_regular_file, _source_path
 from .store import StoreError
@@ -23,6 +25,10 @@ MAX_AST_NODES = 20_000
 MAX_DECLARATION_CHARS = 240
 VERSION = 'checkout-file-declarations-v3'
 _FILE_ALIASES = {'.pyi': '.py', '.cts': '.ts', '.mts': '.ts'}
+# These parsers locate function definitions only. They do not enable code-health
+# analysis, run preprocessors or source the shell file.
+_FUNCTION_GRAMMARS = {'.c': spec('c', '', 'function_definition', ''),
+                      '.sh': spec('bash', '', 'function_definition', '')}
 
 
 def _file_path(root: Path, name: str) -> Path:
@@ -55,6 +61,26 @@ def _generation(build: dict) -> str | None:
     return build['jobId'] or build['publishedSnapshotId']
 
 
+def _c_function(node, source):
+    """Follow nested C declarators without visiting every argument or confusing return types."""
+    part = node.child_by_field_name('declarator')
+    parameters = None
+    while part is not None:
+        if part.type == 'identifier':
+            return node_text(part, source), 'callable', node_text(parameters, source)
+        if part.type == 'function_declarator':
+            # For a function returning a function pointer, the inner parameters belong to the name.
+            parameters = part.child_by_field_name('parameters')
+        if part.type == 'parenthesized_declarator':
+            # A leading comment is a named child too, ahead of the actual declarator.
+            part = part.named_child(0)
+            while part is not None and (part.is_extra or part.type == 'comment'):
+                part = part.next_named_sibling
+        else:
+            part = part.child_by_field_name('declarator')
+    return '', '', ''
+
+
 def _declaration(node, source, language) -> tuple[str, str, str]:
     """
     Extract one lexical declaration using bytes or bounded disk-backed slices.
@@ -66,6 +92,8 @@ def _declaration(node, source, language) -> tuple[str, str, str]:
     Returns:
         Name, declaration kind and parameter expression; empty strings for other nodes.
     """
+    if language.name == 'c' and node.type == 'function_definition':
+        return _c_function(node, source)
     if not isinstance(source, bytes):
         from .large_source_search import declaration_parts
         if node.type in language.classes:
@@ -167,6 +195,8 @@ def _search_declarations(tree, source, language, query: str, limit: int) -> dict
     text_limited = getattr(source, 'truncated', False)
     syntax_errors = tree.root_node.has_error
     kinds = ['type', 'callable', 'constructor']
+    if language.name in {'c', 'bash'}:
+        kinds = ['callable']
     if term and language.name in {'javascript', 'typescript'}:
         kinds.append('variable')
     return {'declarations': matches, 'total': total,
@@ -234,7 +264,7 @@ def search_checkout_file(entry, path: str, query: str, limit: int) -> dict:
         relative = _file_path(root, path)
         # Additional suffixes use the exact same grammar only for file-local analysis.
         suffix = relative.suffix.lower()
-        language = language_for('file' + _FILE_ALIASES.get(suffix, suffix))
+        language = _FUNCTION_GRAMMARS.get(suffix) or language_for('file' + _FILE_ALIASES.get(suffix, suffix))
         web_type = WEB_TYPES.get(suffix)
         if language is None and not web_type:
             raise SourceError('No declaration grammar is available for this source type.', 415)

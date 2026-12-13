@@ -29,6 +29,12 @@ class AgentViewError(RuntimeError):
         self.status = status
 
 
+def searchable_coordinates(node):
+    """Fold name, ID and paths identically for streaming and block-index search."""
+    keys = ('label', 'id', 'file', 'source_file')
+    return ' '.join(str(node.get(key) or '') for key in keys).casefold()
+
+
 def search_nodes(graph: dict, query: str, limit: int = 120, exclude_kinds: list[str] | None = None,
                  exclude_ids: set[str] | None = None, load_fact_index=None, *, include_hints=True) -> dict:
     """
@@ -54,32 +60,43 @@ def search_nodes(graph: dict, query: str, limit: int = 120, exclude_kinds: list[
     needle = query.strip().casefold()
     encoded_needle = needle.encode("utf-8", "surrogatepass")
     captions, aliases = caption_matches(graph, needle, excluded, excluded_node_ids)
-    matches = []
-    total = 0
+    candidates = _linear_candidates(graph, excluded, excluded_node_ids, needle, encoded_needle, load_fact_index)
+    return ranked_page(graph, needle, limit, captions, aliases if include_hints else {}, candidates)
+
+
+def _linear_candidates(graph, excluded, excluded_node_ids, needle, encoded_needle, load_fact_index):
+    """Test raw snapshot fields, avoiding the fact loader until the first coordinate miss."""
     facts, index_loaded = None, False
     for index, node in enumerate(graph.get("nodes", [])):
         if node["id"] in excluded_node_ids or str(node.get("kind", "")).casefold() in excluded:
             continue
-        matched = needle in " ".join(str(node.get(key) or "") for key in ("label", "id", "file", "source_file")).casefold()
+        matched = needle in searchable_coordinates(node)
         if not matched:
             # A label-only match needs no fact traversal or cold index construction.
             if not index_loaded and load_fact_index is not None:
                 facts = load_fact_index()
                 index_loaded = True
             matched = encoded_needle in facts[index] if facts is not None else matches_analysis_facts(node, needle)
-        hint = route_hint(node, aliases) if include_hints and aliases and not matched else None
+        yield node, matched
+
+
+def ranked_page(graph, needle, limit, captions, aliases, candidates):
+    """Rank filtered (node, lexical hit) pairs in source order, retaining only the top page."""
+    matches = []
+    total = 0
+    for index, (node, matched) in enumerate(candidates):
+        hint = route_hint(node, aliases) if aliases and not matched else None
         if not (matched or hint or node['id'] in captions):
             continue
         total += 1
         # The unique input position keeps duplicate raw IDs stable without comparing dicts.
         priority, reason = match_priority(node, needle, captions, hint)
         if limit and (len(matches) < limit or (priority, node['id']) < matches[-1][:2]):
-            insort(matches, (priority, node['id'], index, reason, hint))
+            insort(matches, (priority, node['id'], index, reason, hint, node))
             if len(matches) > limit:
                 matches.pop()
     previews = []
-    for _, _, index, reason, hint in matches:
-        node = graph['nodes'][index]
+    for _, _, _, reason, hint, node in matches:
         preview = {key: node.get(key) for key in ('id', 'label', 'kind', 'file', 'line')}
         if needle:
             preview['matchReason'] = reason
