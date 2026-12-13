@@ -3,13 +3,12 @@ from collections import defaultdict
 from copy import deepcopy
 import hashlib
 from pathlib import Path
-import re
 
 from .attribute_facts import attribute_facts
 from .test_coverage import LIMITS as DEFAULT_LIMITS
-from .test_coverage_sources import (METHOD_TYPES, TYPE_TYPES, SourceBudget, declaration_status,
+from .test_coverage_sources import (TYPE_TYPES, SourceBudget, declaration_status,
                                     index_raw_files, literal_string, namespace_of, raw_line,
-                                    scan_csharp, source_text, stable_id, walk)
+                                    scan_csharp, stable_id)
 
 VERSION = "dotnet-test-discovery-v1"
 FRAMEWORKS = {"xunit", "nunit", "mstest"}
@@ -37,55 +36,46 @@ def _namespace_scopes(ast) -> list:
     return scopes
 
 
-def _source_contexts(budget: SourceBudget, limits: dict) -> tuple[dict, set]:
-    """Index already-read AST declarations/imports without a second filesystem read."""
-    from tree_sitter import Language, Parser
-    import tree_sitter_c_sharp
-    parser = Parser(Language(tree_sitter_c_sharp.language()))
-    contexts, local_types, inspected, global_usings = {}, set(), 0, []
-    for filename, source in budget.files.items():
-        if not source:
-            continue
-        content = source["content"]
-        tree = parser.parse(content)
-        context = {"source": source, "usings": [], "namespace": "", "methods": {}}
-        types = []
-        for item in walk(tree.root_node):
-            inspected += 1
-            if inspected > limits["maxAstNodes"]:
-                budget.truncated["astNodes"] = True
-                return contexts, local_types
-            if item.type == "file_scoped_namespace_declaration":
-                context["namespace"] = source_text(item.child_by_field_name("name"), content)
-            elif item.type == "using_directive":
-                value = source_text(item, content).strip()
-                imported = re.fullmatch(r"(?:global\s+)?using\s+([\w.]+)\s*;", value)
-                alias = re.fullmatch(r"(?:global\s+)?using\s+(\w+)\s*=\s*([\w.:]+)\s*;", value)
-                using = {"scope": _namespace_scopes(item)[-1],
-                         "import": imported[1] if imported else None,
-                         "alias": (alias[1], alias[2]) if alias else None}
-                if value.startswith("global "):
-                    global_usings.append(using)
-                else:
-                    context["usings"].append(using)
-            elif item.type in TYPE_TYPES:
-                types.append(item)
-            elif item.type in METHOD_TYPES:
-                name = source_text(item.child_by_field_name("name"), content)
-                context["methods"][(item.start_point.row + 1, item.start_point.column + 1, name)] = item
-        for item in types:
-            name = source_text(item.child_by_field_name("name"), content)
-            namespace = namespace_of(item, content, context["namespace"])
-            local_types.add(_canonical(name if namespace == "<global>" else namespace + "." + name))
-        contexts[filename] = context
-    for context in contexts.values():
-        context["globalUsings"] = global_usings
-    return contexts, local_types
+class _TestContexts:
+    """Keep lexical facts across files, releasing each syntax tree after its scan."""
+
+    def __init__(self, nodes):
+        """Use raw ownership from the inventory for exact source-to-method matches."""
+        self.raw = {node["id"]: node for node in nodes}
+        self.files = {}
+        self.local_types = set()
+        self.global_usings = []
+
+    def capture(self, source, namespace, usings, types, methods):
+        """Store only primitive values needed after later global imports and types are known."""
+        context = {"usings": [], "methods": {}}
+        for item, is_global, imported, alias in usings:
+            using = {"scope": _namespace_scopes(item)[-1], "import": imported, "alias": alias}
+            if is_global:
+                self.global_usings.append(using)
+            else:
+                context["usings"].append(using)
+        for item, name in types:
+            owner = namespace_of(item, source["content"], namespace)
+            self.local_types.add(_canonical(name if owner == "<global>" else owner + "." + name))
+        for method, ast in methods:
+            raw = self.raw.get(method["ownerNodeId"])
+            if not raw or raw_line(raw) is None:
+                continue
+            captured = raw.get("attributeFacts") or {}
+            if captured.get("sourceHash") != source["sourceHash"] or captured.get("status") not in {"parsed", "partial"}:
+                captured = attribute_facts(ast, source["content"], source["file"])
+            # Fixtures belong to the nearest lexical type, not to an inferred base class.
+            parent = ast.parent
+            while parent is not None and parent.type not in TYPE_TYPES:
+                parent = parent.parent
+            owner = (source["file"], parent.start_byte) if parent is not None else None
+            context["methods"][method["id"]] = (_namespace_scopes(ast), owner, captured)
+        self.files[source["file"]] = context
 
 
-def _method_context(context: dict, ast) -> dict:
+def _method_context(context: dict, scopes: list) -> dict:
     """Combine captured global usings with this declaration's lexical namespace scopes."""
-    scopes = _namespace_scopes(ast)
     imports, aliases = set(), {}
     directives = list(context.get("globalUsings", []))
     for scope in [None, *reversed(scopes[1:])]:
@@ -119,12 +109,8 @@ def _qualified(attribute: dict, context: dict, namespace: str, known: set, local
     return next(iter(matches)) if len(matches) == 1 else None
 
 
-def _scoped_facts(raw: dict, method: dict, context: dict, ast, known: set, local: set) -> list[dict]:
-    """Reuse matching captured attributes, or capture this exact bounded AST declaration."""
-    captured = raw.get("attributeFacts") or {}
-    source = context["source"]
-    if captured.get("sourceHash") != source["sourceHash"] or captured.get("status") not in {"parsed", "partial"}:
-        captured = attribute_facts(ast, source["content"], source["file"])
+def _scoped_facts(raw: dict, method: dict, context: dict, captured: dict, known: set, local: set) -> list[dict]:
+    """Qualify the captured declaration after the file set has been inspected."""
     result = []
     for group in captured.get("groups", []):
         for attribute in group.get("attributes", []):
@@ -145,18 +131,10 @@ def _method_records(inventory: dict, contexts: dict, raw_nodes: dict, known: set
     for method in inventory["methods"]:
         raw = raw_nodes.get(method.get("ownerNodeId"))
         context = contexts.get(method["file"])
-        if not raw or not context or raw_line(raw) is None:
+        if not raw or not context or method["id"] not in context["methods"]:
             continue
-        key = method["line"], method["column"], method["name"]
-        ast = context["methods"].get(key)
-        if ast is None or ast.type != "method_declaration" or method["sourceStatus"] != "parsed":
-            continue
-        facts = _scoped_facts(raw, method, _method_context(context, ast), ast, known, local)
-        # The nearest lexical type identifies sibling fixtures; inheritance is not inferred.
-        parent = ast.parent
-        while parent is not None and parent.type not in TYPE_TYPES:
-            parent = parent.parent
-        owner = (method["file"], parent.start_byte) if parent is not None else None
+        scopes, owner, captured = context["methods"][method["id"]]
+        facts = _scoped_facts(raw, method, _method_context(context, scopes), captured, known, local)
         records[method["id"]] = {"method": method, "raw": raw, "facts": facts, "owner": owner}
     return records
 
@@ -309,8 +287,13 @@ def _capture_sources(graph: dict, result: dict, root: Path, provider: dict) -> t
     limits = dict(DEFAULT_LIMITS)
     budget = SourceBudget(root, str((graph.get("metadata") or {}).get("snapshotId") or "capture"), limits)
     try:
-        inventory = scan_csharp(budget, raw_graph, files, limits)
-        contexts, local = _source_contexts(budget, limits)
+        collector = _TestContexts(raw_graph["nodes"])
+        inventory = scan_csharp(budget, raw_graph, files, limits, on_file=collector.capture)
+        contexts, local = collector.files, collector.local_types
+        # A partial syntax walk cannot establish a full set of global using declarations.
+        if not budget.truncated["astNodes"]:
+            for context in contexts.values():
+                context["globalUsings"] = collector.global_usings
     except (ImportError, UnicodeError, ValueError, TypeError, OSError) as error:
         provider["warnings"].append(f"C# test inventory unavailable: {type(error).__name__}.")
         inventory, contexts, local = {"methods": [], "tests": [], "truncation": {}}, {}, set()

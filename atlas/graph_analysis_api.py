@@ -223,7 +223,8 @@ def register_graph_analysis_routes(app: FastAPI, store: ProjectStore, *,
 
         try:
             if description_reads_shared_graph:
-                result = store._read_snapshot_analysis(project_id, body.snapshotId, read_description)
+                result = store._read_snapshot_analysis(project_id, body.snapshotId, read_description,
+                                                       description=('project', body.nodeId))
             else:
                 project_path, snapshot = store.comparison_snapshot(project_id)
                 if snapshot["metadata"]["snapshotId"] != body.snapshotId:

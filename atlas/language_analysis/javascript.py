@@ -21,6 +21,11 @@ _DECLARATIONS = {
 }
 _BINDINGS = {'variable_declarator': 'name', 'public_field_definition': 'name',
              'field_definition': 'property', 'pair': 'key'}
+_IDENTIFIERS = {'identifier', 'type_identifier', 'shorthand_property_identifier_pattern'}
+_FACT_TYPES = set(_DECLARATIONS) | set(_BINDINGS) | {
+    'assignment_expression', 'import_specifier', 'call_expression', 'new_expression',
+}
+_FACTS_WITH_SHADOWING = _FACT_TYPES | _IDENTIFIERS
 _TEST_MODULES = {b'vitest', b'@jest/globals', b'node:test', b'@playwright/test', b'mocha'}
 
 
@@ -131,24 +136,24 @@ class _Analysis:
                 self.append('tests', test)
 
     def visit(self, node, owner):
-        """Record one named node and return the lexical owner for its children."""
+        """Collect a candidate declaration, call or diagnostic and return the lexical owner."""
         if node.is_error or node.is_missing:
             self.report('javascript.syntax', node.start_point.row + 1,
                         'Check the syntax near this location using the target parser.', 'error')
             return owner
-        if (node.type in {'identifier', 'type_identifier', 'shorthand_property_identifier_pattern'}
-                and node.end_byte - node.start_byte == 7 and node.text == b'Promise'):
-            self.shadows_promise |= _possible_binding(node.parent)
+        if node.type in _IDENTIFIERS:
+            if node.end_byte - node.start_byte == 7 and node.text == b'Promise':
+                self.shadows_promise |= _possible_binding(node.parent)
+            return owner
         if node.has_error:
             return owner
         if node.type == 'import_specifier':
             alias = _test_binding(node)
             if alias:
                 self.test_names.add(alias)
+            return owner
         if node.type in {'call_expression', 'new_expression'}:
             self.record_call(node)
-            return owner
-        if node.type not in _DECLARATIONS and node.type not in _BINDINGS and node.type != 'assignment_expression':
             return owner
         name, kind = _declaration(node)
         if not name or name.type not in {'identifier', 'type_identifier', 'property_identifier',
@@ -164,14 +169,18 @@ class _Analysis:
                                          qualifiedName=qualified))
         return qualified
 
-    def walk(self, tree):
-        """Traverse in source order with a tree cursor and O(depth) auxiliary memory."""
+    def walk(self, tree, content):
+        """Count every node against the traversal budget but visit only evidence candidates."""
+        # Identifier checks can only contribute when this exact token might be shadowed.
+        candidates = _FACTS_WITH_SHADOWING if b'Promise' in content else _FACT_TYPES
         cursor = tree.walk()
         owners = ['']
         for _ in range(_MAX_NODES):
             node = cursor.node
             if node.is_named or node.is_missing:
-                owner = self.visit(node, owners[-1])
+                owner = owners[-1]
+                if node.type in candidates or node.is_error or node.is_missing:
+                    owner = self.visit(node, owner)
                 if not node.is_error and cursor.goto_first_child():
                     if len(owners) >= _MAX_DEPTH:
                         raise OverflowError
@@ -199,7 +208,7 @@ def analyze(path: str, content: bytes, *, tree=None) -> dict:
             tree = _parser(analysis.suffix).parse(content)
         if tree.root_node.has_error:
             analysis.result['status'] = 'partial'
-        analysis.walk(tree)
+        analysis.walk(tree, content)
     except OverflowError:
         analysis.result.update(status='partial', truncated=True)
         if len(analysis.result['diagnostics']) < _MAX_ROWS['diagnostics']:

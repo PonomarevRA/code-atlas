@@ -6,7 +6,7 @@ import { colorSchemePicker } from './color-scheme.js';
 import { menuViewportPlacement } from './menu-placement.js';
 let menuRevision = 0;
 const referencePages = new Set(['/documents.html', '/language-docs.html', '/library-docs.html',
-  '/wiki.html', '/engine-setup.html', '/technical.html']);
+  '/wiki.html', '/artifacts.html', '/engine-setup.html', '/technical.html']);
 const mapRouteKey = 'atlas-reference-map-return';
 
 /** Remembers this tab's last map route. A direct visit falls back to the map home. */
@@ -84,9 +84,13 @@ async function renderMenu(locale) {
       summary.append(icon);
     } else summary.textContent = labels.menu;
     const nav = document.createElement('nav'); nav.setAttribute('aria-label', labels.menu);
-    for (const [href, label] of [['/', labels.code], ['/data.html', labels.data], ['/documents.html', labels.documents], ['/language-docs.html', labels.references], ['/library-docs.html', labels.libraries], ['/research.html', locale === 'ru' ? 'Разобраться в проекте' : 'Explore project'], ['/mods.html', labels.mods], ['/health.html', labels.health], ['/architecture.html', locale === 'ru' ? 'Архитектурные проверки' : 'Architecture checks'], ['/change-review.html', locale === 'ru' ? 'Обзор изменений' : 'Change review'], ['/wiki.html', 'Wiki Atlas'], ['/technical.html', labels.technical]]) {
+    for (const [href, label] of [['/', labels.code], ['/data.html', labels.data], ['/artifacts.html', locale === 'ru' ? 'Артефакты сборки' : 'Build artifacts'], ['/documents.html', labels.documents], ['/language-docs.html', labels.references], ['/library-docs.html', labels.libraries], ['/research.html', locale === 'ru' ? 'Разобраться в проекте' : 'Explore project'], ['/mods.html', labels.mods], ['/health.html', labels.health], ['/architecture.html', locale === 'ru' ? 'Архитектурные проверки' : 'Architecture checks'], ['/change-review.html', locale === 'ru' ? 'Обзор изменений' : 'Change review'], ['/wiki.html', 'Wiki Atlas'], ['/technical.html', labels.technical]]) {
       const link = document.createElement('a'); link.href = href === '/' && referenceRail ? mapReturnHref() : href; link.textContent = label;
-      if (href === '/research.html') {
+      if (href === '/artifacts.html') {
+        const repo = new URLSearchParams(location.search).get('repo');
+        if (repo) link.href += '?projectId=' + encodeURIComponent(repo);
+        else if (location.pathname === href) link.href += location.search;
+      } else if (href === '/research.html') {
         const context = new URLSearchParams(location.search), query = new URLSearchParams();
         for (const key of ['repo', 'node']) if (context.get(key)) query.set(key, context.get(key));
         if (query.size) link.href += '?' + query;

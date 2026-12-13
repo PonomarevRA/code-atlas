@@ -6,6 +6,8 @@ from fastapi.responses import JSONResponse
 from .checkout_maps_api import SessionId
 from .mcp_response_budget import json_bytes
 from .position_context import PositionContextError, PositionContextInput, build_position_context
+from .position_context.graph import bound
+from .position_context.models import VERSION
 from .store import ProjectStore, StoreError
 
 
@@ -28,13 +30,18 @@ def read_position_context(store, project_id, body, *, session_id=None):
         return build_position_context(root, graph, body)
 
     if type(store) is ProjectStore:
-        result = store._read_snapshot_analysis(project_id, body.snapshotId, analyze)
+        result = store._read_snapshot_analysis(project_id, body.snapshotId, analyze,
+                                               position_key=body.model_dump_json())
     else:
         result = analyze(*store.comparison_snapshot(project_id))
     store.assert_snapshot(project_id, body.snapshotId)
     response = {**result, 'projectId': project_id}
     if session_id is not None:
         response.update(checkoutSessionId=session_id, temporary=True)
+    if response.get('version') == VERSION:
+        # The core cannot know the project/session envelope. Refit whole records,
+        # keeping the verified anchor and all mandatory IDs intact.
+        return bound(response)
     if json_bytes(response) > MAX_RESPONSE_BYTES:
         raise StoreError('Position context exceeds 64000 bytes; reduce depth/maxNodes/maxEdges.', 413)
     return response

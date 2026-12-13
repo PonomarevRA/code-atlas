@@ -74,9 +74,10 @@ def encode_health_payloads(payload: dict) -> dict:
     return result
 
 
-def decode_health_payloads(payload: dict) -> dict:
+def decode_health_payloads(payload: dict, *, read_only=False) -> dict:
     """Expand validated references into independent JSON objects for each node.
 
+    Only internal read-only projections can share validated table rows.
     Plain legacy JSON is unchanged. Bad versions/references fail closed; a logical
     health expansion budget prevents compact damaged input from allocating without
     bound. The budget matches the existing background snapshot byte allowance.
@@ -118,6 +119,6 @@ def decode_health_payloads(payload: dict) -> dict:
     for health, field, index in references:
         # Native JSON reconstruction keeps the same owned dictionary/list
         # isolation as deepcopy, without a Python-level visit for every leaf.
-        health[field] = json.loads(encoded_rows[field][index])
+        health[field] = tables[field][index] if read_only else json.loads(encoded_rows[field][index])
     payload.pop(MARKER)
     return payload

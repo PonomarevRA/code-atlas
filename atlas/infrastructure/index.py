@@ -2,6 +2,7 @@
 from collections import defaultdict, OrderedDict
 from concurrent.futures import Future, TimeoutError
 from hashlib import sha256
+from itertools import islice
 from pathlib import Path
 from threading import Lock, RLock, Thread
 import fnmatch
@@ -9,7 +10,7 @@ import os
 import re
 import time
 from ..source_viewer import read_node_source, SourceError
-from .syntax import GRAMMARS, parse, literal
+from .syntax import GRAMMARS, Syntax, parse, literal
 from .providers import detect_calls, VERSION
 from .configuration import configuration, safe_name
 from .csharp import declarations, orm_facts
@@ -211,6 +212,22 @@ def _candidates(root, graph):
     return CandidateFiles(sorted(files), discovery)
 
 
+def _local_calls(syntax, remaining):
+    """Detach local operations before parsing the next file, without binding configuration yet.
+
+    Only C# needs syntax nodes from other files. The providers emit plain facts,
+    and the resolver still needs the file, language and source hash. Keep one
+    overflow record across the page so the final ordered pass detects truncation.
+    """
+    from ..architecture_http import http_facts
+    facts = list(islice(detect_calls(syntax), remaining))
+    for fact in facts:
+        fact.pop('callee', None)  # Only C# uses receiver chains to resolve producers.
+    remaining -= len(facts)
+    http = http_facts(syntax.source, syntax=syntax)[:remaining] if remaining else []
+    return facts, http
+
+
 class InfrastructureIndex:
     """Resource identities and candidates are local facts, never runtime environment selection."""
     def __init__(self, root, graph, snapshot_id, files, *, file_offset=0):
@@ -224,12 +241,13 @@ class InfrastructureIndex:
         self.coverage.update(analysisScope='graph-owned-supported-files', supportedExtensions=sorted(GRAMMARS))
         self.coverage['configurationDiscovery'] = dict(getattr(files, 'discovery', {'status': 'complete'}))
         started = time.monotonic()
-        tables, sets = self._read_sources(files, started)
-        self._analyze_sources(tables, sets, started)
+        tables, sets, local_calls = self._read_sources(files, started)
+        self._analyze_sources(tables, sets, local_calls, started)
 
     def _read_sources(self, files, started):
         """Read a bounded corpus and retain only explicit declarations/configuration metadata."""
         tables, sets, size, ast_nodes = defaultdict(list), defaultdict(list), 0, 0
+        local_calls, remaining = {}, MAX_FACTS + 1
         for filename in files[self.file_offset:self.file_offset + MAX_FILES]:
             if size >= MAX_BYTES or time.monotonic() - started > 25:
                 self.coverage['limited'] = True
@@ -258,15 +276,23 @@ class InfrastructureIndex:
                     self.coverage['processedFiles'] -= 1
                     self.coverage['limited'] = True
                     break
+                if syntax.language != 'csharp':
+                    facts, http = _local_calls(syntax, remaining)
+                    remaining -= len(facts) + len(http)
+                    # Preserve source order and resolution context, releasing
+                    # the complete tree and the duplicate UTF-8 byte buffer.
+                    self.syntaxes[filename] = Syntax(source, syntax.language, b'', [])
+                    local_calls[filename] = facts, http
+                    del syntax
+                    continue
                 self.syntaxes[filename] = syntax
-                if syntax.language == 'csharp':
-                    symbols, mapped_tables, mapped_sets = declarations(syntax)
-                    for symbol in symbols:
-                        self.symbols[symbol['name']].append(symbol)
-                    for entity, names in mapped_tables.items():
-                        tables[entity].extend(names)
-                    for name, entity in mapped_sets.items():
-                        sets[name].extend(entity)
+                symbols, mapped_tables, mapped_sets = declarations(syntax)
+                for symbol in symbols:
+                    self.symbols[symbol['name']].append(symbol)
+                for entity, names in mapped_tables.items():
+                    tables[entity].extend(names)
+                for name, entity in mapped_sets.items():
+                    sets[name].extend(entity)
             except SourceError:
                 self.coverage['processedFiles'] += 1
                 self.coverage['unavailableFiles'] += 1
@@ -280,9 +306,9 @@ class InfrastructureIndex:
             self.coverage['limited'] = True
         self.coverage['coverageScope'] = 'file-page' if self.file_offset or next_offset < len(files) else 'all-candidates'
         self.coverage['crossPageBindingsComplete'] = self.coverage['coverageScope'] == 'all-candidates'
-        return tables, sets
+        return tables, sets, local_calls
 
-    def _analyze_sources(self, tables, sets, started):
+    def _analyze_sources(self, tables, sets, local_calls, started):
         """Prepare bindings once, project common facts, then release temporary syntax trees."""
         from ..architecture_http import http_facts
         from .csharp_bindings import ProducerBindings
@@ -300,10 +326,13 @@ class InfrastructureIndex:
             if time.monotonic() - started > 35:
                 self.coverage['limited'] = True
                 break
-            facts = list(detect_calls(syntax))
-            if syntax.language == 'csharp':
+            if filename in local_calls:
+                facts, http = local_calls.pop(filename)
+            else:
+                facts = list(detect_calls(syntax))
                 facts.extend(orm_facts(syntax, sets, tables))
                 facts.extend(query_facts(syntax, tables, generic_tables, context_types))
+                http = http_facts(self.sources[filename], syntax=syntax)
             for fact in facts:
                 if count >= MAX_FACTS:
                     self.coverage['limited'] = True
@@ -315,7 +344,7 @@ class InfrastructureIndex:
                 count += 1
             # HTTP shares this parse/cache with messaging and DB rather than being
             # reparsed for every architecture visit or concurrent overview request.
-            for fact in http_facts(self.sources[filename], syntax=syntax):
+            for fact in http:
                 if count >= MAX_FACTS:
                     self.coverage['limited'] = True
                     break

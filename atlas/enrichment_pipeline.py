@@ -23,7 +23,8 @@ from .c_family_build_facts import attach_c_family_build_facts
 PIPELINE_VERSION = 'atlas-features-v10'
 
 
-def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = None, file_inventory: dict | None = None) -> dict:
+def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = None, file_inventory: dict | None = None,
+                    progress=None) -> dict:
     """
     Enrich a fresh graph with file-local batches and ordered project passes.
 
@@ -33,6 +34,12 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
     global dispatch/discovery order and each local pass's whole-snapshot budgets.
     The raw vendor JSON file is never mutated.
     """
+    def phase(name, completed):
+        """Count ordered groups, including the final grouping pass owned by the store."""
+        if progress is not None:
+            progress.analysis = (name, completed, 8)
+
+    phase('discovery', 0)
     rules = analysis_rules or {'projectRules': [], 'testFrameworks': [], 'mods': [], 'fingerprint': ''}
     if rules.get('markupProviders'):
         from .project_file_inventory import project_file_inventory
@@ -48,11 +55,14 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
     graph['metadata'].pop('languageRuntimeContexts', None)
     if runtime_contexts:
         graph['metadata']['languageRuntimeContexts'] = runtime_contexts
+    phase('dispatch', 1)
     graph = enrich_interface_dispatch(graph, root, dotnet_projects=dotnet_contexts)
     stages = [('delegate-dispatch', enrich_delegate_dispatch),
               ('members', enrich_member_graph), ('attributes', enrich_attribute_graph)]
-    for name, transform in stages:
+    for index, (name, transform) in enumerate(stages, start=1):
+        phase(name, index)
         graph = transform(graph, root)
+    phase('tests-and-entries', 4)
     record_recovered_cpp_members(graph)
     attach_c_family_build_facts(graph, root)
     graph = enrich_test_discovery(graph, root, rules)
@@ -61,7 +71,9 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
     if any(rule.get('language') == 'csharp' for rule in rules.get('testFrameworks', [])):
         from .dotnet_test_discovery import enrich_dotnet_test_discovery
         graph = enrich_dotnet_test_discovery(graph, root, rules)
+    phase('code-health', 5)
     graph = enrich_code_health(graph)
+    phase('overview', 6)
     graph = capture_overview(graph, root)
     graph = capture_integration_shadow(graph, root)
     graph.setdefault('metadata', {})['analysisMods'] = deepcopy(rules)
@@ -73,4 +85,5 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
                        'project-discovery':'project-index', 'language-runtime-contexts':'bounded-manifests',
                        'test-discovery':'project-index',
                        'code-health':'global-graph', 'integration-shadow':'bounded-file-candidates'}}
+    phase('grouping', 7)
     return graph

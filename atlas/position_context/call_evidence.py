@@ -1,7 +1,8 @@
 """Report visible gaps separately from position resolution and raw graph edges."""
 import ast
+from collections import Counter
 
-from ..flow_languages.parsed_source import parsed_tree
+from ..flow_languages.parsed_source import parsed_tree, retained_python_context
 
 
 _SITE_BUDGET = 16
@@ -16,6 +17,30 @@ def _scope_items(scope):
         yield item
         if not isinstance(item, (*_FUNCTIONS, ast.ClassDef, ast.Lambda)):
             pending.extend(reversed(list(ast.iter_child_nodes(item))))
+
+
+def python_call_sites(loaded, node):
+    """Count lexical calls in one verified declaration, including opaque flow branches.
+
+    A flow summary can omit calls inside a with statement or after an import.
+    Count by line and final identifier without guessing the runtime receiver,
+    crossing nested definitions, or admitting two same-name calls on one line.
+    """
+    from ..flow_languages.python_support.source import declaration_context, resolve
+    tree = parsed_tree(loaded, 'python', lambda data: ast.parse(loaded['text']))
+    declarations, limited = retained_python_context(loaded, tree, lambda: declaration_context(tree))
+    selected = None if limited else resolve(declarations, node)
+    sites = Counter()
+    if not selected or not isinstance(selected[0], _FUNCTIONS):
+        return sites
+    for item in _scope_items(selected[0]):
+        if not isinstance(item, ast.Call):
+            continue
+        if isinstance(item.func, ast.Name):
+            sites[item.lineno, item.func.id] += 1
+        elif isinstance(item.func, ast.Attribute):
+            sites[item.lineno, item.func.attr] += 1
+    return sites
 
 
 def _bindings(function, name):

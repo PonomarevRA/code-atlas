@@ -225,7 +225,7 @@ class CheckoutMaps:
         projects = entry.store.list_projects()
         project = next((item for item in projects.get('projects', []) if item.get('id') == entry.project_id), None)
         job = projects.get('activeJob')
-        progress = progress_for(entry.store, job, include_outline=True)
+        progress = (job or {}).get('progress') or progress_for(entry.store, job, include_outline=True)
         if progress:
             job = {**job, 'progress': progress}
         return {'sessionId': entry.session_id, 'projectId': entry.project_id, 'temporary': True,

@@ -136,6 +136,9 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     from .analysis_contexts import AnalysisContexts
     analysis_contexts = AnalysisContexts()
     checkout_maps = create_checkout_maps(store.data_dir, store.graphify_runtime.selected)
+    from .artifacts.api import register_artifact_routes
+    from .artifacts.service import ArtifactService
+    artifacts = ArtifactService(store, checkout_maps)
     activity = ActivityJournal(store.data_dir)
     technical_logs = TechnicalJournal(store.data_dir)
     from .release_updates import ReleaseUpdates
@@ -191,7 +194,7 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
             http_state.request_stop()
             release_updates.close()
             failure = None
-            shutdown_services = (("temporary checkout maps", checkout_maps), ("map cleanup", cleanup), ("temporary analysis contexts", analysis_contexts), ("temporary browser sessions", browser_sessions), ("optional semantic engines", engine_enrichment), ("agent activity", activity), ("health refresh", health_refresh), ("research workflows", research), ("remote repositories", remote_repositories),
+            shutdown_services = (("artifact readers", artifacts), ("temporary checkout maps", checkout_maps), ("map cleanup", cleanup), ("temporary analysis contexts", analysis_contexts), ("temporary browser sessions", browser_sessions), ("optional semantic engines", engine_enrichment), ("agent activity", activity), ("health refresh", health_refresh), ("research workflows", research), ("remote repositories", remote_repositories),
                                   ("document search", document_search), ("documents", documents), ("project store", store), ("semantic index", semantic), ("data maps", data_maps),
                                   ("language references", references), ("library documentation", libraries), ("technical logs", technical_logs))
             if module_generations is not None:
@@ -220,6 +223,7 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     app.state.analysis_contexts = analysis_contexts
     app.state.checkout_maps = checkout_maps
     register_checkout_routes(app, checkout_maps)
+    register_artifact_routes(app, artifacts)
     from .integration_shadow_api import register_integration_shadow_routes
     register_integration_shadow_routes(app, store, checkout_maps)
     register_change_review_routes(app, checkout_maps, store.data_dir)
@@ -418,6 +422,12 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     def add_project(body: ProjectInput):
         """Принимает путь и запускает асинхронную сборку."""
         return store.add(body.path)
+
+    @app.get("/api/projects/{project_id}/progress")
+    def map_progress(project_id: str):
+        """Return build, analysis and index progress without loading the graph."""
+        from .map_readiness import project_progress
+        return project_progress(store, semantic, health_refresh, engine_enrichment, project_id)
 
     @app.post("/api/projects/{project_id}/rebuild", status_code=202)
     def rebuild(project_id: str):

@@ -12,7 +12,8 @@ from threading import Lock, RLock
 from uuid import uuid4
 
 from .graphify_adapter import build_graph
-from .build_progress import BuildProgress, inventory_outline
+from .build_progress import BuildProgress, inventory_outline, track_build
+from .map_readiness import build_readiness
 from . import early_declarations, roslyn_build
 from .language_analysis.build import preview
 from .language_analysis.runtime import AnalysisCache
@@ -34,6 +35,7 @@ from .graph_context import read_graph_node, read_graph_neighbors
 from .project_storage import snapshot_directory, temporary_extraction_cache
 from .semantic_overlay import SemanticOverlayReader, semantic_stamp
 from .search_pages import SearchPages
+from .interactive_snapshot import InteractiveSnapshot
 from .snapshot_objects import write_snapshot, read_snapshot
 from .progressive_map import publish_progressive_map, read_orientation
 from .map_maintenance import MapMaintenance, guard_executor, map_operation
@@ -148,7 +150,7 @@ class ProjectStore:
         """Возвращает согласованный снимок списка проектов и текущей сборки."""
         with self.lock:
             projects = [self._public(item) for item in self.projects.values()]
-            active = self.jobs.get(self.active_job)
+            active = self.get_job(self.active_job) if self.active_job else None
             return deepcopy({"projects": projects, "activeJob": active})
 
     def _project(self, project_id: str) -> dict:
@@ -207,7 +209,7 @@ class ProjectStore:
         self.active_job = job_id
         self._progress = BuildProgress(project_id)
         self.executor.submit(self._build, job_id)
-        return deepcopy(job)
+        return self.get_job(job_id)
 
     def _build(self, job_id: str):
         """
@@ -230,13 +232,15 @@ class ProjectStore:
             capture = self.capture_build_provenance
             provenance = capture(project_path) if capture else None
             output = snapshot_directory(self.data_dir, project['id'], job_id)
+            snapshot_started = datetime.now(timezone.utc).isoformat()
             inventory = project_file_inventory(project_path)
             outline = inventory_outline(inventory)
             with self.lock:
                 self._progress.outline = outline
                 self._progress.stage = 'extraction'
             analysis_rules = active_analysis_rules(self.mods, inventory=inventory)
-            with (preview(project_path, output, inventory, analysis_rules, self.language_cache) as local,
+            with (track_build(self._progress), preview(project_path, output, inventory, analysis_rules, self.language_cache,
+                          progress=self._progress) as local,
                   temporary_extraction_cache(output), self.graphify_runtime.activate(),
                   roslyn_build.activate(project_path, output, self.mods, self.data_dir, inventory, analysis_rules)):
                 graph = build_graph(project_path, output)
@@ -247,7 +251,8 @@ class ProjectStore:
             from .usage_metrics import observe
             for mod in analysis_rules.get('mods', []):
                 observe(self.usage, 'rule_pass', mod['id'])
-            graph = enrich_snapshot(graph, project_path, analysis_rules=analysis_rules, file_inventory=inventory)
+            graph = enrich_snapshot(graph, project_path, analysis_rules=analysis_rules, file_inventory=inventory,
+                                    progress=self._progress)
             graph = enrich_graph(graph)
             if capture:
                 if capture(project_path) != provenance:
@@ -255,6 +260,7 @@ class ProjectStore:
                 graph["metadata"]["worktreeBase"] = provenance
             graph["metadata"]["snapshotId"] = job_id
             with self.lock:
+                self._progress.analysis = ('completed', 8, 8)
                 self._progress.stage = 'publication'
             graph_path = output / "atlas-graph.json"
             mcp_path = output / "mcp-graph.json"
@@ -270,11 +276,12 @@ class ProjectStore:
                     status="completed", error=None,
                     **{key: graph.get('metadata', {}).get('analysisDiagnostics', {}).get(key, default)
                        for key, default in (('analysisStatus', 'unknown'), ('errorCount', 0),
-                                            ('failedFileCount', None), ('excludedDataCount', None))},
+                                            ('failedFileCount', None), ('excludedDataCount', None),
+                                            ('sourceFileCount', None), ('processedFileCount', None))},
                     programNodeCount=len(graph['nodes']) - graph.get('metadata', {}).get('diagnosticNodeCount', 0),
                     diagnosticNodeCount=graph.get('metadata', {}).get('diagnosticNodeCount', 0),
                     nodeCount=len(graph["nodes"]), edgeCount=len(graph["edges"]),
-                    updatedAt=datetime.now(timezone.utc).isoformat(),
+                    snapshotStartedAt=snapshot_started, updatedAt=datetime.now(timezone.utc).isoformat(),
                     _graph=str(graph_path), _rawGraph=graph["metadata"]["rawGraphPath"],
                     _mcpGraph=str(mcp_path), _mcpGraphLazy=True,
                 )
@@ -299,6 +306,7 @@ class ProjectStore:
                     job.update(status="failed", error=message)
                 if job["status"] == "completed":
                     self._progress.complete()
+                job['progress'] = self._progress.finish(self._public(project))
                 self._progress = None
                 self.active_job = None
                 # История текущей сессии ограничена; снимки на диске сохраняются.
@@ -319,7 +327,22 @@ class ProjectStore:
         with self.lock:
             if job_id not in self.jobs:
                 raise StoreError("Сборка не найдена. Обновите список проектов.", 404)
-            return deepcopy(self.jobs[job_id])
+            job = deepcopy(self.jobs[job_id])
+            if job_id == self.active_job and self._progress is not None:
+                project = self._project(job['projectId'])
+                if job['status'] in {'completed', 'failed'}:
+                    job['progress'] = self._progress.finish(self._public(project))
+                else:
+                    job['progress'] = deepcopy(self._progress.snapshot())
+            return job
+
+    def map_progress(self, project_id):
+        """Read only one registry entry and the matching job, never the serialized graph."""
+        with self.lock:
+            project = self._public(self._project(project_id))
+            active = self.jobs.get(self.active_job)
+            job = self.get_job(self.active_job) if active and active['projectId'] == project_id else None
+            return build_readiness(project, job)
 
     def _snapshot_path(self, project_id: str, field: str) -> Path:
         """Проверяет наличие снимка и границу каталога перед чтением."""
@@ -470,7 +493,7 @@ class ProjectStore:
             retained_size -= removed[1][1] + (removed[1][3] if len(removed[1]) > 3 else 0)
         self._published_graph[project_id] = (snapshot_id, stamp, graph)
 
-    def _read_graph(self, path: Path) -> dict:
+    def _read_graph(self, path: Path, *, projection=None) -> dict:
         """
         Читает legacy JSON или manifest и проверяет полный исходный граф.
 
@@ -479,7 +502,10 @@ class ProjectStore:
         Алгоритмы представления и анализ исходников здесь не запускаются.
         """
         try:
-            graph = decode_health_payloads(read_snapshot(path))
+            if projection is None:
+                graph = decode_health_payloads(read_snapshot(path))
+            else:
+                graph = decode_health_payloads(read_snapshot(path, projection=projection), read_only=True)
             if not isinstance(graph, dict) or not isinstance(graph.get("nodes"), list) or not isinstance(graph.get("edges"), list):
                 raise ValueError("неверный формат графа")
             if not isinstance(graph.get("metadata"), dict):
@@ -699,8 +725,58 @@ class ProjectStore:
             metadata = {**graph.get("metadata", {}), "graphUpdatedAt": self._project(project_id).get("updatedAt")}
             return project_path, {**graph, "metadata": metadata}
 
+    def _interactive_view(self, identity):
+        """Read one immutable projection outside the registry lock; callers verify stamps on exit."""
+        _, path, stamp = identity
+
+        def load():
+            """Validate all objects and apply the same overlays as ordinary graph readers."""
+            view = InteractiveSnapshot(path)
+            try:
+                with path.open('rb') as stream:
+                    manifest = b'"_snapshotManifest"' in stream.read(80)
+            except OSError as error:
+                raise StoreError('Не удалось прочитать карту. Перестройте проект.', 409) from error
+            graph = self._read_graph(path, projection=view) if manifest else self._read_graph(path)
+            graph['metadata']['snapshotId'] = path.parent.name
+            apply_overlay(graph, path)
+            if view.collection is not None:
+                # A non-delta overlay can reintroduce a full health profile for every row.
+                for node in graph['nodes']:
+                    node.pop('documentationHealth', None)
+                    health = node.get('health')
+                    if isinstance(health, dict):
+                        node['health'] = {key: health[key] for key in ('sourceKind', 'sourceHash') if key in health}
+            with self.lock:
+                view.graph = self.semantic_overlay.project(graph, path, self.mods)
+            if self._search_stamp(path) != stamp:
+                raise StoreError('Карта изменилась во время загрузки. Повторите запрос.', 409)
+            return view
+
+        pages = self._search_pages
+        return pages.share(('topology', identity), lambda: pages.interactive.get(identity, load))
+
+    def _interactive_analysis(self, project_id, path, root, updated, reader, node_id):
+        """Restrict reduced graphs to audited position and single-node description readers."""
+        stamp = self._search_stamp(path)
+        if stamp[1] + stamp[3] > MAX_PUBLISHED_SOURCE_BYTES:
+            view = self._interactive_view((project_id, path, stamp))
+            try:
+                graph = view.graph if node_id is None else view.for_description(node_id)
+            except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+                raise StoreError('Не удалось прочитать карту. Перестройте проект.', 409) from error
+        else:
+            with self.lock:
+                graph = self._published_snapshot(project_id, path)
+        metadata = {**graph['metadata'], 'graphUpdatedAt': updated}
+        result = reader(root, {**graph, 'metadata': metadata})
+        if self._search_stamp(path) != stamp:
+            raise StoreError('Карта изменилась во время анализа. Повторите запрос.', 409)
+        return result
+
     @map_operation
-    def _read_snapshot_analysis(self, project_id: str, snapshot_id: str, reader) -> dict:
+    def _read_snapshot_analysis(self, project_id: str, snapshot_id: str, reader, *,
+                                description=None, position_key=None) -> dict:
         """Run an audited read-only analysis against a pinned internally owned graph.
 
         The reader MUST NOT mutate the graph or expose it to mutable consumers.
@@ -720,11 +796,20 @@ class ProjectStore:
             snapshot_path = self._snapshot_path(project_id, "_graph")
             if snapshot_path.parent.name != snapshot_id:
                 raise StoreError("Карта обновилась. Загрузите её перед анализом узла.", 409)
-            graph = self._published_snapshot(project_id, snapshot_path)
-            metadata = {**graph.get("metadata", {}),
-                        "graphUpdatedAt": self._project(project_id).get("updatedAt")}
-            pinned = {**graph, "metadata": metadata}
-        result = deepcopy(reader(project_path, pinned))
+            updated = self._project(project_id).get("updatedAt")
+            if description is None and position_key is None:
+                graph = self._published_snapshot(project_id, snapshot_path)
+                metadata = {**graph.get("metadata", {}), "graphUpdatedAt": updated}
+                pinned = {**graph, "metadata": metadata}
+
+        if description is not None or position_key is not None:
+            # Only overlapping calls share a result. A later call must reread the working tree.
+            key = ('analysis', project_id, snapshot_path, project_path, updated, description, position_key)
+            node_id = description[1] if description is not None else None
+            result = deepcopy(self._search_pages.share(key, lambda: self._interactive_analysis(
+                project_id, snapshot_path, project_path, updated, reader, node_id)))
+        else:
+            result = deepcopy(reader(project_path, pinned))
         self.assert_snapshot(project_id, snapshot_id)
         return result
 
@@ -908,11 +993,14 @@ class ProjectStore:
             self._search_pages.compact_index = None
             del index
 
-        graph = self._read_graph(path)
-        graph['metadata']['snapshotId'] = path.parent.name
-        apply_overlay(graph, path)
-        with self.lock:
-            graph = self.semantic_overlay.project(graph, path, self.mods)
+        if compact:
+            graph = self._interactive_view(identity).graph
+        else:
+            graph = self._read_graph(path)
+            graph['metadata']['snapshotId'] = path.parent.name
+            apply_overlay(graph, path)
+            with self.lock:
+                graph = self.semantic_overlay.project(graph, path, self.mods)
         index = build_compact_index(identity, graph) if compact else None
         if index is None:
             return search_nodes(graph, query, limit, exclude_kinds), None
@@ -1109,3 +1197,4 @@ class ProjectStore:
     def close(self):
         """Завершает уже начатую сборку до закрытия хранилища."""
         self.executor.shutdown(wait=True, cancel_futures=True)
+        self._search_pages.interactive.entry = None

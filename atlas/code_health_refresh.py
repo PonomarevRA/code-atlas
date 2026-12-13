@@ -52,7 +52,7 @@ class CodeHealthRefresh:
             queued = sum(job['status'] in {'queued', 'running'} for job in self.jobs.values())
             if queued >= 32:
                 raise HealthError('Очередь здоровья занята; повторите позже.', 429)
-            job = {'id': uuid4().hex, 'projectId': project_id, 'snapshotId': path.parent.name, 'status': 'queued',
+            job = {'id': uuid4().hex, 'projectId': project_id, 'snapshotId': path.parent.name, 'status': 'queued', 'percent': 0,
                    'policyVersion': policy()['version'], 'analyzerVersion': ANALYZER_VERSION, 'sourceMode': 'snapshot', 'createdAt': self._now()}
             self.jobs[job['id']] = job
             self._save(job, path)
@@ -80,7 +80,7 @@ class CodeHealthRefresh:
     def _run(self, job_id, path):
         """Score a pinned captured graph and publish a derivative only if that revision is still current."""
         try:
-            self._set(job_id, path, status='running')
+            self._set(job_id, path, status='running', percent=0)
             source_stamp = file_stamp(path)
             from .snapshot_objects import snapshot_source_stamp
             if snapshot_source_stamp(path)[1] > 256 * 1024 * 1024:
@@ -88,8 +88,12 @@ class CodeHealthRefresh:
             source_hash = snapshot_hash(path, source_stamp)
             graph = self.store._read_graph(path)
             graph.setdefault('metadata', {})['snapshotId'] = path.parent.name
+            with self.lock:
+                self.jobs[job_id]['percent'] = 25
             baseline = capture_health_baseline(graph)
             result = self.evaluate(graph)
+            with self.lock:
+                self.jobs[job_id]['percent'] = 75
             captured_health = result['metadata']['codeHealth']
             if (captured_health.get('analyzerVersion') != self.jobs[job_id]['analyzerVersion']
                     or captured_health.get('policyVersion') != self.jobs[job_id]['policyVersion']):
@@ -117,7 +121,7 @@ class CodeHealthRefresh:
                     return
                 write_json(path.with_name('code-health-overlay.json'), persisted_overlay)
                 self.store._published_graph.pop(self.jobs[job_id]['projectId'], None)
-            self._set(job_id, path, status='completed', measuredAt=overlay['measuredAt'],
+            self._set(job_id, path, status='completed', percent=100, measuredAt=overlay['measuredAt'],
                       methodCount=summary.get('methodCount'), assessedCount=summary.get('assessedCount'),
                       notApplicableCount=max(0, (summary.get('methodCount') or 0) - (summary.get('assessedCount') or 0) - (summary.get('unknownCount') or 0)),
                       unknownCount=summary.get('unknownCount'), resultStatus='partial' if summary.get('unknownCount') else 'complete')
@@ -130,7 +134,7 @@ class CodeHealthRefresh:
                 except OSError:
                     job['statePersistenceFailed'] = True
 
-    def status(self, project_id, snapshot_id=None):
+    def status(self, project_id, snapshot_id=None, *, verify_overlay=True):
         """Read retained state; interrupted jobs become retryable instead of appearing to run forever."""
         path = self._scope(project_id, snapshot_id)
         with self.lock:
@@ -149,7 +153,8 @@ class CodeHealthRefresh:
         with self.lock:
             if job.get('status') in {'queued', 'running'} and job.get('id') not in self.jobs:
                 return {**job, 'status': 'interrupted'}
-        if job.get('status') == 'completed' and read_overlay(path) is None:
+        if job.get('status') == 'completed' and (not path.with_name('code-health-overlay.json').is_file()
+                                               or (verify_overlay and read_overlay(path) is None)):
             return {**job, 'status': 'unavailable'}
         return job
 

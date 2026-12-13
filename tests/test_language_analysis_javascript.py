@@ -163,3 +163,24 @@ def test_grammar_import_failure_is_retryable(monkeypatch):
     assert report['status'] == 'unavailable'
     assert _rules(report) == ['javascript.grammar']
     assert 'PRIVATE_ERROR' not in json.dumps(report)
+
+
+def test_sparse_facts_keep_owner_and_count_uninteresting_nodes(monkeypatch):
+    """Nested callbacks retain their owner and literal-heavy code cannot bypass the AST budget."""
+    report = _scan('function outer() { if (x + 1) { const nested = () => x; } }')
+    assert [row['qualifiedName'] for row in report['declarations']] == ['outer', 'outer.nested']
+    monkeypatch.setattr(javascript, '_MAX_NODES', 24)
+    limited = _scan('[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]; function after() {}')
+    assert limited['status'] == 'partial'
+    assert _rules(limited) == ['javascript.limit']
+    assert limited['declarations'] == []
+
+
+@pytest.mark.parametrize('ext', ['js', 'ts'])
+def test_sparse_facts_preserve_late_shadowing_and_missing_tokens(ext):
+    """A later local binding suppresses Promise advice even after the constructor call."""
+    source = 'new Promise(async resolve => resolve(1));'
+    path = 'example.' + ext
+    assert _rules(_scan(source, path)) == ['javascript.async-promise-executor']
+    assert _rules(_scan(source + ' const { Promise } = local;', path)) == []
+    assert 'javascript.syntax' in _rules(_scan('function incomplete() { return 1;', path))

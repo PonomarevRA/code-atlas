@@ -71,6 +71,9 @@ def test_review_keeps_exact_before_and_after_after_checkout_is_removed(atlas_ser
                     'checkout': str(checkout), 'ownerKey': 'review-fixture'}))
                 sid = private['sessionId']
                 before_id = await wait_for_map(session, sid)
+                progress = unpack(await session.call_tool('get_map_progress', {'sessionId': sid}))
+                assert progress['snapshotId'] == before_id and progress['map']['percent'] == 100
+                assert progress['analysis']['percent'] == progress['indexes']['graph']['percent'] == 100
                 matches = unpack(await session.call_tool('search_checkout_nodes', {
                     'query': 'route', 'sessionId': sid, 'snapshotId': before_id}))
                 node = next(item for item in matches['nodes'] if item['label'] == 'route()')

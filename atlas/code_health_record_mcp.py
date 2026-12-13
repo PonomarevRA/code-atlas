@@ -17,7 +17,9 @@ def register_health_record_tool(server, request, selected_project, base):
         offset: Annotated[int, Field(strict=True, ge=0, le=100000)] = 0,
         limit: Annotated[int, Field(strict=True, ge=1, le=20)] = 10,
     ) -> dict:
-        """Continue a truncated baseline/forecast without recapturing or parsing source.
+        """Continue a permanent project baseline/forecast without recapturing source.
+
+        For a temporary checkout use get_checkout_code_health_record(sessionId, recordId).
 
         recordId is assessmentId or planId; select kind=plan for a forecast.
         Follow nextOffset until null. items[].healthIdentity is the original

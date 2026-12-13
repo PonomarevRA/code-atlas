@@ -314,6 +314,7 @@ def tool_arguments():
             'get_checkout_test_coverage': {'sessionId': sid, 'snapshotId': 's'},
             'read_checkout_architecture': {'sessionId': sid, 'snapshotId': 's'},
             'get_checkout_code_health': {'sessionId': sid, 'snapshotId': 's'},
+            'get_checkout_code_health_record': {'sessionId': sid, 'recordId': identity},
             'plan_checkout_code_changes': {'sessionId': sid, 'baselineAssessmentId': identity,
                 'intent': 'Forecast a draft', 'drafts': [{'file': 'service.py', 'content': 'def first():\n    return 2\n'}]},
             'compare_checkout_code_health': {'sessionId': sid, 'beforeAssessmentId': identity, 'afterAssessmentId': identity}}

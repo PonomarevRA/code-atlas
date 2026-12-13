@@ -98,7 +98,7 @@ for distribution in ['graphifyy', 'tree-sitter-sql', 'mcp', 'fastapi', 'uvicorn'
     datas += copy_metadata(distribution)
 hiddenimports += ['PIL.Image', 'PIL.ImageDraw', 'PIL.ImageFont', 'uvicorn.logging',
                   'uvicorn.loops.auto', 'uvicorn.protocols.http.auto', 'uvicorn.protocols.websockets.auto',
-                  'uvicorn.lifespan.on', 'atlas.offline_runner', 'atlas.agent_mcp', 'atlas.snapshot_png_worker']
+                  'uvicorn.lifespan.on', 'atlas.offline_runner', 'atlas.artifacts.worker', 'atlas.agent_mcp', 'atlas.snapshot_png_worker']
 analysis = Analysis([str(root / 'packaging' / 'entrypoint.py')], pathex=[str(native_overlay), str(root)],
                     binaries=binaries, datas=datas, hiddenimports=hiddenimports,
                     excludes=['pytest', 'IPython', 'jupyter', 'notebook', 'tkinter', 'torch', 'transformers'], noarchive=False)

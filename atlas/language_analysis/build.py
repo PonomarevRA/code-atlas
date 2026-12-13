@@ -82,7 +82,7 @@ class Preview:
         self.hits = 0
         self.published = False
 
-    def _records(self, root, cache):
+    def _records(self, root, cache, progress=None):
         """Stream declarations into SQLite without accumulating trees or a second node list."""
         deadline = monotonic() + _MAX_SECONDS
         size = count = 0
@@ -109,6 +109,8 @@ class Preview:
             self.captured[path] = _Capture(
                 digest, facts['engine'], facts['status'], len(facts['declarations']),
                 len(facts['tests']) - fixtures, fixtures, len(diagnostics), sample)
+            if progress is not None and (len(self.captured) == 1 or len(self.captured) % 32 == 0):
+                progress.record_index('declarations', len(self.captured), len(self.selected))
             base = {'sourceHash': digest, 'file': path, 'engine': facts['engine'],
                     'project': _owner(path, language, self.files)}
             yield {**base, 'label': relative.name, 'kind': 'file'}
@@ -120,12 +122,39 @@ class Preview:
                 yield {**base, **declaration}
                 count += 1
 
-    def publish(self, root, output, cache):
+    def readiness(self):
+        """Summarize only the just-published preview. Skips and parse failures limit coverage."""
+        counts = Counter(self.selected.values())
+        if not self.published:
+            return {name: {'preview': 'unavailable'} for name in counts}
+        result = {name: {'preview': 'declarations', 'indexedFiles': 0, 'declarations': 0}
+                  for name in counts}
+        for path, capture in self.captured.items():
+            row = result[self.selected[path]]
+            row['indexedFiles'] += 1
+            row['declarations'] += capture.declarations
+            if capture.status != 'complete':
+                row['preview'] = 'partial'
+        for name, row in result.items():
+            if self.limited or row['indexedFiles'] < counts[name]:
+                row['preview'] = 'partial'
+            if not row['indexedFiles']:
+                row['preview'] = 'unavailable'
+        return result
+
+    def publish(self, root, output, cache, progress=None):
         """Optional parsing must not fail the main graph when a grammar cannot load."""
         try:
-            self.published = early_declarations.publish_languages(output, self._records(root, cache))
+            self.published = early_declarations.publish_languages(output, self._records(root, cache, progress))
         except Exception as error:
             _LOG.warning('Language preview unavailable (%s)', type(error).__name__)
+        if progress is not None:
+            # Replace a small snapshot atomically. Status readers never traverse the live cache.
+            progress.language_preview = self.readiness()
+            complete = all(row['preview'] == 'declarations' for row in progress.language_preview.values())
+            status = 'ready' if complete else 'partial'
+            progress.record_index('declarations', len(self.captured), len(self.selected),
+                                  status if self.published else 'unavailable')
 
     def attach(self, graph):
         """Publish only exact source matches, never stale findings or inferred call edges."""
@@ -163,12 +192,15 @@ class Preview:
 
 
 @contextmanager
-def preview(root, output, inventory, rules, cache):
+def preview(root, output, inventory, rules, cache, *, progress=None):
     """Overlap static reads with Graphify startup and join before job cleanup or publication."""
     index = Preview(inventory, rules)
     if not index.selected:
         yield None
         return
+    if progress is not None:
+        progress.record_index('declarations', 0, len(index.selected))
+        progress.language_preview = {name: {'preview': 'pending'} for name in set(index.selected.values())}
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix='language-preview') as executor:
-        executor.submit(index.publish, root, output, cache)
+        executor.submit(index.publish, root, output, cache, progress)
         yield index

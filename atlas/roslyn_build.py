@@ -9,6 +9,7 @@ import sqlite3
 import time
 
 from . import early_declarations
+from .build_progress import active_progress
 from .semantic_process import outside_checkout
 from .roslyn_batches import analyze, partition
 from .roslyn_cache import ResultCache, cache_keys
@@ -88,6 +89,9 @@ def _extract(directory, records, deadline):
             return False
         db.execute('INSERT INTO facts VALUES (?,?)', (path, payload))
         accepted.append(path)
+        progress = active_progress()
+        if progress is not None and len(accepted) % 32 == 0:
+            progress.record_index('roslyn', len(accepted), len(records))
         report['cacheHits'] += int(hit)
         report['syntaxOnlyFiles'] += int(plan[path][0]['project'] in syntax)
         report['declarations'] += len(facts['nodes']) - 1
@@ -120,6 +124,9 @@ def respond(directory: Path, deadline: float):
         name = Path(item['file'])
         if name.is_absolute() or '..' in name.parts or name.suffix.lower() != '.cs':
             raise ValueError('Invalid compiler source path')
+    progress = active_progress()
+    if progress is not None and records:
+        progress.record_index('roslyn', 0, len(records))
     try:
         selected, report = _extract(directory, records, deadline)
     except TimeoutError:
@@ -128,6 +135,11 @@ def respond(directory: Path, deadline: float):
         _LOG.warning('Roslyn unavailable during extraction (%s)', type(error).__name__)
         selected = []
         report = {'status': 'fallback', 'reason': type(error).__name__, 'fallbackFiles': len(records)}
+    if progress is not None and records:
+        status = 'ready' if len(selected) == len(records) else 'partial'
+        if not report.get('earlySearch'):
+            status = 'unavailable'
+        progress.record_index('roslyn', len(selected), len(records), status)
     path = directory / 'response.tmp'
     path.write_text(json.dumps({'files': selected, 'report': report}, ensure_ascii=False), encoding='utf-8')
     path.replace(directory / 'response.json')

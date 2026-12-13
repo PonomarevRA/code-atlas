@@ -8,6 +8,7 @@ from threading import RLock
 from uuid import uuid4
 
 from .store import StoreError
+from .map_readiness import documentation_progress, ratio
 
 
 class SemanticService:
@@ -40,6 +41,9 @@ class SemanticService:
             active = self.jobs.get(self.active_job)
             job = deepcopy(active) if active and (active["projectId"], active["snapshotId"]) == (project_id, snapshot_id) else None
             deferred = self.deferred.get(project_id) == snapshot_id
+            last = next((item for item in reversed(self.jobs.values())
+                         if (item['projectId'], item['snapshotId']) == (project_id, snapshot_id)), None)
+            failed = deepcopy(last) if last and last['status'] == 'failed' else None
         available = self.embedder.available()
         result = {"projectId": project_id, "snapshotId": snapshot_id, "index": index,
                   "status": "ready" if index else "not-indexed", "model": self.embedder.metadata(),
@@ -52,6 +56,8 @@ class SemanticService:
             result["status"] = job["status"]
         elif deferred:
             result.update(status="deferred", message="Индекс ожидает освобождения writer.")
+        state = 'failed' if failed and not job and not deferred else result['status']
+        result['progress'] = documentation_progress(state, job or failed, index)
         self.store.assert_snapshot(project_id, snapshot_id)
         return result
 
@@ -72,7 +78,7 @@ class SemanticService:
                     return {"job": deepcopy(active)}
                 raise StoreError("Дождитесь текущей индексации документов", 409)
             job = {"id": uuid4().hex, "projectId": project_id, "snapshotId": snapshot_id,
-                   "status": "queued", "phase": "capture"}
+                   "status": "queued", "phase": "capture", "progress": {"percent": 0}}
             self.jobs[job["id"]] = job
             if self.deferred.get(project_id) == snapshot_id:
                 self.deferred.pop(project_id)
@@ -128,10 +134,23 @@ class SemanticService:
             self.store.assert_snapshot(project_id, snapshot_id)
             with self.lock:
                 job.update(phase="vectors", capturedChunks=len(corpus["chunks"]))
+            def progress(done, total):
+                """Count committed batches, including reused vectors, before atomic publication."""
+                percent = ratio(done, total)
+                with self.lock:
+                    job['progress'] = {'percent': min(99, percent) if percent is not None else None,
+                                       'completedChunks': done, 'totalChunks': total}
+                    if done == total:
+                        job['phase'] = 'publication'
+
+            from .semantic_index import IndexDatabase
+            options = {'progress': progress} if isinstance(self.database, IndexDatabase) else {}
             index = self.database.build(project_id, snapshot_id, corpus,
-                                        lambda: self.store.assert_snapshot(project_id, snapshot_id), force=force)
+                                        lambda: self.store.assert_snapshot(project_id, snapshot_id),
+                                        force=force, **options)
             with self.lock:
-                job.update(status="completed", phase="ready", index=index)
+                job.update(status="completed", phase="ready", index=index,
+                           progress=documentation_progress('ready', None, index))
         except Exception as error:
             with self.lock:
                 job.update(status="failed", error=str(error)[-1000:] or type(error).__name__)

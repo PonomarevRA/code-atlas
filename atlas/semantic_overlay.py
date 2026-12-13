@@ -34,21 +34,11 @@ def semantic_stamp(snapshot, mods):
         paths.extend(sorted(islice(directory.glob('*/mod.json'), 64)))
     # Explicit activation pins all package assets. Their changes must revoke an
     # overlay even when the semantic declarations themselves are unchanged.
-    with mods.lock:
-        records = {root: value[1]['manifest'] for root, value in mods.cache.items()}
-        relevant = {manifest['id'] for manifest in records.values()
-                    if manifest.get('analysis', {}).get('semanticProviders')}
-        for _ in range(64):
-            dependencies = {dependency for manifest in records.values()
-                            if manifest['id'] in relevant for dependency in manifest.get('requires', [])}
-            if dependencies <= relevant:
-                break
-            relevant.update(dependencies)
-        for manifest_path in paths[1:]:
-            root = manifest_path.parent
-            manifest = records.get(str(root))
-            if manifest is None or manifest['id'] in relevant:
-                paths.extend([root, *sorted(islice(root.rglob('*'), 129))])
+    # The first projection populates mods.cache. Choosing paths from that cache
+    # changes the revision mid-read even when every on-disk input stayed identical.
+    for manifest_path in paths[1:]:
+        root = manifest_path.parent
+        paths.extend([root, *sorted(islice(root.rglob('*'), 129))])
     return stamp, tuple((str(path), file_stamp(path)) for path in paths)
 
 

@@ -7,10 +7,13 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .api_models import NodeSearchInput
-from .code_health_models import DraftFile, HealthCompareQuery, HealthPlanQuery, HealthProjection, HealthQuery
+from .code_health_models import DraftFile, HealthPlanQuery, HealthProjection, HealthQuery
+from .checkout_comparison_page import CheckoutComparison, DetailSection
 from .mcp_response_budget import json_bytes
 from .mcp_transport import CheckoutBuildPending, CheckoutSlotsFull
 from .checkout_compact import compact_checkout_search
+from .checkout_fallback import permanent_fallback
+from .checkout_guidance import guide_comparison, guide_next_calls
 from .checkout_wait import StatusPoller, guide_search, guide_status
 from .checkout_node_pages import CURSOR_PATTERN
 
@@ -20,13 +23,14 @@ CHECKOUT_TOOLS = [
     'get_checkout_map', 'rebuild_checkout_map', 'get_checkout_brief', 'get_checkout_test_coverage',
     'open_worktree_overlay', 'refresh_worktree_overlay', 'search_worktree_overlay',
     'finish_checkout_map', 'search_checkout_nodes', 'search_checkout_file', 'describe_checkout_node',
-    'get_checkout_code_health', 'plan_checkout_code_changes', 'compare_checkout_code_health', 'read_checkout_architecture',
+    'get_checkout_code_health', 'get_checkout_code_health_record', 'plan_checkout_code_changes',
+    'compare_checkout_code_health', 'read_checkout_architecture',
 ]
 Session = Annotated[str, Field(pattern=r'^[a-f0-9]{32}$')]
 Identity = Annotated[str, Field(min_length=1, max_length=128)]
 
 
-def register_checkout_tools(server, request, project_id=None, data_map_id=None):
+def register_checkout_tools(server, request, project_id=None, data_map_id=None, *, search=None):
     """
     Register bounded temporary-map tools without relaxing configured project scope.
 
@@ -35,6 +39,7 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None):
         request: Existing loopback transport coroutine, with fixed origin and byte limits.
         project_id: Existing canonical-project binding; temporary access is refused when bound.
         data_map_id: Existing data-map binding; temporary access is refused when bound.
+        search: Optional transport singleflight for pinned searches on the validated session path.
     Returns:
         None; no session or process is started by tool discovery.
     """
@@ -53,13 +58,21 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None):
         """Use the same explicit session in transport and enforce the final MCP byte budget."""
         if method == 'POST' and body is None:
             body = {}
-        result = await request(method, path(session_id, suffix), body)
+        endpoint = path(session_id, suffix)
+        if suffix == '/search' and search is not None and body.get('snapshotId'):
+            result = await search(endpoint, body)
+        else:
+            result = await request(method, endpoint, body)
         if suffix in ('', '/ensure-with-reclaim', '/rebuild') and method != 'DELETE':
             result = guide_status(result)
         elif suffix in ('/search', '/file-search'):
             result = guide_search(result, session_id)
         if projection is not None:
             result = projection(result)
+        guided = guide_next_calls(result, suffix, session_id, body)
+        if guided is not result:
+            # Added hints already passed the final UTF-8 budget in checkout_guidance.
+            return guided
         if json_bytes(result) > 64_000:
             raise ValueError('Temporary-map response exceeds the MCP budget; narrow the scope.')
         return result
@@ -75,6 +88,9 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None):
         try:
             return await call('POST', suffix=suffix, body=args)
         except CheckoutSlotsFull as full:
+            fallback = await permanent_fallback(request, checkout)
+            if fallback is not None:
+                return fallback
             can_reclaim = not reclaim and full.eligible > 0
             if can_reclaim:
                 tool = 'ensure_checkout_map_with_reclaim'
@@ -99,6 +115,9 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None):
         """
         Automatically create/reuse this task's private Atlas map for an absolute checkout.
 
+        state=permanent is a read-only fallback for the same checkout at capacity.
+        Use search_nodes and describe_node pinned to projectId and snapshotId, verify
+        source bytes before editing. No sessionId or checkout cleanup in that case.
         state=capacity means no session yet. Follow nextCalls with the same ownerKey,
         respecting retryAfterMs. Only reclaim with permission to evict one idle map.
         Use a stable task-specific ownerKey. Different agents/tasks receive separate folders;
@@ -153,6 +172,7 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None):
     ) -> dict:
         """Retry a full checkout catalog by replacing at most one idle temporary map.
 
+        On state=permanent use the pinned read-only nextCalls without checkout cleanup.
         On state=capacity wait retryAfterMs and retry ordinary ensure once.
         Retry with the same checkout and ownerKey. At capacity Atlas selects the
         longest-idle map (at least 20 minutes), excluding current readers and builders.
@@ -197,11 +217,13 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None):
 
     @server.tool(annotations=read)
     async def get_checkout_map(sessionId: Session,
-                               waitMs: Annotated[int, Field(strict=True, ge=0, le=10000)] = 0) -> dict:
-        """Check status without keepalive. waitMs allows bounded async polling (0 returns immediately).
+                               waitMs: Annotated[int, Field(strict=True, ge=0, le=10000)] = 10000) -> dict:
+        """Check status without keepalive. Wait up to 10 seconds by default only during a build. Pass waitMs=0 for an immediate check.
 
         For mapState=building call again with the suggested waitMs without extra sleep.
+        Inspect activeJob.progress.readiness for map, index and analysis percentages.
         Inspect activeJob.progress.outline for provisional folders and eta for approximate seconds.
+        earlySearch reports file and provisional search by language. For HTML use search_checkout_file.
         Stop on failure or retirement. When ready, repeat the original search with project.snapshotId.
         """
         return await poller.poll(sessionId, waitMs)
@@ -352,20 +374,42 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None):
                                        files: Annotated[list[str], Field(max_length=20)] | None = None,
                                        nodeIds: Annotated[list[str], Field(max_length=120)] | None = None,
                                        maxMethods: Annotated[int, Field(strict=True, ge=1, le=120)] = 40,
-                                       summaryOnly: bool = False) -> dict:
+                                       summaryOnly: bool = False,
+                                       beforeAssessmentId: Session | None = None,
+                                       planId: Session | None = None) -> dict:
         """
         Capture a private immutable baseline before edits, using affected checkout files.
 
         Source is read but never modified; health is advisory and unknowns remain explicit.
         Look at summary.organization.decompositionReview and use recommend_code_patterns.
-        If responseTruncated is true, narrow files/maxMethods for omitted details.
         Use summaryOnly=true and maxMethods=120 to inspect complete selected-file
         organization without returning method rows. Look for decompositionReview.
+        If responseTruncated, page get_checkout_code_health_record in this session only.
+        After edits, supply beforeAssessmentId and optional planId for a comparison nextCall.
         """
+        if planId and not beforeAssessmentId:
+            raise ValueError('Specify beforeAssessmentId with planId to suggest a comparison.')
         body = HealthQuery(snapshotId=snapshotId, sourceMode=sourceMode, files=files or [],
                            nodeIds=nodeIds or [], maxMethods=maxMethods)
         suffix = '/health?summaryOnly=true' if summaryOnly else '/health'
+        if beforeAssessmentId:
+            return await call('POST', sessionId, suffix, body.model_dump(),
+                              projection=lambda result: guide_comparison(result, sessionId, beforeAssessmentId, planId))
         return await call('POST', sessionId, suffix, body.model_dump())
+
+    @server.tool(annotations=read)
+    async def get_checkout_code_health_record(
+        sessionId: Session, recordId: Session, kind: Literal['assessment', 'plan'] = 'assessment',
+        offset: Annotated[int, Field(strict=True, ge=0, le=100000)] = 0,
+        limit: Annotated[int, Field(strict=True, ge=1, le=20)] = 10,
+    ) -> dict:
+        """Page a private assessmentId or planId (kind=plan) without remeasuring sources.
+
+        Use the originating sessionId and follow nextOffset until null. Permanent
+        get_code_health_record cannot read these records. Missing evidence is UNKNOWN.
+        """
+        suffix = f'/health/records/{quote(recordId, safe="")}/page?kind={kind}&offset={offset}&limit={limit}'
+        return await call('GET', sessionId, suffix)
 
     @server.tool(annotations=write)
     async def plan_checkout_code_changes(sessionId: Session, baselineAssessmentId: Session,
@@ -377,6 +421,7 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None):
 
         Supply exactly one input mode. Drafts are never written into the checkout;
         projections need baseline healthIdentity, reason and ranges, not file/change objects.
+        Read omitted projections via get_checkout_code_health_record(kind="plan").
         """
         body = HealthPlanQuery(baselineAssessmentId=baselineAssessmentId, intent=intent,
                                drafts=drafts or [], projections=projections or [])
@@ -385,8 +430,14 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None):
     @server.tool(annotations=read)
     async def compare_checkout_code_health(sessionId: Session, beforeAssessmentId: Session,
                                            afterAssessmentId: Session, planId: Session | None = None,
-                                           identityMap: Annotated[dict[str, str], Field(max_length=120)] | None = None) -> dict:
-        """Compare private before/after records and an optional forecast; this does not certify behavior."""
-        body = HealthCompareQuery(beforeAssessmentId=beforeAssessmentId, afterAssessmentId=afterAssessmentId,
-                                  planId=planId, identityMap=identityMap or {})
+                                           identityMap: Annotated[dict[str, str], Field(max_length=120)] | None = None,
+                                           detailSection: DetailSection | None = None,
+                                           offset: Annotated[int, Field(strict=True, ge=0, le=100000)] = 0) -> dict:
+        """Compare private records and an optional forecast. This does not certify behavior.
+
+        On truncation choose detailSection from sectionCounts. Keep the same IDs
+        and identityMap and follow nextOffset until null within that section.
+        """
+        body = CheckoutComparison(beforeAssessmentId=beforeAssessmentId, afterAssessmentId=afterAssessmentId,
+                                  planId=planId, identityMap=identityMap or {}, detailSection=detailSection, offset=offset)
         return await call('POST', sessionId, '/compare', body.model_dump())

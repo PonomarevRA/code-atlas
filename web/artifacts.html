@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Артефакты сборки · Code Atlas</title>
+  <link rel="stylesheet" href="/atlas-menu.css">
+  <script src="/color-scheme-init.js"></script>
+  <link id="color-scheme-styles" rel="stylesheet" href="/api/color-schemes/styles.css">
+  <link rel="stylesheet" href="/color-scheme.css">
+  <link rel="stylesheet" href="/vendor/ag-design/tokens.css">
+  <link rel="stylesheet" href="/artifacts.css">
+  <script type="module" src="/atlas-menu.js"></script>
+  <script type="module" src="/artifacts.js"></script>
+</head>
+<body>
+  <div data-atlas-menu="settings"></div>
+  <main>
+    <header class="row">
+      <h1>Артефакты сборки</h1>
+      <span id="scope" class="muted"></span>
+      <a id="standalone" href="/artifacts.html" hidden>Открыть отдельный каталог</a>
+      <button id="refresh" type="button">Обновить список</button>
+    </header>
+    <details id="importer">
+      <summary>Добавить файл</summary>
+      <p>Выберите сборку, файл класса JVM, листинг или профиль. Суммарный размер вместе с PDB до 16 МиБ. Atlas проанализирует файл локально без его запуска.</p>
+      <form id="upload" class="row">
+        <label>Файл<input id="binary" type="file" required></label>
+        <label>Символы PDB (если есть)<input id="pdb" type="file" accept=".pdb"></label>
+        <label>Метка запуска (если есть)<input id="run" maxlength="64" autocomplete="off"></label>
+        <button id="add" class="primary">Добавить в каталог</button>
+      </form>
+    </details>
+    <div class="row" id="job-row" hidden>
+      <span id="job" role="status"></span>
+      <button type="button" id="cancel" hidden>Отменить задачу</button>
+      <button type="button" id="resume" hidden>Проверить задачу</button>
+    </div>
+    <p role="alert" id="error"></p>
+    <section id="links" hidden aria-labelledby="bindings">
+      <h2 id="bindings">Связи с методом</h2>
+      <div id="matches"></div>
+    </section>
+    <p role="status" id="status"></p>
+    <div id="workspace" hidden>
+      <section id="catalog" aria-label="Каталог">
+        <label>Версия файла<select id="revision"></select></label>
+        <p id="facts"></p>
+        <details>
+          <summary>Сведения и диагностика</summary>
+          <pre id="metadata" tabindex="0"></pre>
+          <button type="button" id="remove">Удалить версию…</button>
+        </details>
+        <form id="search" class="row">
+          <label>Поиск символа<input id="query" type="search" maxlength="160" placeholder="Имя метода" autocomplete="off"></label>
+          <button>Найти</button>
+        </form>
+        <div id="results" role="group" aria-label="Символы"></div>
+        <button type="button" id="more" hidden>Следующие символы →</button>
+      </section>
+      <section id="viewer" aria-label="Просмотр кода">
+        <div id="selection" hidden>
+          <strong id="baseline"></strong>
+          <button type="button" id="clear">Снять выбор</button>
+          <p>Откройте второй вариант и нажмите «Сравнить».</p>
+        </div>
+        <h2 tabindex="-1" id="title">Выберите символ в каталоге</h2>
+        <div id="reader" hidden>
+          <p id="provenance"></p>
+          <p id="evidence"></p>
+          <details>
+            <summary>Сведения о символе</summary>
+            <pre id="symbol" tabindex="0"></pre>
+          </details>
+          <div class="row">
+            <label id="representation">Представление<select id="view"></select></label>
+            <button type="button" id="prepare" hidden>Подготовить код</button>
+            <button type="button" id="pin">Выбрать для сравнения</button>
+            <button type="button" id="compare" class="primary" hidden>Сравнить</button>
+          </div>
+          <p id="notice" role="status"></p>
+          <pre id="code" tabindex="0" aria-label="Код"></pre>
+          <button type="button" id="next" hidden>Следующий фрагмент →</button>
+          <section id="comparison" hidden>
+            <h2 tabindex="-1" id="diff-title">Различия</h2>
+            <p id="warning"></p>
+            <pre id="environment" tabindex="0" aria-label="Окружение версий"></pre>
+            <pre id="diff" tabindex="0" aria-label="Различия кода"></pre>
+          </section>
+        </div>
+      </section>
+    </div>
+    <dialog id="confirmation" aria-labelledby="remove-question">
+      <h2 id="remove-question">Удалить версию из каталога?</h2>
+      <p id="target"></p>
+      <p>Файл на диске и карта исходников сохранятся.</p>
+      <form method="dialog" class="row">
+        <button value="cancel" autofocus>Отмена</button>
+        <button value="delete" id="delete">Удалить версию</button>
+      </form>
+    </dialog>
+  </main>
+</body>
+</html>

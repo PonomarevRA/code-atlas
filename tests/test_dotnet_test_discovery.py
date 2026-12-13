@@ -282,3 +282,43 @@ class Specs { [SetUp] void NUnitOnly() {} [Fact] void First() {} [Fact] void Sec
     assert entry["fixtures"] == []
     assert result["metadata"]["testDiscovery"]["status"] == "partial"
     assert any("budget" in message for message in result["metadata"]["testDiscovery"]["warnings"])
+
+
+def test_single_parse_keeps_late_imports_and_attribute_shadowing(tmp_path, monkeypatch):
+    """Reuse the inventory tree once and wait for later imports and local types before binding."""
+    import tree_sitter
+
+    sources = {
+        "A.cs": "namespace Suite; class A { [Fact] void Case() {} [Theory] void Shadow() {} }",
+        "B.cs": "namespace Suite; class TheoryAttribute : System.Attribute {}",
+        "C.cs": "global using Xunit;",
+    }
+    graph = project(tmp_path, sources, captured=False)
+    graph["nodes"].append({"id": "using-file", "kind": "file", "file": "C.cs", "label": "C.cs"})
+    parsed = []
+    parser_type = tree_sitter.Parser
+
+    class CountingParser:
+        def __init__(self, language):
+            self.parser = parser_type(language)
+
+        def parse(self, content):
+            """Count actual parses without substituting a simplified syntax model."""
+            parsed.append(content)
+            return self.parser.parse(content)
+
+    monkeypatch.setattr(tree_sitter, "Parser", CountingParser)
+    result = enrich_dotnet_test_discovery(graph, tmp_path, rules("xunit"))
+    assert parsed == [text.encode() for text in sources.values()]
+    assert [entry["label"] for entry in entries(result)] == ["Case"]
+
+
+def test_partial_ast_cannot_publish_half_read_methods(tmp_path, monkeypatch):
+    """Preserve the previous context pass's exclusion of the last incomplete file."""
+    graph = project(tmp_path, {"A.cs": "using Xunit; class A { [Fact] void Case() {} }"}, captured=False)
+    monkeypatch.setitem(dotnet_test_discovery.DEFAULT_LIMITS, "maxAstNodes", 2)
+    result = enrich_dotnet_test_discovery(graph, tmp_path, rules("xunit"))
+    assert entries(result) == []
+    provider = result["metadata"]["testDiscovery"]["dotnet"]
+    assert provider["status"] == "partial"
+    assert provider["coverage"]["files"] == 0

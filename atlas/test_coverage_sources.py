@@ -230,8 +230,12 @@ def index_raw_files(root: Path, graph: dict) -> dict:
     return raw_files
 
 
-def scan_csharp(budget: SourceBudget, graph: dict, files: list[str], limits: dict) -> dict:
-    """Собирает namespace/method/test/condition inventory; AST ошибки явно дают partial."""
+def scan_csharp(budget: SourceBudget, graph: dict, files: list[str], limits: dict, *, on_file=None) -> dict:
+    """Собирает C# inventory. on_file получает объявления до освобождения дерева файла.
+
+    При достижении лимита узлов неполный файл не передаётся обработчику.
+    Потребитель сохраняет только факты, так как ссылки на узлы удерживают всё дерево.
+    """
     from tree_sitter import Language, Parser
     import tree_sitter_c_sharp
     parser = Parser(Language(tree_sitter_c_sharp.language()))
@@ -248,6 +252,7 @@ def scan_csharp(budget: SourceBudget, graph: dict, files: list[str], limits: dic
         content = source["content"]
         tree = parser.parse(content)
         declarations, file_namespace, local_attributes, imports, aliases = [], "", set(), set(), {}
+        usings, types, methods = [], [], []
         for item in walk(tree.root_node):
             inspected += 1
             if inspected > limits["maxAstNodes"]:
@@ -256,14 +261,21 @@ def scan_csharp(budget: SourceBudget, graph: dict, files: list[str], limits: dic
             if item.type == "file_scoped_namespace_declaration":
                 file_namespace = source_text(item.child_by_field_name("name"), content)
             if item.type == "using_directive":
-                match = re.fullmatch(r"(?:global\s+)?using\s+([\w.]+)\s*;", source_text(item, content).strip())
+                value = source_text(item, content).strip()
+                match = re.fullmatch(r"(?:global\s+)?using\s+([\w.]+)\s*;", value)
                 if match:
                     imports.add(match[1])
-                alias = re.fullmatch(r"(?:global\s+)?using\s+(\w+)\s*=\s*([\w.:]+)\s*;", source_text(item, content).strip())
+                alias = re.fullmatch(r"(?:global\s+)?using\s+(\w+)\s*=\s*([\w.:]+)\s*;", value)
                 if alias:
                     aliases[alias[1]] = alias[2]
+                if on_file is not None:
+                    usings.append((item, value.startswith("global "), match[1] if match else None,
+                                   (alias[1], alias[2]) if alias else None))
             if item.type in TYPE_TYPES:
-                local_attributes.add(source_text(item.child_by_field_name("name"), content).removesuffix("Attribute"))
+                type_name = source_text(item.child_by_field_name("name"), content)
+                local_attributes.add(type_name.removesuffix("Attribute"))
+                if on_file is not None:
+                    types.append((item, type_name))
             if item.type in METHOD_TYPES:
                 declarations.append(item)
         result["fileFacts"][source["file"]] = {"mtimeNs": source["mtimeNs"], "stableRead": source["stableRead"], "sourceHash": source["sourceHash"]}
@@ -294,6 +306,8 @@ def scan_csharp(budget: SourceBudget, graph: dict, files: list[str], limits: dic
                       "sourceStatus": status, "conditionIds": [], "testIds": [],
                       "runtime": {"status": "unknown", "reason": "Отчёт не сопоставлен.", "reportPaths": []}}
             result["methods"].append(method)
+            if on_file is not None and owner is not None and status == "parsed" and decl.type == "method_declaration":
+                methods.append((method, decl))
             attrs = attributes(decl, content)
             units = unit_attributes(attrs, local_attributes, aliases)
             if units and len(result["tests"]) < limits["maxTests"]:
@@ -328,6 +342,9 @@ def scan_csharp(budget: SourceBudget, graph: dict, files: list[str], limits: dic
                         result["bindings"].append({"nodeId": owner, "pattern": pattern, "file": source["file"], "line": attr["line"]})
             flow = analyze_control_flow(decl, content, identifier, [])
             result["truncation"]["conditions"] |= flow["truncated"]
+            # Без ветвей нет координат для сопоставления, повторный обход тела не нужен.
+            if not flow["branches"]:
+                continue
             points = defaultdict(list)
             for item in walk(decl, skip_nested=True):
                 if item.type in BRANCH_TYPES:
@@ -376,4 +393,6 @@ def scan_csharp(budget: SourceBudget, graph: dict, files: list[str], limits: dic
                     "runtimeAmbiguous": expression_end != branch["line"] or "&&" in full_expression or "||" in full_expression or "?" in full_expression or nested_lambda or expression_truncated})
         if budget.truncated["astNodes"]:
             break
+        if on_file is not None:
+            on_file(source, file_namespace, usings, types, methods)
     return result

@@ -6,7 +6,7 @@ import re
 
 from ..source_provenance import source_provenance
 from ..source_viewer import SourceError, _read_regular_file, _source_path
-from .call_evidence import call_coverage
+from .call_evidence import call_coverage, python_call_sites
 from .graph import traverse
 from .source import relative_name
 
@@ -24,6 +24,7 @@ def check_sources(graph, nodes, selected, edges, analysis, anchor_source, snapsh
 
     The anchor parser already read the selected file. Other files are re-read
     once per canonical path under a separate four-file/one-MiB budget.
+    Trim only the detached traversal result in place when that budget runs out.
     """
     filename = anchor_source['file']
     files = {filename: {'file': filename, 'sourceKind': 'working-tree',
@@ -31,7 +32,8 @@ def check_sources(graph, nodes, selected, edges, analysis, anchor_source, snapsh
                         'sourceReadAt': anchor_source['currentReadAt']}}
     remaining = MAX_NEIGHBOR_BYTES
     endpoint_files = {}
-    for item in selected:
+    limited = False
+    for index, item in enumerate(selected):
         raw_node = nodes[item['id']]
         try:
             root, relative = _source_path(analysis.root, raw_node)
@@ -39,7 +41,14 @@ def check_sources(graph, nodes, selected, edges, analysis, anchor_source, snapsh
             endpoint_files[item['id']] = name
             if name not in files:
                 if len(files) > MAX_NEIGHBOR_FILES or not remaining:
-                    return {'status': 'unknown', 'reason': 'neighbor-source-budget', 'file': name}
+                    # BFS inserts each child after its parent. Keep a connected
+                    # prefix, then verify every edge in that prefix as usual.
+                    del selected[index:]
+                    retained = {node['id'] for node in selected}
+                    edges[:] = [edge for edge in edges
+                                if edge['source'] in retained and edge['target'] in retained]
+                    limited = True
+                    break
                 content = _read_regular_file(root, relative, remaining)
                 remaining -= len(content)
                 files[name] = {'file': name, 'sourceKind': 'working-tree',
@@ -54,7 +63,7 @@ def check_sources(graph, nodes, selected, edges, analysis, anchor_source, snapsh
     issue = check_call_sites(nodes, edges, endpoint_files, files, analysis)
     if issue is not None:
         return issue
-    return {'status': 'match', 'verifiedFiles': len(files)}
+    return {'status': 'match', 'verifiedFiles': len(files), 'neighborSourceLimitReached': limited}
 
 
 def expected_line(edge):
@@ -73,7 +82,7 @@ def check_call_sites(nodes, edges, endpoint_files, files, analysis):
     alone cannot certify that a retained call still exists. The lexical check
     does not resolve overloads, virtual dispatch or other semantic bindings.
     """
-    descriptions = {}
+    descriptions, lexical_sites = {}, {}
     for edge in edges:
         source, target = edge['source'], edge['target']
         name = endpoint_files[source]
@@ -92,11 +101,17 @@ def check_call_sites(nodes, edges, endpoint_files, files, analysis):
         label = (target_node.get('memberFacts') or {}).get('name')
         if not label:
             label = str(target_node.get('label', '')).strip('.').split('(', 1)[0].rsplit('.', 1)[-1]
-        events = description.get('events', [])
-        count = sum(event.get('callee') == label and event.get('kind') in {'call', 'log', 'span'}
-                    and event.get('line') == line for event in events)
-        if (description.get('sourceStatus') != 'parsed'
-                or description.get('sourceByteHash') != files[name]['sourceByteHash'] or count != 1):
+        if (not isinstance(label, str) or description.get('sourceStatus') != 'parsed'
+                or description.get('sourceByteHash') != files[name]['sourceByteHash']):
+            return {'status': 'unknown', 'reason': 'edge-call-site-unverified', 'file': name}
+        if name.lower().endswith('.py'):
+            if source not in lexical_sites:
+                lexical_sites[source] = python_call_sites(analysis.files[name], nodes[source])
+            count = lexical_sites[source][line, label]
+        else:
+            count = sum(event.get('callee') == label and event.get('kind') in {'call', 'log', 'span'}
+                        and event.get('line') == line for event in description.get('events', []))
+        if count != 1:
             return {'status': 'unknown', 'reason': 'edge-call-site-unverified', 'file': name}
     return None
 
@@ -118,7 +133,8 @@ def compact_context(graph, nodes, selection, analysis, body):
             selected, edges = [], []
 
     coverage['calls'] = call_coverage(selection, analysis, nodes, anchor)
-    truncated = (selection['descriptionLimitReached'] or selection['astCandidatesTruncated']
+    truncated = (freshness.get('neighborSourceLimitReached', False)
+                 or selection['descriptionLimitReached'] or selection['astCandidatesTruncated']
                  or any(selection['analysisTruncation'].values())
                  or any(section['truncated'] for section in sections.values()))
     return {

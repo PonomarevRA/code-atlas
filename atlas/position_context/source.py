@@ -28,11 +28,65 @@ def relative_name(root, value):
     return name if name != '..' and not name.startswith('../') else None
 
 
+def _file_nodes(root, nodes, filename, requested):
+    """Reuse lexical path comparisons across symbols in the same file within one request."""
+    names = {filename, requested}
+    matches = {}
+    selected = []
+    for node in nodes.values():
+        raw = node.get('file') or node.get('source_file')
+        if not isinstance(raw, str):
+            continue
+        if raw not in matches:
+            if len(matches) >= 256:
+                matches.clear()
+            matches[raw] = raw in names or relative_name(root, raw) in names
+        if matches[raw]:
+            selected.append(node)
+    return selected
+
+
 def callable_node(node):
     """Ignore field/control/diagnostic nodes when resolving declaration ownership."""
     return (node.get('kind') in ('function', 'method', 'constructor', 'class', 'interface', 'struct', 'record')
             or (node.get('memberFacts') or {}).get('kind') in ('method', 'function', 'constructor', 'class')
             or '(' in str(node.get('label', '')))
+
+
+def _node_name(node):
+    """Use the same member name for candidate filtering and final range verification."""
+    return (node.get('memberFacts') or {}).get('name') or str(node.get('label', '')).strip('.').split('(', 1)[0]
+
+
+def _ast_candidates(file_nodes, inner):
+    """Spend the description budget only on names that could pass the final AST check.
+
+    Graphify may emit a class as a plain symbol. Admit these only at an exact
+    declaration or decorator anchor, never for a field or a name-only hit.
+    """
+    names = {item['name'] for item in inner}
+    if not names:
+        return []
+    lines = {line for item in inner for line in item.get('anchorLines', ())}
+    class_sites = set()
+    for item in inner:
+        if item['kind'] == 'class':
+            class_sites.add((item['name'], item['line']))
+            class_sites.add((item['name'], item.get('declarationLine', item['line'])))
+    candidates = []
+    for node in file_nodes:
+        name = _node_name(node)
+        if not isinstance(name, str) or name not in names:
+            continue
+        line = node.get('line') or node.get('source_line')
+        if lines and (type(line) is not int or line not in lines):
+            continue
+        if callable_node(node):
+            candidates.append(node)
+        elif (node.get('kind') == 'symbol' and not (node.get('memberFacts') or {}).get('kind')
+              and type(node.get('line')) is int and (name, line) in class_sites):
+            candidates.append(node)
+    return candidates
 
 
 def inventory(analysis, filename, line):
@@ -133,15 +187,9 @@ def resolve(root, graph, body, nodes):
         root, relative = _source_path(root, {'file': body.file})
         filename = relative.as_posix()
         requested = relative_name(root, body.file)
-        file_nodes = [node for node in nodes.values()
-                      if relative_name(root, node.get('file') or node.get('source_file')) in {filename, requested}]
+        file_nodes = _file_nodes(root, nodes, filename, requested)
         if not file_nodes:
             raise PositionContextError('File is not represented in the selected graph', 404, 'position_file_unknown')
-        candidates = [node for node in file_nodes if callable_node(node)]
-        if Path(filename).suffix.lower() in {'.html', '.htm'}:
-            # Inline JavaScript ranges belong to the HTML snapshot and are verified
-            # against its whole-file hash below. Unrelated functions cost no descriptions.
-            candidates = [node for node in candidates if captured_inline_range(node, body.line)]
         analysis = SourceAnalysis(root, body.snapshotId, 5, 1024 * 1024, 24)
         analysis.describe({'id': '__position_probe__', 'file': filename, 'line': body.line,
                            'label': '__position_probe__()', 'kind': 'function'})
@@ -161,9 +209,13 @@ def resolve(root, graph, body, nodes):
     inner = [item for item in matches if not any(
         item['start'] <= other['start'] and item['end'] >= other['end']
         and (item['start'], item['end']) != (other['start'], other['end']) for other in matches)]
-    if ranges and 'anchorLines' in ranges[0]:
-        lines = {line for item in inner for line in item['anchorLines']}
-        candidates = [node for node in candidates if (node.get('line') or node.get('source_line')) in lines]
+    if ranges is not None:
+        candidates = _ast_candidates(file_nodes, inner)
+    else:
+        candidates = [node for node in file_nodes if callable_node(node)]
+        if Path(filename).suffix.lower() in {'.html', '.htm'}:
+            # Inline ranges must be verified against the whole HTML snapshot.
+            candidates = [node for node in candidates if captured_inline_range(node, body.line)]
     descriptions, eligible = {}, []
     for node in candidates[:MAX_DESCRIPTIONS]:
         copy = dict(node, file=filename)
@@ -171,7 +223,7 @@ def resolve(root, graph, body, nodes):
         provenance = source_provenance(graph, node, {**description, **current}, body.snapshotId)
         descriptions[node['id']] = description
         if ranges is not None:
-            raw_name = (node.get('memberFacts') or {}).get('name') or str(node.get('label', '')).strip('.').split('(', 1)[0]
+            raw_name = _node_name(node)
             selected = [item for item in inner if (description.get('line'), description.get('endLine')) == (item.get('declarationLine', item['line']), item['endLine'])
                         and ('columns' not in item or (description.get('column'), description.get('endColumn')) == item['columns'])
                         and raw_name == item['name'] and description.get('sourceStatus') == 'parsed']

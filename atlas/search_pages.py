@@ -6,6 +6,8 @@ from hashlib import sha256
 import json
 from threading import Lock
 
+from .interactive_snapshot import InteractiveCache
+
 
 class SearchPages:
     """Serialize identical reads per store independently of its registry lock.
@@ -20,6 +22,7 @@ class SearchPages:
 
     def __init__(self):
         self.lock = Lock()
+        self.interactive = InteractiveCache()
         self.pending = {}
         self.pending_lock = Lock()
         self.pages = OrderedDict()
@@ -78,5 +81,6 @@ class SearchPages:
     def clear(self):
         """Drop all pages during exclusive map maintenance."""
         self.compact_index = None
+        self.interactive.entry = None
         self.pages.clear()
         self.size = 0

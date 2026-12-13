@@ -15,6 +15,7 @@ from .debug_feedback_mcp import DEBUG_FEEDBACK_TOOLS
 from .checkout_maps_mcp import CHECKOUT_TOOLS
 from .change_review_mcp import CHANGE_REVIEW_TOOLS
 from .position_context_mcp import POSITION_CONTEXT_TOOLS
+from .artifacts.mcp import ARTIFACT_TOOLS
 from .module_proposal_mcp import MODULE_PROPOSAL_TOOLS
 from .library_mcp import LIBRARY_TOOLS
 from .code_health_mcp import HEALTH_TOOLS
@@ -35,9 +36,15 @@ SKILL_PATH = ROOT / "skills" / "code-atlas" / "SKILL.md"
 SKILLS = {
     "code-atlas": {
         "description": "Исследование кода, карт данных и документации через MCP; поясняющие схемы и актуальность снимков.",
-        "useWhen": "При анализе и изменении проекта, CSV/JSON/Gherkin и поиске документации API.",
-        "resources": ["SKILL.md", "references/code-health.md", "references/browser-sessions.md", "references/checkout-sessions.md",
-                      "references/client-installation.md", "agents/openai.yaml"],
+        "useWhen": "При анализе и изменении проекта, CSV/JSON/XML/Gherkin и поиске документации API.",
+        "resources": [
+            "SKILL.md", "references/code-health.md", "references/browser-sessions.md",
+            "references/checkout-sessions.md", "references/client-installation.md",
+            "references/code-changes.md", "references/connection.md", "references/data-maps.md",
+            "references/library-reference.md", "references/method-documentation.md",
+            "references/navigation.md", "references/process.md", "references/views.md",
+            "agents/openai.yaml",
+        ],
     },
     "code-atlas-engines": {
         "description": "Проверка фактического обогащения и настройка локальных семантических движков Atlas.",
@@ -55,7 +62,7 @@ SKILLS = {
         "resources": ["SKILL.md", "agents/openai.yaml", "references/mods-v1.md"],
     },
 }
-TOOLS = ["list_projects", "search_nodes", "get_node", "get_neighbors", "describe_node",
+TOOLS = ["list_projects", "get_map_progress", "search_nodes", "get_node", "get_neighbors", "describe_node",
          "open_analysis_context", "close_analysis_context", "get_analysis_section",
          "get_method_flow_chunk", "get_semantic_engine_status", *ENGINE_TOOLS,
          "get_test_coverage", "search_documentation", "index_documentation",
@@ -63,7 +70,7 @@ TOOLS = ["list_projects", "search_nodes", "get_node", "get_neighbors", "describe
          *DOCUMENT_SEARCH_TOOLS, *REFERENCE_TOOLS, *LIBRARY_TOOLS, *HEALTH_TOOLS, *TEST_DATA_TOOLS, *HTML_TOOLS, *BROWSER_TOOLS, *ARCHITECTURE_TOOLS,
          *PATTERN_TOOLS, *MODULE_ANALYSIS_TOOLS, *DEBUG_FEEDBACK_TOOLS, *CHECKOUT_TOOLS, *CHANGE_REVIEW_TOOLS, *MODULE_PROPOSAL_TOOLS,
          "read_integration_candidates", "read_checkout_integration_candidates",
-         *POSITION_CONTEXT_TOOLS, *DESKTOP_AUTOMATION_TOOLS, *RELEASE_UPDATE_TOOLS]
+         *POSITION_CONTEXT_TOOLS, *ARTIFACT_TOOLS, *DESKTOP_AUTOMATION_TOOLS, *RELEASE_UPDATE_TOOLS]
 
 
 def agent_mcp_config(port: int, project_id: str | None = None) -> dict:

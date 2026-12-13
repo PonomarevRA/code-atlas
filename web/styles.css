@@ -1236,7 +1236,8 @@ p {
 .method-workbench h4 { margin: 8px 0; font-size: 15px; }
 .method-workbench p, .method-workbench h2, .method-workbench h4, .method-workbench button, .reader-provenance { overflow-wrap: anywhere; }
 .method-workbench button { max-width: 100%; white-space: normal; text-align: left; }
-.method-workbench button:focus-visible { outline: 3px solid var(--atlas-code, #257e99); outline-offset: 2px; }
+.method-workbench .reader-artifacts { display: inline-block; padding: 10px 12px; color: var(--accent); }
+.method-workbench .reader-artifacts:focus-visible, .method-workbench button:focus-visible { outline: 3px solid var(--atlas-code, #257e99); outline-offset: 2px; }
 .reader-candidate-index, .reader-dependencies { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
 .reader-dependencies { padding: 8px 0; }
 .reader-dependencies small { flex-basis: 100%; color: var(--atlas-muted, #647b70); }

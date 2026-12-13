@@ -168,10 +168,25 @@ def _checkpoint(path: Path) -> tuple[int, int]:
             data = stream.read(33)
         if len(data) > 32:
             return (0, 0)
-        name, count = data.decode('ascii').split()
+        fields = data.decode('ascii').split()
+        if len(fields) == 3 and fields[0] == 'chunks':
+            name, count, total = fields
+            if not (count.isdecimal() and total.isdecimal() and 0 < int(count) <= int(total)):
+                return (0, 0)
+        else:
+            name, count = fields
+            total = None
         if not count.isdecimal():
             return (0, 0)
-        return STAGES.index(name), int(count)
+        stage = STAGES.index(name)
+        from ...build_progress import active_progress
+        reporter = active_progress()
+        current = (stage, int(count))
+        if reporter is not None:
+            previous, done, _ = reporter.extraction
+            if current > (STAGES.index(previous), done):
+                reporter.extraction = (name, int(count), int(total) if total else None)
+        return current
     except (OSError, ValueError):
         return (0, 0)
 

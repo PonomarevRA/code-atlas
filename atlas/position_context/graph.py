@@ -1,6 +1,6 @@
 """Two independent directed BFS frontiers sharing explicit output/scan budgets."""
 
-from collections import deque
+from collections import defaultdict, deque
 import hashlib
 import json
 
@@ -69,7 +69,13 @@ def traverse(graph, nodes, anchor, body):
     sections = {key: {'nodes': [], 'edges': [], 'depths': {}, 'truncated': False} for key in ('incoming', 'outgoing')}
     if anchor is None:
         return [], [], sections, {'scanLimitReached': False, 'missingEndpointEdges': 0}
-    adjacency = {'incoming': {}, 'outgoing': {}}
+    directions = ('incoming', 'outgoing') if body.direction == 'both' else (body.direction,)
+    # Single-direction requests need only one index. At depth one, the
+    # anchor is the only key the traversal can consult in either index.
+    adjacency = {direction: defaultdict(list) for direction in directions}
+    incoming = adjacency.get('incoming')
+    outgoing = adjacency.get('outgoing')
+    direct = body.depth == 1
     missing = 0
     for edge in graph['edges']:
         if not isinstance(edge, dict) or edge.get('relation') not in ('calls', 'dispatches_to'):
@@ -78,9 +84,10 @@ def traverse(graph, nodes, anchor, body):
         if not isinstance(a, str) or not isinstance(b, str) or a not in nodes or b not in nodes:
             missing += 1
             continue
-        adjacency['outgoing'].setdefault(a, []).append(edge)
-        adjacency['incoming'].setdefault(b, []).append(edge)
-    directions = ('incoming', 'outgoing') if body.direction == 'both' else (body.direction,)
+        if outgoing is not None and (not direct or a == anchor):
+            outgoing[a].append(edge)
+        if incoming is not None and (not direct or b == anchor):
+            incoming[b].append(edge)
     queue = deque((direction, anchor, 0) for direction in directions)
     visited = {direction: {anchor: 0} for direction in directions}
     included, found, hashes, scans = {anchor: node_view(nodes[anchor])}, [], set(), 0
@@ -105,7 +112,8 @@ def traverse(graph, nodes, anchor, body):
             if digest not in hashes and len(found) >= body.maxEdges:
                 sections[direction]['truncated'] = True
                 continue
-            included.setdefault(peer, node_view(nodes[peer]))
+            if peer not in included:
+                included[peer] = node_view(nodes[peer])
             if digest not in hashes:
                 copied, limited = bounded_value(edge, chars=512, items=30)
                 # Optional field insertion order cannot erase the edge contract.

@@ -2,6 +2,7 @@
 import io
 import json
 from pathlib import Path
+import re
 import sys
 import zipfile
 from fastapi.testclient import TestClient
@@ -48,14 +49,19 @@ def test_agent_setup_skill_zip_is_exact_documentation_artifact(tmp_path):
         archive=client.get('/api/agent-setup/skill.zip')
         assert text.status_code==200 and archive.status_code==200
         with zipfile.ZipFile(io.BytesIO(archive.content)) as zipped:
-            assert zipped.namelist()==['code-atlas/SKILL.md', 'code-atlas/references/code-health.md',
-                                      'code-atlas/references/browser-sessions.md', 'code-atlas/references/checkout-sessions.md',
-                                      'code-atlas/references/client-installation.md', 'code-atlas/agents/openai.yaml']
+            from atlas.agent_setup import ROOT
+            # Ссылки из SKILL.md, обязательные файлы выпуска и ресурсы ZIP должны совпадать.
+            policy = json.loads((ROOT / "packaging/public-source-policy.json").read_bytes())
+            required = [p for p in policy["requiredFiles"] if p.startswith("skills/code-atlas/")]
+            assert sorted(zipped.namelist()) == sorted(p.removeprefix("skills/") for p in required)
+            references = set(re.findall(r"\]\((references/[^)]+\.md)\)", text.text))
+            assert references == {p.removeprefix("code-atlas/") for p in zipped.namelist()
+                                  if p.startswith("code-atlas/references/")}
+            for path in zipped.namelist():
+                assert zipped.read(path) == (ROOT / "skills" / path).read_bytes()
             checkout_reference = zipped.read('code-atlas/references/checkout-sessions.md')
             assert b'ensure_checkout_map' in checkout_reference and b'finish_checkout_map' in checkout_reference
             health_reference = zipped.read('code-atlas/references/code-health.md')
-            from atlas.agent_setup import ROOT
-            assert health_reference == (ROOT / 'skills/code-atlas/references/code-health.md').read_bytes()
             assert health_reference != zipped.read('code-atlas/SKILL.md')
             assert b'get_code_health_record' in health_reference
             assert zipped.read('code-atlas/SKILL.md')==text.content

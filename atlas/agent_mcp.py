@@ -63,10 +63,13 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
     transport = LoopbackTransport(port)
     server = FastMCP("Code Atlas · сохранённые виды", instructions=(
         "При mapState=building выполняйте get_checkout_map из nextCalls с waitMs до готовности. "
+        "Для процентов карты, индексов и анализа вызовите get_map_progress с sessionId или projectId. "
         "Пока карта строится, используйте activeJob.progress.outline и поиск по файлам. "
         "Для связей повторите поиск с project.snapshotId после mapState=ready. "
         "При ошибке или закрытии сессии остановите ожидание. "
         "При таймауте MCP проверьте GET /api/checkout-sessions/{sessionId} на том же локальном Atlas. "
+        "При state=permanent используйте только чтение постоянной карты с указанными projectId и snapshotId. "
+        "Сверьте исходники перед правками. У этой карты нет временной сессии. "
         "При state=capacity карта ещё не создана. Следуйте nextCalls с тем же ownerKey и retryAfterMs. "
         "Вытеснение требует разрешения удалить одну простаивающую временную карту. "
         "Для первого знакомства с готовой временной картой используйте get_checkout_brief. "
@@ -81,7 +84,10 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
         "Для декомпозиции, конфликтов MR и обработки потоков вызовите recommend_code_patterns, "
         "затем get_code_pattern. Сохраняйте читаемость. Zero-allocation требует замера узкого места "
         "или прямой просьбы пользователя. "
-        "Before authorized code changes, capture working-tree health, plan_code_changes, then measure/compare after editing. "
+        "Before authorized changes inspect incoming impact and capture working-tree health. "
+        "In a temporary session use plan_checkout_code_changes and get_checkout_code_health_record. "
+        "Pass beforeAssessmentId on remeasurement and follow compare_checkout_code_health. "
+        "For a permanent project use plan_code_changes and compare_code_health. "
         "Health forecasts are estimates and documentation presence is not semantic accuracy or behavioral proof."
     ), lifespan=transport.lifespan)
 
@@ -126,6 +132,27 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
             if project_id is None or project.get('id') == project_id:
                 projects.append({key: project.get(key) for key in fields})
         return {"projects": projects[:100], "truncated": len(projects) > 100}
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def get_map_progress(
+        projectId: Annotated[str, Field(min_length=1, max_length=128)] | None = None,
+        sessionId: Annotated[str, Field(pattern=r'^[a-f0-9]{32}$')] | None = None,
+    ) -> dict:
+        """Read immediate map, indexes and analysis percentages. No build, lease renewal or waiting.
+
+        Pass a temporary sessionId OR permanent projectId (optional on a project-bound connection).
+        map.percent estimates stage progress. Only map.status=ready with snapshotId permits
+        graph reads of the new revision. analysis.coverage.percent measures processed files.
+        Null means unknown or inapplicable. For temporary builds wait via get_checkout_map.
+        """
+        if data_map_id is not None:
+            raise ValueError('Use a code-map connection for build progress.')
+        if sessionId is not None:
+            if projectId is not None or project_id is not None:
+                raise ValueError('Pass sessionId alone on an unbound connection.')
+            return await request('GET', f'/api/checkout-sessions/{sessionId}/progress')
+        selected = selected_project(projectId)
+        return await request('GET', f"/api/projects/{quote(selected, safe='')}/progress")
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def search_nodes(query: str, projectId: str | None = None, snapshotId: str | None = None,
@@ -413,9 +440,11 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
     register_pattern_tools(server, request)
     register_module_analysis_tools(server, request, selected_project)
     register_debug_feedback_tools(server, request, selected_project)
-    register_checkout_tools(server, request, project_id, data_map_id)
+    register_checkout_tools(server, request, project_id, data_map_id, search=transport.search_nodes)
     register_change_review_tools(server, request, base, project_id, data_map_id)
     register_position_context_tools(server, request, selected_project, project_id, data_map_id)
+    from .artifacts.mcp import register_artifact_tools
+    register_artifact_tools(server, request, selected_project, project_id, data_map_id)
     register_module_proposal_tools(server, request, selected_project)
     register_library_tools(server, request, selected_project)
     register_health_tools(server, request, selected_project)

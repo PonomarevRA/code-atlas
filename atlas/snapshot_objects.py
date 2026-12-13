@@ -4,11 +4,12 @@ Lossless file-owned graph chunks and small, atomically published snapshot manife
 from collections import OrderedDict
 from hashlib import sha256
 import json
+from threading import Lock
 from pathlib import Path
 from uuid import uuid4
 
 from . import snapshot_pages
-from .snapshot_object_store import MAX_OBJECT_BYTES, canonical_bytes, checked_object_stat, read_object, write_object
+from .snapshot_object_store import MAX_OBJECT_BYTES, canonical_bytes, object_revisions, read_object, write_object
 
 VERSION = 'atlas-snapshot-objects-v1'
 MARKER = '_snapshotManifest'
@@ -291,6 +292,7 @@ def _read_collection(root: Path, collection: dict, *, edges: bool):
                 raise ValueError('Snapshot chunk count mismatch')
             chunks[number] = rows
         row = chunks[number][local]
+        chunks[number][local] = None  # The validated coordinate cannot be consumed twice.
         remaining[number] -= 1
         if remaining[number] == 0:
             # A source file may be interleaved with other owners in graph order.
@@ -306,10 +308,11 @@ def _json_size(value: object) -> int:
     return len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
 
 
-def read_snapshot(path: Path) -> dict:
+def read_snapshot(path: Path, *, projection=None) -> dict:
     """
     Restore exact graph facts from a manifest, or read an unchanged legacy graph.
 
+    An internal read-only projection can discard cold fields after each size check.
     Each object is bounded and checksummed. Aggregate declared expanded bytes are
     checked before decompression; numeric intern references never escape this API.
     """
@@ -341,6 +344,8 @@ def read_snapshot(path: Path) -> dict:
     logical_limit = min(MAX_EXPANDED_BYTES, manifest['logicalBytes'])
     if logical_base > logical_limit:
         raise ValueError('Snapshot reconstructed length exceeds budget')
+    if projection is not None:
+        projection.bind(manifest["nodes"], times, header)
     nodes, node_bytes = [], 0
     for row in _read_collection(root, manifest['nodes'], edges=False):
         if (not isinstance(row, list) or len(row) not in {1, 2} or not isinstance(row[0], dict)
@@ -358,7 +363,7 @@ def read_snapshot(path: Path) -> dict:
             if expanded > MAX_EXPANDED_BYTES:
                 raise ValueError('Snapshot fact expansion exceeds budget')
             # Fact values are response-owned: one mutation must not affect a peer.
-            node['codeProjectFacts'] = json.loads(fact_bytes[index])
+            node['codeProjectFacts'] = facts[index] if projection is not None else json.loads(fact_bytes[index])
         if 'healthMeasuredAt' in extras:
             index = extras['healthMeasuredAt']
             if (type(index) is not int or not 0 <= index < len(times)
@@ -371,6 +376,8 @@ def read_snapshot(path: Path) -> dict:
         node_bytes += _json_size(node) + (1 if nodes else 0)
         if logical_base + node_bytes > logical_limit:
             raise ValueError('Snapshot node expansion exceeds budget')
+        if projection is not None:
+            projection.reduce_node(node)
         nodes.append(node)
     edges, edge_bytes = [], 0
     for edge in _read_collection(root, manifest['edges'], edges=True):
@@ -387,25 +394,52 @@ def read_snapshot(path: Path) -> dict:
     return result
 
 
-def snapshot_source_stamp(path: Path) -> list[int]:
-    """
-    Stamp manifest identity plus referenced object revisions, with logical bytes for LRU.
+# Retain a single bounded verification plan, never the manifest order tables or file stats.
+_stamp_lock = Lock()
+_stamp_plan = None
 
-    Objects are immutable and content-verified when read. Their stat revisions are
-    included so missing/replaced/corrupt files cannot reuse an old warm snapshot.
-    Legacy JSON keeps its original inexpensive two-integer stat contract.
-    """
+
+def _verification_plan(content):
+    """Reuse only content-identical metadata, including across copies of an immutable manifest."""
+    global _stamp_plan
+    key = sha256(content).digest()
+    with _stamp_lock:
+        if _stamp_plan is not None and _stamp_plan[0] == key:
+            return _stamp_plan[1]
+    manifest = _manifest(json.loads(content))
+    if manifest is None:
+        raise ValueError('Invalid snapshot manifest marker')
+    hashes = []
+    prefixes = []
+    size = 0
+    for reference in _references(manifest):
+        prefix = b'[' + canonical_bytes(reference) + b','
+        prefixes.append(prefix)
+        hashes.append(reference.get('hash'))
+        size += len(prefix)
+    plan = sha256(canonical_bytes(manifest)), manifest['logicalBytes'], tuple(hashes), tuple(prefixes)
+    if len(hashes) <= 48000 and size <= 5 * 1024 * 1024:
+        with _stamp_lock:
+            _stamp_plan = key, plan
+    return plan
+
+
+def snapshot_source_stamp(path: Path) -> list[int]:
+    """Recheck every object revision, preserving the original canonical stamp byte for byte."""
+    if path.is_symlink():
+        raise ValueError('Snapshot must not be redirected')
     stat = path.stat()
     with path.open('rb') as source:
         prefix = source.read(80)
-    if b'"_snapshotManifest"' not in prefix:
-        return [stat.st_mtime_ns, stat.st_size]
-    manifest = _manifest(_read_document(path))
-    if manifest is None:
-        raise ValueError('Invalid snapshot manifest marker')
-    digest = sha256(canonical_bytes(manifest))
-    root = object_root(path)
-    for reference in _references(manifest):
-        current = checked_object_stat(root, reference.get('hash'))
-        digest.update(canonical_bytes([reference, current.st_mtime_ns, current.st_size]))
-    return [int.from_bytes(digest.digest()[:16], 'big'), manifest['logicalBytes']]
+        if b'"_snapshotManifest"' not in prefix:
+            return [stat.st_mtime_ns, stat.st_size]
+        content = prefix + source.read(MAX_MANIFEST_BYTES + 1 - len(prefix))
+    if len(content) > MAX_MANIFEST_BYTES:
+        raise ValueError('Snapshot manifest exceeds budget')
+    seed, logical_bytes, hashes, prefixes = _verification_plan(content)
+    digest = seed.copy()
+    # Match canonical_bytes([reference, mtime_ns, size]) without serializing every dict again.
+    for index, (modified, size) in enumerate(object_revisions(object_root(path), hashes)):
+        digest.update(prefixes[index])
+        digest.update(b'%d,%d]' % (modified, size))
+    return [int.from_bytes(digest.digest()[:16], 'big'), logical_bytes]

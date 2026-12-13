@@ -131,3 +131,47 @@ def write_object(root: Path, value: object) -> dict:
     finally:
         temporary.unlink(missing_ok=True)
     return reference
+
+
+def object_revisions(root: Path, hashes):
+    """Stat all objects in manifest order, pinning one POSIX shard at a time.
+
+    Opening relative to directory descriptors with O_NOFOLLOW checks the same
+    boundaries as checked_object_stat without rewalking parents for every leaf.
+    Other platforms keep the existing junction-aware path validation.
+    """
+    if not (hasattr(os, 'O_NOFOLLOW') and hasattr(os, 'O_DIRECTORY')
+            and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
+            and os.stat in os.supports_follow_symlinks):
+        for key in hashes:
+            info = checked_object_stat(root, key)
+            yield info.st_mtime_ns, info.st_size
+        return
+
+    shards = {}
+    for index, key in enumerate(hashes):
+        if not isinstance(key, str) or _DIGEST.fullmatch(key) is None:
+            raise ValueError('Invalid snapshot object digest')
+        shards.setdefault(key[:2], []).append(index)
+
+    revisions = [None] * len(hashes)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open(root.parent, flags)
+    try:
+        directory = os.open(root.name, flags, dir_fd=parent)
+    finally:
+        os.close(parent)
+    try:
+        for name, indices in shards.items():
+            shard = os.open(name, flags, dir_fd=directory)
+            try:
+                for index in indices:
+                    info = os.stat(hashes[index] + '.json.gz', dir_fd=shard, follow_symlinks=False)
+                    if not stat.S_ISREG(info.st_mode):
+                        raise ValueError('Snapshot object is not a regular file')
+                    revisions[index] = (info.st_mtime_ns, info.st_size)
+            finally:
+                os.close(shard)
+    finally:
+        os.close(directory)
+    yield from revisions

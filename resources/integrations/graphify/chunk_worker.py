@@ -226,13 +226,14 @@ def _progress_writer():
     location = os.environ.get('ATLAS_CHUNK_PROGRESS')
     destination = Path(location) if location else None
 
-    def publish(stage, completed):
+    def publish(stage, completed, total=None):
         """Replace a tiny checkpoint atomically. A missed update cannot certify a graph."""
         if destination is None:
             return
         pending = destination.with_suffix('.tmp')
         try:
-            pending.write_text(f'{stage} {completed}', encoding='ascii')
+            suffix = '' if total is None else f' {total}'
+            pending.write_text(f'{stage} {completed}{suffix}', encoding='ascii')
             pending.replace(destination)
         except OSError:
             # Concurrent readers may briefly prevent replacement on Windows.
@@ -605,7 +606,7 @@ def run_chunked(project, output, *, max_files=DEFAULT_MAX_FILES, target_bytes=DE
                     raise RuntimeError('A Graphify chunk could not be extracted completely')
                 del local
             report['chunks'].append(_chunk_record(batch, root, identities))
-            progress('chunks', len(report['chunks']))
+            progress('chunks', len(report['chunks']), len(batches))
         report['chunkCount'] = len(batches)
         report['seconds']['chunks'] = time.monotonic() - began
         phase = 'global'

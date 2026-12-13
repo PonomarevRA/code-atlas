@@ -327,7 +327,7 @@ class IndexDatabase:
         return {**names, "documentCount": len(rows), "documentReferenceCount": len(references),
                 "documentsAvailable": True}, warnings
 
-    def build(self, project_id: str, snapshot_id: str, corpus: dict, assert_current, force: bool = False) -> dict:
+    def build(self, project_id: str, snapshot_id: str, corpus: dict, assert_current, force: bool = False, *, progress=None) -> dict:
         """Публикует generation только после полной записи и последней проверки актуальности capture."""
         with self._lock:
             if not isinstance(corpus, dict) or not isinstance(corpus.get("chunks"), list):
@@ -341,6 +341,8 @@ class IndexDatabase:
                 assert_current()
                 return old
             chunks, vector_truncated = self._split_chunks(corpus)
+            if progress:
+                progress(0, len(chunks))
             name = "generation_" + uuid.uuid4().hex
             db = self._db()
             table = db.create_table(name, schema=self._schema(identity["dimensions"]))
@@ -352,6 +354,8 @@ class IndexDatabase:
                     rows, count = self._batch_vectors(chunks[start:start + BATCH_SIZE], identity, cache)
                     table.add(rows)
                     embedded += count
+                    if progress:
+                        progress(min(start + BATCH_SIZE, len(chunks)), len(chunks))
                 document_metadata, document_warnings = self._document_tables(corpus, name)
                 metadata = self._metadata(project_id, snapshot_id, corpus, corpus_hash, identity, name, chunks, embedded, vector_truncated)
                 metadata.update(document_metadata)

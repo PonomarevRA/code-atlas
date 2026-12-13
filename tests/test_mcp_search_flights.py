@@ -102,3 +102,42 @@ def test_shutdown_cancels_orphaned_read(monkeypatch):
         assert stopped.is_set() and not transport._searches
 
     asyncio.run(scenario())
+
+
+def test_checkout_tool_shares_only_identical_pinned_reads(monkeypatch):
+    """Eight identical reads share an HTTP lease, while sessions and live previews stay separate."""
+    from atlas.checkout_maps_mcp import register_checkout_tools
+    from test_checkout_maps_api import ToolRegistry
+
+    async def scenario():
+        """Exercise the actual MCP binding and keep the first batch in flight."""
+        transport = LoopbackTransport(8765)
+        registry = ToolRegistry()
+        requests = []
+        release = asyncio.Event()
+        entered = asyncio.Event()
+
+        async def upstream(method, path, body):
+            """Model one independent API response per HTTP call."""
+            requests.append((method, path, body.get('snapshotId')))
+            entered.set()
+            await release.wait()
+            return {'temporary': True, 'checkoutSessionId': path.split('/')[-2],
+                    'snapshotId': 's', 'nodes': [{'id': 'n'}]}
+
+        monkeypatch.setattr(transport, 'request', upstream)
+        register_checkout_tools(registry, transport.request, search=transport.search_nodes)
+        search = registry.tools['search_checkout_nodes']
+        tasks = [asyncio.create_task(search('a' * 32, 'name', snapshotId='s')) for _ in range(8)]
+        tasks.append(asyncio.create_task(search('b' * 32, 'name', snapshotId='s')))
+        tasks.extend(asyncio.create_task(search('a' * 32, 'name')) for _ in range(2))
+        await asyncio.wait_for(entered.wait(), 2)
+        release.set()
+        pages = await asyncio.gather(*tasks)
+        assert len(requests) == 4
+        assert sum(pin is None for _, _, pin in requests) == 2
+        assert pages[8]['nextCalls'][0]['arguments']['sessionId'] == 'b' * 32
+        pages[0]['nodes'].clear()
+        assert all(page['nodes'] for page in pages[1:])
+
+    asyncio.run(scenario())

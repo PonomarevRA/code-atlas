@@ -340,3 +340,27 @@ def test_mcp_actual_argument_validation_http_parity_and_connection_binding(posit
         assert len(calls) == count
 
     asyncio.run(scenario())
+
+
+def test_full_response_refits_after_session_fields_are_added(position_api, monkeypatch):
+    """Adding a checkout identity must not turn a verified high fan-in result into HTTP 413."""
+    import atlas.position_context_api as api
+    client, _, _, _, sid = position_api
+    original = api.build_position_context
+
+    def near_limit(*args):
+        """Leave space in the core response but force one whole evidence record to be removed."""
+        result = original(*args)
+        result['sourceEvidence']['events'].append({'callee': 'extra' * 40})
+        result['padding'] = ''
+        result['padding'] = 'x' * (63999 - api.json_bytes(result))
+        return result
+
+    monkeypatch.setattr(api, 'build_position_context', near_limit)
+    response = client.post(f'/api/checkout-sessions/{sid}/position-dependencies', json={
+        'snapshotId': 'one', 'file': 'sample.py', 'line': 5})
+    assert response.status_code == 200
+    result = response.json()
+    assert result['status'] == 'resolved' and result['anchorId'] == 'middle'
+    assert result['checkoutSessionId'] == sid and result['truncated']
+    assert result['sourceEvidence']['truncated'] and api.json_bytes(result) <= 64_000

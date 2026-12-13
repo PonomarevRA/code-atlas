@@ -276,6 +276,15 @@ export class MethodWorkbench {
       const node = this.getNode(this.focusId), data = this.source.cache.get(this.focusId);
       body.append(el('h2', qualifiedMethodLabel(node, data, this.getNode, this.focusId)));
       body.append(this.button('Открыть код ↗', 'source', this.focusId, () => this.onSource(this.focusId, data?.line || node?.line)));
+      if (this.context.projectId && this.context.snapshotId) {
+        const artifacts = el('a', 'Артефакты сборки ↗', 'reader-artifacts');
+        const address = new URLSearchParams({ projectId: this.context.projectId,
+          snapshotId: this.context.snapshotId, nodeId: this.focusId });
+        artifacts.href = '/artifacts.html?' + address;
+        artifacts.dataset.readerAction = 'artifacts';
+        artifacts.dataset.nodeId = this.focusId;
+        body.append(artifacts);
+      }
       body.append(this.button('Обновить описание', 'retry', this.focusId, () => this.ensure(this.focusId, true, true)));
       this.details(this.focusId, body, false);
     } else {

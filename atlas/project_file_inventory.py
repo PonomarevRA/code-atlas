@@ -50,20 +50,20 @@ def _walk_files(root: Path) -> tuple[list[str], bool]:
     while pending and len(files) < MAX_FILES and directories < 5000:
         relative = pending.pop()
         directories += 1
+        prefix = relative.as_posix() + '/' if relative.parts else ''
         try:
             with discovery_directory(root, relative) as directory:
                 with os.scandir(directory) as entries:
                     for index, entry in enumerate(entries):
                         if index >= 4096:
                             return sorted(files), True
-                        path = relative / entry.name
                         if entry.is_symlink():
                             continue
                         if entry.is_dir(follow_symlinks=False):
                             if entry.name not in SKIP_DIRECTORIES and not entry.name.startswith('.'):
-                                pending.append(path)
+                                pending.append(relative / entry.name)
                         elif entry.is_file(follow_symlinks=False):
-                            files.append(path.as_posix())
+                            files.append(prefix + entry.name)
                             if len(files) >= MAX_FILES:
                                 return sorted(files), True
         except OSError:
@@ -95,12 +95,15 @@ def project_file_inventory(root: Path) -> dict:
         except UnicodeError:
             limited = True
             continue
-        path = PurePosixPath(name)
-        if path.is_absolute() or '..' in path.parts or '\\' in name or ':' in name:
+        if name.startswith('/') or '\\' in name or ':' in name:
             continue
-        if any(part in SKIP_DIRECTORIES for part in path.parts):
+        parts = name.split('/')
+        if '..' in parts or not SKIP_DIRECTORIES.isdisjoint(parts):
             continue
-        safe.add(path.as_posix())
+        # Git и scandir уже дают нормальные пути. Сохраняем нормализацию нестандартных имён.
+        if '' in parts or '.' in parts:
+            name = PurePosixPath(name).as_posix()
+        safe.add(name)
     files = sorted(safe)[:MAX_FILES]
     limited |= len(safe) > MAX_FILES
     fingerprint = sha256(('\0'.join(files) + f'\0{mode}:{limited}').encode('utf-8', errors='surrogateescape')).hexdigest()

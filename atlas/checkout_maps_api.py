@@ -1,22 +1,25 @@
 """Explicit temporary-checkout HTTP scope; permanent ProjectStore is never selected."""
 
+from functools import partial
 from typing import Annotated
 
-from fastapi import FastAPI, Path
+from fastapi import FastAPI, Path, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .api_models import NodeSearchInput
 from .checkout_file_search import search_checkout_file
-from .checkout_health_page import compact_checkout_health
+from .checkout_health_page import compact_checkout_health, compact_checkout_plan, checkout_record_page
+from .checkout_comparison_page import CheckoutComparison, comparison_page
 from .checkout_node_pages import CURSOR_PATTERN, DescriptionCursorError, checkout_description_page
 from .checkout_maps import CheckoutMapError, CheckoutMaps
 from .checkout_maps.errors import CheckoutCapacity, CheckoutMapBuilding
 from .checkout_maps.orientation import BriefQuery, TestsQuery, checkout_brief, checkout_tests
 from . import early_declarations
 from .build_progress import progress_for
+from .map_readiness import checkout_progress
 from .code_health_comparison import compare_assessments
-from .code_health_models import HealthQuery, HealthPlanQuery, HealthCompareQuery
+from .code_health_models import HealthQuery, HealthPlanQuery
 from .code_health_planning import plan_changes
 from .execution_path import ExecutionPathError
 from .mcp_response_budget import json_bytes
@@ -199,6 +202,11 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
         """Poll build/deletion progress without keepalive."""
         return sessions.status(session_id)
 
+    @app.get('/api/checkout-sessions/{session_id}/progress')
+    def progress(session_id: SessionId):
+        """Read only this session's build percentages without extending its lifetime."""
+        return checkout_progress(sessions.status(session_id))
+
     @app.post('/api/checkout-sessions/{session_id}/rebuild', status_code=202)
     def rebuild(session_id: SessionId):
         """Rebuild only this private store; other agents and permanent maps are unchanged."""
@@ -274,7 +282,7 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
 
             try:
                 result = entry.store._read_snapshot_analysis(entry.project_id, body.snapshotId,
-                                                             read_description)
+                                                             read_description, description=('checkout', body.nodeId))
             except ExecutionPathError as error:
                 raise StoreError(str(error), error.status) from error
             try:
@@ -319,14 +327,25 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
             entry.store.assert_snapshot(entry.project_id, body.snapshotId)
             return _bounded(session_id, overview_page(view, body))
 
+    @app.get('/api/checkout-sessions/{session_id}/health/records/{record_id}/page')
+    def record_page(session_id: SessionId, record_id: SessionId,
+                    kind: str = Query(default='assessment', pattern='^(assessment|plan)$'),
+                    offset: int = Query(default=0, ge=0, le=100000),
+                    limit: int = Query(default=10, ge=1, le=20)):
+        """Read only retained facts owned by this session, without a new source assessment."""
+        with sessions.access(session_id) as entry:
+            record = entry.health.records.read(entry.project_id, record_id, kind)
+            return _bounded(session_id, checkout_record_page(session_id, record, record_id, kind, offset, limit))
+
     @app.post('/api/checkout-sessions/{session_id}/plan')
     def plan(session_id: SessionId, body: HealthPlanQuery):
         """Estimate from this session's baseline and drafts/ranges; never persist drafts to source."""
         with sessions.access(session_id) as entry:
-            return _bounded(session_id, plan_changes(entry.health, entry.project_id, body))
+            result = plan_changes(entry.health, entry.project_id, body)
+            return _bounded(session_id, result, on_overflow=compact_checkout_plan)
 
     @app.post('/api/checkout-sessions/{session_id}/compare')
-    def compare(session_id: SessionId, body: HealthCompareQuery):
+    def compare(session_id: SessionId, body: CheckoutComparison):
         """Compare immutable private assessments, rejecting an unrelated forecast baseline."""
         with sessions.access(session_id) as entry:
             records = entry.health.records
@@ -337,6 +356,14 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
                 raise StoreError('Plan belongs to another baseline', 409)
             result = compare_assessments(before, after, identity_map=body.identityMap,
                                          plan=plan, locale=body.locale)
-            if body.planId and plan is None:
-                result['planComparisonStatus'] = 'unavailable'
-            return _bounded(session_id, result)
+            if body.planId:
+                result['planId'] = body.planId
+                if plan is None:
+                    result['planComparisonStatus'] = 'unavailable'
+            if result.get('status') == 'unavailable':
+                return _bounded(session_id, result)
+            result['sourceScopeTruncated'] = bool(before.get('truncated') or after.get('truncated'))
+            if body.detailSection:
+                result = comparison_page({**result, 'checkoutSessionId': session_id}, body, budget=MAX_RESPONSE_BYTES)
+                return _bounded(session_id, result)
+            return _bounded(session_id, result, on_overflow=partial(comparison_page, query=body))

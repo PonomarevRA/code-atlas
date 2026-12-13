@@ -3,6 +3,7 @@
 import asyncio
 from copy import deepcopy
 
+from .map_readiness import build_readiness
 from .mcp_response_budget import bound_list_response, json_bytes
 
 
@@ -11,21 +12,25 @@ def _guidance(session, progress):
     elapsed = progress.get('elapsedMs', 0)
     eta = progress.get('eta')
     wait = 1000
-    if elapsed >= 15000:
+    if progress.get('outline') or elapsed >= 15000:
         wait = 10000
     elif elapsed >= 3000:
         wait = 3000
     if progress.get('stage') == 'publication':
         wait = min(wait, 3000)
+    readiness = progress.get('readiness') or {}
+    percent = readiness.get('map', {}).get('percent')
+    completion = f' Около {percent}%.' if type(percent) is int and 0 <= percent < 100 else ''
     estimate = 'Оценка пока недоступна.'
     if eta:
         estimate = f"Ориентировочно осталось {eta['minSeconds']}–{eta['maxSeconds']} с."
     return {
         'retryAfterMs': wait,
         'message': (
-            f'Карта строится. {estimate} Вызовите get_checkout_map с waitMs={wait} сейчас. '
+            f'Карта строится.{completion} {estimate} Вызовите get_checkout_map с waitMs={wait} сейчас. '
             'Повторяйте ожидание в этой сессии, пока идёт сборка. '
-            'Параллельно доступен поиск объявлений без snapshotId и поиск по файлу. '
+            'Если путь известен, сразу используйте search_checkout_file (включая HTML). '
+            'Предварительные объявления без snapshotId могут быть неполными. '
             'После публикации повторите исходный поиск с project.snapshotId для проверки связей.'
         ),
         'nextCalls': [
@@ -44,6 +49,7 @@ def guide_status(data):
     job = data.get('activeJob') or {}
     snapshot = project.get('snapshotId') if project.get('snapshotAvailable') else None
     status = job.get('status') or project.get('status')
+    data = {**data, 'readiness': build_readiness(project, job)}
     if status in ('queued', 'running') and job.get('id'):
         guidance = _guidance(session, job.get('progress') or {})
         guidance['nextCalls'].append({'tool': 'search_checkout_nodes',

@@ -30,15 +30,22 @@ def inventory(root: Path, exclusions=()) -> tuple[list[str], list[str]]:
         """Ошибка каталога делает общий inventory неполным."""
         reasons.append('inventory-unreadable')
     for directory, dirs, names in os.walk(root, followlinks=False, onerror=failed):
-        # Пропущенная ссылка может скрывать область: отсутствие зависимости не доказано.
+        # os.walk уже разделил путь и имена. Нормализуем общий префикс один раз на каталог.
+        parent = Path(directory)
+        relative_dir = parent.relative_to(root).as_posix()
+        prefix = '' if relative_dir == '.' else relative_dir + '/'
+        descend = []
         for name in dirs:
-            relative = (Path(directory) / name).relative_to(root).as_posix()
-            if name not in EXCLUDED and relative not in excluded and (Path(directory) / name).is_symlink():
+            if name in EXCLUDED or prefix + name in excluded:
+                continue
+            if (parent / name).is_symlink():
+                # Ссылка может скрывать область: отсутствие зависимости не доказано.
                 reasons.append('inventory-symlink')
-        dirs[:] = sorted(name for name in dirs if name not in EXCLUDED and (Path(directory) / name).relative_to(root).as_posix() not in excluded
-                         and not (Path(directory) / name).is_symlink())
+                continue
+            descend.append(name)
+        dirs[:] = sorted(descend)
         for name in sorted(names):
-            relative = (Path(directory) / name).relative_to(root).as_posix()
+            relative = prefix + name
             if relative in excluded:
                 continue
             files.append(relative)

@@ -117,6 +117,24 @@ def _pending_progress(progress):
         low, high = eta.get('minSeconds'), eta.get('maxSeconds')
         if type(low) is int and type(high) is int and 0 <= low <= high <= 2**31:
             clean['eta'] = {'minSeconds': low, 'maxSeconds': high, 'basis': eta['basis']}
+    readiness = progress.get('readiness')
+    if isinstance(readiness, dict):
+        def measured(section):
+            """Reject boolean, out-of-range and non-integer error fields."""
+            value = section.get('percent') if isinstance(section, dict) else None
+            if type(value) is int and 0 <= value <= 100:
+                return {'percent': value}
+            return {}
+
+        indexes = readiness.get('indexes')
+        allowed = {}
+        if isinstance(indexes, dict):
+            for name in ('graph', 'declarations', 'roslyn'):
+                row = measured(indexes.get(name))
+                if row:
+                    allowed[name] = row
+        clean['readiness'] = {'map': measured(readiness.get('map')),
+                              'analysis': measured(readiness.get('analysis')), 'indexes': allowed}
     return clean
 
 

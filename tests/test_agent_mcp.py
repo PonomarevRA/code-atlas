@@ -103,6 +103,10 @@ def test_agent_mcp_real_stdio_create_and_get(atlas_server):
                 tools={tool.name:tool for tool in catalog.tools}
                 from atlas.agent_setup import TOOLS
                 assert set(tools) == set(TOOLS)
+                assert tools['get_map_progress'].annotations.readOnlyHint is True
+                readiness = unpack(await session.call_tool('get_map_progress', {'projectId': 'legacy-fixture'}))
+                assert readiness['map']['percent'] == 100 and readiness['snapshotId'] == 'first'
+                assert readiness['analysis']['coverage']['percent'] is None
                 settings = unpack(await session.call_tool('inspect_semantic_engine_settings', {}))
                 assert settings['configuration']['scope'] == 'host-global'
                 assert tools['set_semantic_engine_paths'].annotations.readOnlyHint is False
