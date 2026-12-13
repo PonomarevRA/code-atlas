@@ -72,7 +72,7 @@ assert.equal(ensureCanvasVisible(scrolledSvg), false, 'A visible canvas does not
 
 /** Minimal reader DOM keeps contract tests independent of layout/render libraries. */
 class Html extends Svg {
-  constructor(tag) { super(tag); this.scrollTop = 0; this.style = {}; }
+  constructor(tag) { super(tag); this.scrollTop = 0; this.style = {}; this.dataset = {}; }
   get className() { return this.attributes.class || ''; }
   set className(value) { this.attributes.class = value; }
   getAttribute(name) { return this.attributes[name]; }

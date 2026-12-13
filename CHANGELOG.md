@@ -4,7 +4,7 @@ For each stable version, record one to five short user-facing changes in Russian
 
 Для каждой стабильной версии добавляйте от одного до пяти коротких пунктов на русском и английском. Опишите, что пользователь сможет сделать или что стало работать лучше. Инструкции по установке и внутренние изменения ведите отдельно.
 
-## [0.1.11]
+## [0.1.12]
 
 ### Русский
 
@@ -12,7 +12,7 @@ For each stable version, record one to five short user-facing changes in Russian
 - Перед правкой можно проверить, кто вызывает метод, какие файлы затронуты и где искать связанные тесты.
 - Путь выполнения сначала показывает ближайшие вызовы. По запросу Atlas раскрывает следующие шаги и связи с инфраструктурой.
 - Если показанный файл изменился между запросами, Atlas попросит обновить поиск.
-- По вопросу о задаче Atlas подбирает связанные методы, настройки и тесты.
+- Во встроенной Wiki обновлены примеры потокового поиска и объяснение оценок здоровья кода.
 
 ### English
 
@@ -20,7 +20,7 @@ For each stable version, record one to five short user-facing changes in Russian
 - Before editing a method, check its callers, affected files and possible test locations.
 - Execution paths show nearby calls first. Request more detail to explore deeper calls and infrastructure links.
 - Atlas asks you to restart the search if a displayed file changes between requests.
-- Ask a task question to find related methods, configuration and tests.
+- The built-in wiki now includes streaming search examples and updated code health guidance.
 
 ## [0.1.10]
 

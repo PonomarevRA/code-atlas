@@ -7,7 +7,7 @@ import { appendMethodReadAction, appendProgressiveDetailsAction } from '../web/m
 
 /** Minimal reader DOM exposes public buttons, addresses and focus without a browser dependency. */
 class Html extends Svg {
-  constructor(tag) { super(tag); this.scrollTop = 0; this.style = {}; }
+  constructor(tag) { super(tag); this.scrollTop = 0; this.style = {}; this.dataset = {}; }
   get className() { return this.attributes.class || ''; }
   set className(value) { this.attributes.class = value; }
   matches(selector) {

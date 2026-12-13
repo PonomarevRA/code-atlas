@@ -105,7 +105,7 @@ def test_registered_mcp_drill_down(maps, monkeypatch):
             plain = tool_data(await mcp.call_tool(tool, {**owner, 'query': 'Calculate0', 'compact': True}))
             assert plain['nodes'][0]['id'] == f'{scope}-0'
             assert 'explore' not in requests[-1][1]
-            assert requests[-1][1]['limit'] == (40 if scope == 'private' else 120)
+            assert requests[-1][1]['limit'] == 5  # compact search caps both map scopes by default
             args = {**owner, 'snapshotId': snapshot, 'explore': True, 'compact': True, 'query': 'service'}
             projects = tool_data(await mcp.call_tool(tool, args))
             assert projects['level'] == 'projects' and requests[-1][0] == path
