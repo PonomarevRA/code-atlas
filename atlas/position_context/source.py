@@ -7,6 +7,7 @@ from ..execution_path_source import SourceAnalysis
 from ..flow_languages.parsed_source import parsed_tree
 from ..source_viewer import SourceError, _source_path, read_node_source
 from ..source_provenance import source_provenance
+from .graph import PositionGraph
 from .models import PositionContextError
 
 MAX_DESCRIPTIONS = 120
@@ -187,7 +188,11 @@ def resolve(root, graph, body, nodes):
         root, relative = _source_path(root, {'file': body.file})
         filename = relative.as_posix()
         requested = relative_name(root, body.file)
-        file_nodes = _file_nodes(root, nodes, filename, requested)
+        if isinstance(graph, PositionGraph) and graph.lookup.root == root and filename == requested:
+            file_nodes = graph.lookup.files.get(filename, ())
+        else:
+            # Resolving a symlink can require merging two spellings in graph order.
+            file_nodes = _file_nodes(root, nodes, filename, requested)
         if not file_nodes:
             raise PositionContextError('File is not represented in the selected graph', 404, 'position_file_unknown')
         analysis = SourceAnalysis(root, body.snapshotId, 5, 1024 * 1024, 24)

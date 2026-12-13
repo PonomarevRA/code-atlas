@@ -756,9 +756,15 @@ class ProjectStore:
         pages = self._search_pages
         return pages.share(('topology', identity), lambda: pages.interactive.get(identity, load))
 
-    def _interactive_analysis(self, project_id, path, root, updated, reader, node_id):
+    def _interactive_analysis(self, project_id, path, root, updated, reader, node_id, position_index=False):
         """Restrict reduced graphs to audited position and single-node description readers."""
-        stamp = self._search_stamp(path)
+        view = None
+        if position_index:
+            from .position_context.cache import indexed_graph, verified_revision
+            key = ('position-revision', project_id, path)
+            stamp = self._search_pages.share(key, lambda: self._search_stamp(path))
+        else:
+            stamp = self._search_stamp(path)
         if stamp[1] + stamp[3] > MAX_PUBLISHED_SOURCE_BYTES:
             view = self._interactive_view((project_id, path, stamp))
             try:
@@ -769,14 +775,21 @@ class ProjectStore:
             with self.lock:
                 graph = self._published_snapshot(project_id, path)
         metadata = {**graph['metadata'], 'graphUpdatedAt': updated}
-        result = reader(root, {**graph, 'metadata': metadata})
-        if self._search_stamp(path) != stamp:
+        envelope = {**graph, 'metadata': metadata}
+        if position_index and view is not None:
+            envelope = indexed_graph(root, envelope, view, self._search_pages.share)
+        result = reader(root, envelope)
+        if position_index:
+            current = verified_revision(key, self._search_pages.share, lambda: self._search_stamp(path))
+        else:
+            current = self._search_stamp(path)
+        if current != stamp:
             raise StoreError('Карта изменилась во время анализа. Повторите запрос.', 409)
         return result
 
     @map_operation
     def _read_snapshot_analysis(self, project_id: str, snapshot_id: str, reader, *,
-                                description=None, position_key=None) -> dict:
+                                description=None, position_key=None, position_index=False) -> dict:
         """Run an audited read-only analysis against a pinned internally owned graph.
 
         The reader MUST NOT mutate the graph or expose it to mutable consumers.
@@ -804,10 +817,10 @@ class ProjectStore:
 
         if description is not None or position_key is not None:
             # Only overlapping calls share a result. A later call must reread the working tree.
-            key = ('analysis', project_id, snapshot_path, project_path, updated, description, position_key)
+            key = ('analysis', project_id, snapshot_path, project_path, updated, description, position_key, position_index)
             node_id = description[1] if description is not None else None
             result = deepcopy(self._search_pages.share(key, lambda: self._interactive_analysis(
-                project_id, snapshot_path, project_path, updated, reader, node_id)))
+                project_id, snapshot_path, project_path, updated, reader, node_id, position_index)))
         else:
             result = deepcopy(reader(project_path, pinned))
         self.assert_snapshot(project_id, snapshot_id)

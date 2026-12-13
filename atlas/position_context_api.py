@@ -31,7 +31,7 @@ def read_position_context(store, project_id, body, *, session_id=None):
 
     if type(store) is ProjectStore:
         result = store._read_snapshot_analysis(project_id, body.snapshotId, analyze,
-                                               position_key=body.model_dump_json())
+                                               position_key=body.model_dump_json(), position_index=True)
     else:
         result = analyze(*store.comparison_snapshot(project_id))
     store.assert_snapshot(project_id, body.snapshotId)

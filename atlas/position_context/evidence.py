@@ -3,7 +3,15 @@
 from copy import deepcopy
 from ..execution_path import _bind_events, _edge_fact
 from ..source_provenance import source_provenance
+from .graph import PositionGraph
 from .source import literal_nulls, relative_name, MAX_DESCRIPTIONS
+
+
+def _edges(graph, direction, node_id):
+    """Restrict the binder to the requested row list when a host index is present."""
+    if isinstance(graph, PositionGraph):
+        return graph.lookup.adjacency[direction].get(node_id, ())
+    return graph['edges']
 
 
 def callers(graph, nodes, anchor, analysis, descriptions, direction):
@@ -11,7 +19,7 @@ def callers(graph, nodes, anchor, analysis, descriptions, direction):
     if anchor is None or direction == 'outgoing':
         return {'callers': [], 'callersStatus': 'not-requested', 'callersTruncated': False}
     ids, seen = [], set()
-    for edge in graph['edges']:
+    for edge in _edges(graph, 'incoming', anchor):
         if isinstance(edge, dict) and edge.get('target') == anchor and edge.get('relation') in ('calls', 'dispatches_to'):
             source = edge.get('source')
             if isinstance(source, str) and source in nodes and source not in seen:
@@ -35,7 +43,7 @@ def callers(graph, nodes, anchor, analysis, descriptions, direction):
             continue
         description = deepcopy(description)
         outgoing, caller_limited = [], False
-        for edge in graph['edges']:
+        for edge in _edges(graph, 'outgoing', raw_id):
             if (isinstance(edge, dict) and edge.get('source') == raw_id
                     and isinstance(edge.get('target'), str) and edge['target'] in nodes
                     and edge.get('relation') in ('calls', 'dispatches_to')):

@@ -1,11 +1,12 @@
 """Offline fact-finding replay, independent of any generative model.
 
-Run with --suite local.json --backend rg|atlas and optional --tokenizer o200k_base.json
+Run with --suite local.json --backend rg|atlas|definitions and optional --tokenizer o200k_base.json
 (js-tiktoken ranks, local tiktoken installation). A suite contains root, snapshot
 and cases. Each case has a question with one backticked identifier, a kind
 (return, test or setting), an expected {file,line,value} and source sha256.
 For setting questions, include the variable name before the identifier.
 Use simple single-line declarations and quoted assignments, not arbitrary source syntax.
+Retry unanswered rg or atlas queries once with a declaration-aware search.
 No questions, paths, source, answers or tokenizer data are sent to a service.
 """
 import argparse
@@ -49,12 +50,17 @@ def identifier(question):
     return owner, name
 
 
-def baseline(root, question):
-    """Search source files for a whole identifier with ordinary, deterministic ripgrep."""
+def baseline(root, question, definitions=False):
+    """Find whole words or retry with a narrower declaration regex common to both workflows."""
     owner, name = identifier(question)
-    command = ['rg', '--no-config', '--sort', 'path', '--json', '--max-columns', '4000',
-               '--max-filesize', '1M', '-g', '*.{c,cs,sh}', '-g', '!**/{bin,obj}/**',
-               '-F', '-w', '-e', name, '.']
+    command = ['rg', '--no-config', '--json', '--max-filesize', '1M',
+               '-g', '*.{c,cs,sh}', '-g', '!**/{bin,obj}/**']
+    if definitions:
+        # Parallel rg is a strong alternative. Its hit order can vary between runs.
+        pattern = r'^\s*(?:[\w<>\[\]?]+\s+)*' + re.escape(name) + r'\s*\('
+        command.extend(['-e', pattern, '.'])
+    else:
+        command.extend(['--sort', 'path', '-F', '-w', '-e', name, '.'])
     rows = []
     with subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
         for record in child.stdout:
@@ -101,7 +107,7 @@ def resolve(lines, index, name, kind, question):
         match = signature.match(lines[pos])
         if not match or match[1] in ('return', 'await', 'new', 'throw'):
             continue
-        if kind == 'return':
+        if kind == 'return' and not lines[pos].rstrip().endswith(';'):
             return pos, match[1]
         if kind == 'test' and pos:
             attribute = re.fullmatch(r'\s*\[(Fact|Theory)\]\s*', lines[pos - 1])
@@ -139,15 +145,21 @@ def verify(root, question, kind, page, transcript):
     return None
 
 
-def measure(root, case, retrieve, tokenizer):
+def measure(root, case, retrieve, tokenizer, retry=True):
     """Time one attempt and count its entire simulated dialogue, including failed attempts."""
     question = case['question']
     transcript = [question]
+    fallback = False
     started = perf_counter()
     try:
         page = retrieve(question)
         transcript.append(page)
         answer = verify(root, question, case['kind'], page, transcript)
+        if answer is None and retry:
+            fallback = True
+            page = baseline(root, question, definitions=True)
+            transcript.append(page)
+            answer = verify(root, question, case['kind'], page, transcript)
         status = 'answered' if answer else 'unresolved'
     except Exception as error:
         status = type(error).__name__
@@ -158,8 +170,9 @@ def measure(root, case, retrieve, tokenizer):
     tokens = sum(len(tokenizer.encode_ordinary(text)) for text in encoded) if tokenizer else None
     if answer:
         status = 'correct' if answer == case['expected'] else 'incorrect'
-    return dict(status=status, elapsedMs=round(elapsed, 2), tokens=tokens,
-                bytes=sum(len(text.encode()) for text in encoded), sourceReads=max(0, len(transcript) - 3))
+    reads = sum('start' in turn for turn in transcript if isinstance(turn, dict))
+    return dict(status=status, fallback=fallback, elapsedMs=round(elapsed, 2), tokens=tokens,
+                bytes=sum(len(text.encode()) for text in encoded), sourceReads=reads)
 
 
 def run(suite, backend, tokenizer, rounds):
@@ -174,6 +187,10 @@ def run(suite, backend, tokenizer, rounds):
             if sha256(data).hexdigest() != case['sha256']:
                 raise ValueError('Source drift since labeling')
             identifier(case['question'])
+            if case['kind'] not in ('return', 'test', 'setting'):
+                raise ValueError('Unsupported fact kind')
+            if case['kind'] == 'setting' and not re.search(r'[A-Za-z_]\w*', case['question'].split(chr(96))[0]):
+                raise ValueError('Setting requires a variable name')
 
     validate()
     with tempfile.TemporaryDirectory(prefix='atlas-facts-') as name:
@@ -190,14 +207,17 @@ def run(suite, backend, tokenizer, rounds):
         def retrieve(question):
             """Pass only the question and a fixed evidence budget to either retrieval method."""
             if state is None:
-                return baseline(root, question)
+                return baseline(root, question, definitions=backend == 'definitions')
             page = search_task(state, project, revision, question, limit=LIMIT)
             if page.get('snapshotId') != revision:
                 raise RuntimeError('Unexpected snapshot')
             return page
 
         try:
-            results = [[measure(root, case, retrieve, tokenizer) for case in cases] for _ in range(rounds)]
+            results = []
+            for _ in range(rounds):
+                results.append([measure(root, case, retrieve, tokenizer, retry=backend != 'definitions')
+                                for case in cases])
         finally:
             if state is not None:
                 state.close()
@@ -209,7 +229,7 @@ def main():
     """Emit aggregate metrics and ordered case results only. Nonanswers remain failures."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--suite', type=Path, required=True)
-    parser.add_argument('--backend', choices=['atlas', 'rg'], required=True)
+    parser.add_argument('--backend', choices=['atlas', 'rg', 'definitions'], required=True)
     parser.add_argument('--tokenizer', type=Path)
     parser.add_argument('--rounds', type=int, default=2, choices=range(1, 11))
     args = parser.parse_args()

@@ -8,6 +8,15 @@ from ..graph_context import _bounded_value
 from .models import PositionContextError
 
 
+class PositionGraph(dict):
+    """Use a private attribute so raw snapshot JSON cannot inject a trusted index."""
+
+    def __init__(self, graph, lookup):
+        """Copy only the envelope. Shared rows are read-only."""
+        super().__init__(graph)
+        self.lookup = lookup
+
+
 def bounded_value(value, *, chars=512, items=24):
     """Reuse graph-context clipping while retaining complete retained identity/path values."""
     copied, limited = _bounded_value(value, chars=chars, items=items)
@@ -36,6 +45,8 @@ def size(value):
 
 def index(graph):
     """Reject malformed/ambiguous raw identity before any file access or traversal."""
+    if isinstance(graph, PositionGraph):
+        return graph.lookup.nodes
     if not isinstance(graph, dict) or not isinstance(graph.get('nodes'), list) or not isinstance(graph.get('edges'), list):
         raise PositionContextError('Graph requires node and edge arrays')
     if graph.get('metadata') is not None and not isinstance(graph['metadata'], dict):
@@ -64,18 +75,14 @@ def node_view(node):
     return copied
 
 
-def traverse(graph, nodes, anchor, body):
-    """Never alternate edge directions along one path; cycles/diamonds retain minimum depths."""
-    sections = {key: {'nodes': [], 'edges': [], 'depths': {}, 'truncated': False} for key in ('incoming', 'outgoing')}
-    if anchor is None:
-        return [], [], sections, {'scanLimitReached': False, 'missingEndpointEdges': 0}
-    directions = ('incoming', 'outgoing') if body.direction == 'both' else (body.direction,)
+def adjacency(graph, nodes, directions, anchor=None):
+    """Index valid directed calls in graph order, recording all dangling call edges."""
     # Single-direction requests need only one index. At depth one, the
     # anchor is the only key the traversal can consult in either index.
     adjacency = {direction: defaultdict(list) for direction in directions}
     incoming = adjacency.get('incoming')
     outgoing = adjacency.get('outgoing')
-    direct = body.depth == 1
+    direct = anchor is not None
     missing = 0
     for edge in graph['edges']:
         if not isinstance(edge, dict) or edge.get('relation') not in ('calls', 'dispatches_to'):
@@ -88,6 +95,19 @@ def traverse(graph, nodes, anchor, body):
             outgoing[a].append(edge)
         if incoming is not None and (not direct or b == anchor):
             incoming[b].append(edge)
+    return adjacency, missing
+
+
+def traverse(graph, nodes, anchor, body):
+    """Never alternate edge directions along one path; cycles/diamonds retain minimum depths."""
+    sections = {key: {'nodes': [], 'edges': [], 'depths': {}, 'truncated': False} for key in ('incoming', 'outgoing')}
+    if anchor is None:
+        return [], [], sections, {'scanLimitReached': False, 'missingEndpointEdges': 0}
+    directions = ('incoming', 'outgoing') if body.direction == 'both' else (body.direction,)
+    if isinstance(graph, PositionGraph):
+        links, missing = graph.lookup.adjacency, graph.lookup.missing
+    else:
+        links, missing = adjacency(graph, nodes, directions, anchor if body.depth == 1 else None)
     queue = deque((direction, anchor, 0) for direction in directions)
     visited = {direction: {anchor: 0} for direction in directions}
     included, found, hashes, scans = {anchor: node_view(nodes[anchor])}, [], set(), 0
@@ -95,7 +115,7 @@ def traverse(graph, nodes, anchor, body):
         direction, current, depth = queue.popleft()
         if depth >= body.depth:
             continue
-        for edge in adjacency[direction].get(current, []):
+        for edge in links[direction].get(current, []):
             scans += 1
             if scans > 10000:
                 sections[direction]['truncated'] = True
