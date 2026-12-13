@@ -18,11 +18,10 @@ def _stamp(root, name):
     return base, relative, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def capture_anchor(store, project, body):
+def capture_anchor(root, body):
     """Pin the requested source before the first graph read can race a working-tree edit."""
     if body.kind not in ('position', 'impact'):
         return {}
-    root = store.source_scope(project, body.snapshotId)
     return {body.file: _stamp(root, body.file)}
 
 
@@ -43,11 +42,8 @@ def capture_sources(store, project, snapshot, event):
     return stamps
 
 
-def check_sources(store, project, snapshot, stamps):
+def check_stamps(root, stamps):
     """Require a fresh search after edits instead of replaying obsolete working-tree edges."""
-    if not stamps:
-        return
-    root = store.source_scope(project, snapshot)
     for name, previous in stamps.items():
         if previous != _stamp(root, name):
             raise StoreError('Source changed during traversal. Start a new search.', 409)

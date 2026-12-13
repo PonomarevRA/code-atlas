@@ -2,12 +2,16 @@
 
 import asyncio
 import base64
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ImageContent
 
+from atlas import desktop_automation
 from atlas.desktop_automation import DesktopAutomation, register_desktop_automation
 from atlas.desktop_automation_mcp import register_desktop_tools
 
@@ -15,6 +19,98 @@ HEADERS = {"X-Atlas-MCP-Session": "a" * 32}
 PREFIX = "/api/desktop-automation/"
 STATE = {"projectId": "calc", "snapshotId": "published", "focus": {"target": "activity-launcher"}}
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==")
+
+
+class DocumentLoaded:
+    """Keep the pywebview subscription until the test releases the first document."""
+
+    def __iadd__(self, callback):
+        """Store the callback using pywebview's event registration syntax."""
+        self.fire = callback
+        return self
+
+
+@pytest.mark.parametrize("project, expected", [("calc", 200), ("other", 409)])
+def test_initial_inspection_waits_for_document_then_checks_scope(monkeypatch, project, expected):
+    """
+    Verify one HTTP request across both startup gaps and the project check.
+
+    Args:
+        monkeypatch: Observe when the server starts waiting without timing sleeps.
+        project: Requested project ID for the first inspection.
+        expected: HTTP status after the real scope check.
+    """
+    bridge = DesktopAutomation()
+    app = FastAPI()
+    register_desktop_automation(app, bridge)
+    waiting = Event()
+    wait = bridge.lifecycle.wait
+    calls = []
+
+    def observe_wait(timeout):
+        """Signal the test while the HTTP worker holds the lifecycle lock."""
+        waiting.set()
+        return wait(timeout)
+
+    def host(operation, payload):
+        """Record all native calls so an accidental action or retry fails the test."""
+        calls.append((operation, payload))
+        return STATE
+
+    monkeypatch.setattr(bridge.lifecycle, "wait", observe_wait)
+    loaded = DocumentLoaded()
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(client.post, PREFIX + "inspect", headers=HEADERS, json={"projectId": project})
+        assert waiting.wait(2)
+        bridge.attach(host, loaded=loaded)
+        assert not calls and not pending.done()
+        loaded.fire()
+        response = pending.result(timeout=2)
+    assert response.status_code == expected
+    assert calls == [("inspect", {})]
+    if expected == 200:
+        assert response.json()["state"] == STATE
+    else:
+        assert response.json() == {"detail": "desktop_scope_changed"}
+
+
+def test_startup_timeout_and_late_load_never_dispatch_to_an_unready_window(monkeypatch):
+    """
+    Check the timeout, stale callback and immediate rejection of actions.
+
+    Args:
+        monkeypatch: Set the startup wait to zero for a deterministic timeout.
+    """
+    monkeypatch.setattr(desktop_automation, "_STARTUP_WAIT_SECONDS", 0)
+    bridge = DesktopAutomation()
+    app = FastAPI()
+    register_desktop_automation(app, bridge)
+    old, current = DocumentLoaded(), DocumentLoaded()
+    calls = []
+
+    def host(operation, payload):
+        """Record calls to the reused handler across distinct window lifetimes."""
+        calls.append(operation)
+        return STATE
+
+    with TestClient(app) as client:
+        bridge.attach(host, loaded=old)
+        old_id = bridge.binding[0]
+        bridge.detach(host)
+        bridge.attach(host, loaded=current)
+        old.fire()
+        response = client.post(PREFIX + "inspect", headers=HEADERS, json={})
+        assert response.status_code == 503
+        assert response.json() == {"detail": "desktop_window_unavailable"}
+        command = dict(projectId="calc", snapshotId="published", action="open_history")
+        stale = client.post(PREFIX + "execute", headers=HEADERS, json={**command, "windowId": old_id})
+        assert stale.status_code == 409 and stale.json() == {"detail": "desktop_window_changed"}
+        command["windowId"] = bridge.binding[0]
+        assert client.post(PREFIX + "execute", headers=HEADERS, json=command).status_code == 503
+        assert not calls
+        current.fire()
+        assert client.post(PREFIX + "inspect", headers=HEADERS, json={}).status_code == 200
+        assert calls == ["inspect"]
 
 
 def test_commands_and_capture_cross_the_real_mcp_and_http_entry_points():

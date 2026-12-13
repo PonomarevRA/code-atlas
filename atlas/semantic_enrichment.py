@@ -1,7 +1,8 @@
 """Active-use coordination of optional local engines and source-bound map sidecars."""
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
+from itertools import chain
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -59,6 +60,14 @@ def _configuration_stamps(root, config_names):
             stamp = (0, 0, 0, 0, 0)
         identities.append((name, stamp))
     return identities
+
+
+@dataclass(frozen=True)
+class _DiscoveryInputs:
+    """Keep ordered compilation owners and verified file identities without retaining a graph."""
+    config_names: tuple[str, ...]
+    owners: tuple[tuple[str, str], ...]
+    hashes: dict[str, str]
 
 
 class SemanticEnrichment:
@@ -122,17 +131,22 @@ class SemanticEnrichment:
             pass
         return baseline_status(snapshot_id)
 
-    def use(self, project_id, snapshot_id, node_ids=(), *, force=False):
-        """Schedule due discovery or selected-node analysis; no parsing or child process runs here."""
+    def use(self, project_id, snapshot_id, node_ids=(), *, force=False, discovery_graph=None):
+        """Schedule checks for a pinned map, optionally reusing the graph already opened by the store.
+
+        Only automatic discovery may use the original ungrouped graph. Selected-node analysis
+        still requires the original declarations and edges from the base snapshot.
+        Returns immediately with the public status, without waiting for any provider.
+        """
         if len(node_ids) > 16 or len(set(node_ids)) != len(node_ids):
             raise StoreError('Выберите до 16 различных узлов.', 400)
         root, path = self._scope(project_id, snapshot_id)
         if node_ids:
-            with self.store.lock:
-                graph = self.store._base_snapshot(project_id, path)
-                selected = set(node_ids)
-                if selected - {node['id'] for node in graph['nodes']}:
-                    raise StoreError('Узел отсутствует в выбранной карте.', 404)
+            graph = self.store.semantic_input_snapshot(project_id, path)
+            missing = set(node_ids)
+            missing.difference_update(node['id'] for node in graph['nodes'])
+            if missing:
+                raise StoreError('Узел отсутствует в выбранной карте.', 404)
         with self.lock:
             config_names = self.states.get(project_id, {}).get('configNames', CONFIG_FILES)
         signature, now = self._signature(root, path, config_names), self.clock()
@@ -177,9 +191,19 @@ class SemanticEnrichment:
             due = force or now >= state['nextCheck'] or bool(requested and completed_key not in state['completed'])
             key = project_id, snapshot_id, state['generation'], requested
             if due and key not in self.pending and len(self.pending) < 16:
+                discovery = None
+                if not requested and discovery_graph is not None:
+                    if discovery_graph['metadata'].get('snapshotId') != snapshot_id:
+                        raise StoreError('Карта обновилась. Загрузите её перед уточнением.', 409)
+                    try:
+                        discovery = self._discovery_inputs(discovery_graph)
+                    except (TypeError, AttributeError) as error:
+                        # Old maps can contain malformed optional project facts.
+                        # Reject discovery without breaking the map response.
+                        raise ValueError('Invalid semantic discovery facts') from error
                 state['public'] = {**state['public'], 'enrichment': 'queued' if requested else 'baseline'}
                 future = self.executor.submit(self._run, project_id, snapshot_id, state['generation'],
-                                              signature, requested, force)
+                                              signature, requested, force, discovery)
                 self.pending[key] = future
             return json.loads(json.dumps(state['public']))
 
@@ -219,9 +243,10 @@ class SemanticEnrichment:
     def _config_names(self, graph):
         """Include captured project manifests without walking the working tree or evaluating build files."""
         names = list(CONFIG_FILES)
-        candidates = list(graph.get('codeProjects', []))
-        candidates.extend(node.get('codeProjectFacts') or {} for node in graph['nodes'])
-        for project in candidates:
+        facts = (node.get('codeProjectFacts') for node in graph['nodes'])
+        for project in chain(graph.get('codeProjects', []), facts):
+            if not project:
+                continue
             for key in ('manifest', 'buildManifest'):
                 name = project.get(key)
                 if not isinstance(name, str) or name in names:
@@ -232,6 +257,15 @@ class SemanticEnrichment:
                     if len(names) >= 32:
                         return tuple(names)
         return tuple(names)
+
+    def _discovery_inputs(self, graph):
+        """Detach file-level facts for the worker while preserving target order and hash conflicts."""
+        owners = {}
+        for node in graph['nodes']:
+            filename = node.get('file')
+            if filename:
+                owners[filename, project_identity(node)] = None
+        return _DiscoveryInputs(self._config_names(graph), tuple(owners), captured_source_hashes(graph))
 
     def _wait(self, future, timeout=65):
         """Wait in short intervals so coordinator shutdown never waits on an unbounded callback."""
@@ -256,13 +290,12 @@ class SemanticEnrichment:
                 return False
         return True
 
-    def _target_groups(self, graph, node_index, requested, language):
+    def _target_groups(self, owners, node_index, requested, language):
         """Separate captured compilation owners before any provider is probed."""
         cohorts, targets = {}, {}
-        for node in graph['nodes']:
-            filename = node.get('file') or ''
+        for filename, owner in owners:
             if Path(filename).suffix.lower() in EXTENSIONS[language]:
-                cohorts.setdefault(project_identity(node), set()).add(filename)
+                cohorts.setdefault(owner, set()).add(filename)
         for identifier in requested:
             node = node_index[identifier]
             suffix = Path(node.get('file') or '').suffix.lower()
@@ -350,30 +383,45 @@ class SemanticEnrichment:
             add_reasons(outcome, ['no-selected-nodes'])
         return availability, phase, result, contents, proof, outcome
 
-    def _run(self, project_id, snapshot_id, generation, signature, requested, force):
+    def _analysis_inputs(self, project_id, path, requested, discovery):
+        """Keep the original graph only when selected declarations require its nodes and edges.
+
+        For a grouped cache hit or an explicit check there is no precomputed
+        discovery input. Collect owners from the pinned snapshot in that case.
+        A missing selected node is a stale request and cannot publish any facts.
+        """
+        if discovery is not None and not requested:
+            return None, {}, discovery
+        graph = self.store.semantic_input_snapshot(project_id, path)
+        discovery = self._discovery_inputs(graph)
+        if not requested:
+            return None, {}, discovery
+        selected = set(requested)
+        node_index = {node['id']: node for node in graph['nodes'] if node['id'] in selected}
+        if selected - node_index.keys():
+            raise StoreError('Узел отсутствует в выбранной карте.', 404)
+        return graph, node_index, discovery
+
+    def _run(self, project_id, snapshot_id, generation, signature, requested, force, discovery):
         """
         Discover providers and publish verified selected-node facts before reporting applied.
 
         project_id and snapshot_id identify the stored map; generation and signature
         fence superseded work. requested is the bounded selected-node tuple; force
-        requests new discovery. Returns no value. Failures become a failed public
-        status with bounded reasons; cancellation/source/config/proof fences keep
-        earlier immutable graph bytes untouched and never promote an unwritten delta.
+        requests new discovery. Optional discovery inputs avoid a second graph read.
+        Returns no value. Failures become a failed public status with bounded reasons.
+        Source and generation checks guard publication of verified results.
         """
         key = project_id, snapshot_id, generation, requested
         deadline = time.monotonic() + MAX_OPERATION_SECONDS
         providers = []
         try:
             root, path = self._scope(project_id, snapshot_id)
-            with self.store.lock:
-                graph = self.store._base_snapshot(project_id, path)
+            graph, node_index, discovery = self._analysis_inputs(project_id, path, requested, discovery)
             if not self._current(project_id, snapshot_id, generation, signature):
                 return
-            config_names = self._config_names(graph)
+            config_names = discovery.config_names
             signature = self._signature(root, path, config_names)
-            node_index = {node['id']: node for node in graph['nodes']}
-            if set(requested) - node_index.keys():
-                raise StoreError('Узел отсутствует в выбранной карте.', 404)
             with self.lock:
                 state = self.states.get(project_id)
                 if state is None or state['generation'] != generation or self.closed:
@@ -386,10 +434,9 @@ class SemanticEnrichment:
                         state['nodeFiles'][identifier] = filename
                 while len(state['nodeFiles']) > 256:
                     state['nodeFiles'].popitem(last=False)
-            inventory = {'files': sorted({node.get('file') for node in graph['nodes'] if node.get('file')}),
-                         'truncated': False}
+            inventory = {'files': sorted({name for name, _ in discovery.owners}), 'truncated': False}
             rules = active_semantic_rules(self.store.mods, inventory=inventory)
-            hashes, config = captured_source_hashes(graph), self._configuration(root, config_names)
+            hashes, config = discovery.hashes, self._configuration(root, config_names)
             contexts, results, proofs, all_contents = [], [], [], {}
             settings = self.settings.read()
             selected_languages = {language for language, extensions in EXTENSIONS.items()
@@ -402,7 +449,7 @@ class SemanticEnrichment:
                 provider_id = declaration['modId'] + '/' + declaration['id']
                 with self.runtime.lock:
                     self.runtime.registry[provider_id] = self.factory(declaration, settings.get(declaration['modId'], {}))
-                cohorts, targets = self._target_groups(graph, node_index, requested, declaration['language'])
+                cohorts, targets = self._target_groups(discovery.owners, node_index, requested, declaration['language'])
                 # Automatic environment checks never fan out over an unbounded
                 # monorepo. Explicit selection prioritizes its own target cohort.
                 for target, identifiers in list(targets.items())[:min(16, 32 - len(providers))]:

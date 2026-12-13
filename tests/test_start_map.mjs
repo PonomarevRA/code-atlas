@@ -35,7 +35,7 @@ for (const width of [320,640,874,1440]) for (const textScale of [1,2]) {
   const view=new GraphView(svg,()=>{},()=>{});view.setDisplayProvider('flow');view.startOverview=true;
   view.renderOverview(items.slice(0,count),[],null);
   const positions=JSON.stringify([...view.positions]);
-  for(const status of ['loading','ready','error']) {
+  for(const status of ['deferred','loading','ready','error']) {
     view.renderIngress([],()=>{throw new Error('synthetic root must not select a handler');},
       {entries:status==='ready'?entries:[],status,targets:status==='ready'?targets:[],openCatalog:()=>opened++});
     assert.equal(viewport.querySelectorAll('.ingress-layer').length,1);
@@ -43,6 +43,11 @@ for (const width of [320,640,874,1440]) for (const textScale of [1,2]) {
     const root=viewport.querySelector('.start-entry-card');
     assert.equal(root.attributes.role,'button');assert.equal(root.attributes.tabindex,0);
     assert.ok(root.attributes['aria-label'].includes('Каталог'));
+    if(status==='deferred') {
+      assert.match(root.attributes['aria-label'], /Откройте каталог/);
+      assert.match(root.textContent, /Найти входы/);
+      assert.doesNotMatch(root.textContent, /поиск идёт|не обнаружены/);
+    }
     if(status==='ready') {
       assert.ok(root.textContent.includes('HTTP API'));assert.ok(root.textContent.includes('Kafka'));
       root.listeners.keydown({key:'Enter',preventDefault(){}});assert.equal(opened,1);

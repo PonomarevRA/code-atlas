@@ -102,10 +102,10 @@ def test_legacy_bootstrap_deduplicates_parallel_requests(project, monkeypatch):
     read = progressive_map.read_snapshot
     reads = []
 
-    def record_read(path):
+    def record_read(path, **options):
         """Count real hydration calls while keeping the graph decoder in use."""
         reads.append(path)
-        return read(path)
+        return read(path, **options)
 
     monkeypatch.setattr(progressive_map, 'read_snapshot', record_read)
     barrier = Barrier(8)
@@ -242,3 +242,250 @@ def test_old_inventory_derivative_is_not_reused(project):
     assert response.status_code == 200
     assert (snapshot.parent / 'atlas-map-preview-v4.sqlite').is_file()
     assert old.read_bytes() == b'old-schema'
+
+
+def test_paged_preview_discards_cold_fields_without_losing_onboarding(project, monkeypatch):
+    """A missing derivative keeps links, file inventory and the captured entrypoint."""
+    from atlas import progressive_map, snapshot_objects
+    client, state, snapshot, graph = project
+    monkeypatch.setattr(snapshot_objects, 'PAGE_THRESHOLD', 1)
+    graph['nodes'][0].update(file='app.py', line=1, entrypointFacts=[{
+        'file': 'app.py', 'id': 'route', 'kind': 'http', 'label': '/health', 'handlerNodeIds': ['a']}])
+    snapshot_objects.write_snapshot(snapshot, graph)
+    populate = progressive_map._populate
+    seen = []
+
+    def inspect_rows(db, projected, path, identity):
+        """Observe the actual bootstrap input before encoding SQLite pages."""
+        seen.append(projected['nodes'][0])
+        return populate(db, projected, path, identity)
+
+    monkeypatch.setattr(progressive_map, '_populate', inspect_rows)
+    service = progressive_map.ProgressiveMap(state)
+    result = service.read('example', 'rev1')
+    assert result['codeProjects'][0]['sampleFiles'] == ['app.py']
+    assert len(seen) == 1 and 'attributeFacts' not in seen[0]
+    stamp = snapshot_objects.snapshot_source_stamp(snapshot)
+    orientation = progressive_map.read_orientation(state.data_dir, snapshot, stamp)
+    assert orientation['suggestedStarts'][0]['nodeId'] == 'a'
+    assert service.read('example', 'rev1', ('g', None, 0, 10))['edges'][0]['relation'] == 'calls'
+    assert snapshot_objects.read_snapshot(snapshot) == graph
+
+
+def test_background_overview_shared_until_atomic_index_publication(project, monkeypatch):
+    """
+    Return exact, independent overviews during a single refresh and gate detail readers.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from atlas import progressive_map, snapshot_objects
+    from atlas.map_maintenance import MaintenanceBusy
+
+    client, store, snapshot, graph = project
+    graph['edges'].append({'source': 'a', 'target': 'missing'})
+    snapshot_objects.write_snapshot(snapshot, graph)
+    waiting, release, joined = Event(), Event(), Event()
+    calls = []
+    populate = progressive_map._populate
+    run = store.preview_refresh.run
+
+    def hold_publication(db, projected, path, identity, on_overview):
+        """
+        Hold the private database after encoding all rows and before atomic replacement.
+        """
+        calls.append(path)
+        assert 'attributeFacts' not in projected['nodes'][0]
+        populate(db, projected, path, identity, on_overview)
+        waiting.set()
+        assert release.wait(10)
+
+    def track_readers(key, build, *, overview_only):
+        """
+        Signal when a detail reader requests the entire SQLite file.
+        """
+        if not overview_only:
+            joined.set()
+        return run(key, build, overview_only=overview_only)
+
+    monkeypatch.setattr(progressive_map, '_BACKGROUND_ROWS', 1)
+    monkeypatch.setattr(progressive_map, '_populate', hold_publication)
+    monkeypatch.setattr(store.preview_refresh, 'run', track_readers)
+    service = progressive_map.ProgressiveMap(store)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            first = service.read('example', 'rev1')
+            assert waiting.wait(5)
+            assert first['metadata']['omittedEdges'] == 1
+            first['communities'].clear()
+            url = '/api/projects/example/map-overview'
+            repeated = client.get(url, params={'snapshotId': 'rev1'}).json()
+            assert repeated['communities'] == graph['communities']
+            assert not snapshot.with_name(progressive_map._FILENAME).exists()
+            with pytest.raises(MaintenanceBusy), store.maintenance.exclusive():
+                pytest.fail('A background writer must exclude map cleanup')
+            other = progressive_map.ProgressiveMap(store)
+            index = pool.submit(other.read_index, 'example', 'rev1',
+                                lambda db, *_: db.execute('SELECT count(*) FROM edges').fetchone()[0])
+            assert joined.wait(5)
+            assert not index.done()
+            page = pool.submit(service.read, 'example', 'rev1', ('g', None, 0, 10))
+        finally:
+            release.set()
+        assert index.result(timeout=5) == 2
+        assert page.result(timeout=5)['edges'] == graph['edges'][:1]
+    assert service.read('example', 'rev1') == repeated
+    assert calls == [snapshot]
+    assert snapshot_objects.read_snapshot(snapshot) == graph
+
+
+@pytest.mark.parametrize('failure', ['write', 'replace', 'switch'])
+def test_background_failure_preserves_previous_index_and_allows_retry(project, monkeypatch, failure):
+    """
+    Reject late writes to superseded snapshots and discard failed jobs before retry.
+    """
+    from threading import Event
+    from atlas import progressive_map
+
+    _client, store, snapshot, graph = project
+    write_progressive_map(store.data_dir, snapshot, graph)
+    index = snapshot.with_name(progressive_map._FILENAME)
+    before = index.read_bytes()
+    graph['communities'][0]['label'] = 'updated'
+    snapshot.write_text(json.dumps(graph))
+    ready, release = Event(), Event()
+    populate = progressive_map._populate
+    calls = []
+
+    def fail_or_pause(*args):
+        """
+        Simulate a disk error or replacement after the first aggregate was delivered.
+        """
+        calls.append(True)
+        populate(*args)
+        if len(calls) == 1:
+            ready.set()
+            assert release.wait(10)
+            if failure == 'write':
+                raise OSError('simulated disk failure')
+
+    monkeypatch.setattr(progressive_map, '_BACKGROUND_ROWS', 1)
+    monkeypatch.setattr(progressive_map, '_populate', fail_or_pause)
+    service = progressive_map.ProgressiveMap(store)
+    try:
+        assert service.read('example', 'rev1')['communities'][0]['label'] == 'updated'
+        assert ready.wait(5)
+        if failure == 'replace':
+            graph['communities'][0]['label'] = 'replaced'
+            snapshot.write_text(json.dumps(graph))
+        if failure == 'switch':
+            newer = store.data_dir / 'rev2' / snapshot.name
+            newer.parent.mkdir()
+            newer.write_text(json.dumps(graph))
+            store.projects['example']['_graph'] = str(newer)
+            with pytest.raises(StoreError) as changed:
+                service.read('example', 'rev1')
+            assert changed.value.status == 409
+    finally:
+        release.set()
+    # A queue barrier makes the previous job's terminal state observable without polling.
+    store.preview_refresh.run(('barrier',), lambda _: None, overview_only=False)
+    assert index.read_bytes() == before
+    assert not list(snapshot.parent.glob('.*.tmp'))
+    store.projects['example']['_graph'] = str(snapshot)
+    assert service.read('example', 'rev1', ('g', None, 0, 10))['total'] == 2
+    assert service.read('example', 'rev1')['communities'] == graph['communities']
+    assert len(calls) == 2
+
+
+def test_index_refresh_failure_before_overview_is_typed_and_retryable(project, monkeypatch):
+    """
+    Return a typed unavailable result if regrouping fails before either waiter can resume.
+    """
+    from atlas import progressive_map
+
+    _client, store, snapshot, graph = project
+    graph['metadata'].pop('groupingVersion')
+    snapshot.write_text(json.dumps(graph))
+
+    def fail_regroup(source):
+        """
+        Reject a legacy graph after proving regrouping received the full input.
+        """
+        assert source['nodes'][0]['attributeFacts'] == {'heavy': 1}
+        raise progressive_map.GraphistryError('test failure')
+
+    monkeypatch.setattr(progressive_map, 'enrich_graph', fail_regroup)
+    service = progressive_map.ProgressiveMap(store)
+    with pytest.raises(StoreError) as unavailable:
+        service.read_index('example', 'rev1', lambda *_: pytest.fail('unexpected partial read'))
+    assert unavailable.value.status == 503
+    assert unavailable.value.code == 'MAP_PREVIEW_UNAVAILABLE'
+    assert not snapshot.with_name(progressive_map._FILENAME).exists()
+    graph['metadata']['groupingVersion'] = GROUPING_VERSION
+    snapshot.write_text(json.dumps(graph))
+    assert service.read('example', 'rev1')['communities'] == graph['communities']
+
+
+def test_index_reader_rebuilds_corrupt_metadata_despite_valid_overview(project):
+    """
+    Repair a failed metadata lookup without treating the larger aggregate as proof of health.
+    """
+    import sqlite3
+    from atlas import progressive_map
+
+    _client, store, snapshot, graph = project
+    write_progressive_map(store.data_dir, snapshot, graph)
+    db = sqlite3.connect(snapshot.with_name(progressive_map._FILENAME))
+    try:
+        db.execute("UPDATE overview SET metadata='[]'")
+        db.commit()
+    finally:
+        db.close()
+    service = progressive_map.ProgressiveMap(store)
+    metadata = service.read_index('example', 'rev1', lambda _, row, __: row)
+    assert metadata['nodeCount'] == len(graph['nodes'])
+
+
+def test_close_drains_background_refresh(project, monkeypatch):
+    """
+    Keep a running index writer admitted until publication finishes, including on shutdown.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from atlas import progressive_map
+
+    _client, store, snapshot, _graph = project
+    closing, release = Event(), Event()
+    populate = progressive_map._populate
+    close = store.preview_refresh.close
+
+    def hold_writer(*args):
+        """
+        Wait for store shutdown after releasing the overview reader.
+        """
+        populate(*args)
+        assert release.wait(10)
+
+    def signal_close():
+        """
+        Observe store shutdown reaching the preview queue.
+        """
+        closing.set()
+        close()
+
+    monkeypatch.setattr(progressive_map, '_BACKGROUND_ROWS', 1)
+    monkeypatch.setattr(progressive_map, '_populate', hold_writer)
+    monkeypatch.setattr(store.preview_refresh, 'close', signal_close)
+    service = progressive_map.ProgressiveMap(store)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            assert service.read('example', 'rev1')['snapshotId'] == 'rev1'
+            stopped = pool.submit(store.close)
+            assert closing.wait(5)
+            assert not stopped.done()
+        finally:
+            release.set()
+        stopped.result(timeout=5)
+    assert snapshot.with_name(progressive_map._FILENAME).is_file()
+    with store.maintenance.exclusive():
+        assert store.maintenance.workers == 0

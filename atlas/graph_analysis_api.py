@@ -32,6 +32,7 @@ class SourceFilesInput(BaseModel):
 
 def register_graph_analysis_routes(app: FastAPI, store: ProjectStore, *,
                                    entrypoints_builder=build_entrypoints,
+                                   entrypoints_reads_shared_graph: bool = False,
                                    federation_builder=build_federated_architecture,
                                    federation_revision=None,
                                    architecture_reads_shared_graph: bool = False,
@@ -140,14 +141,21 @@ def register_graph_analysis_routes(app: FastAPI, store: ProjectStore, *,
         """
         if capturedOnly:
             result = store.captured_entrypoint_snapshot(project_id, snapshotId)
-            captured = result.get('analysisMods', {}).get('fingerprint')
+        elif entrypoints_reads_shared_graph or entrypoints_builder is build_entrypoints:
+            # Discard full health details page by page and share only overlapping scans.
+            result = store._read_snapshot_analysis(
+                project_id, snapshotId,
+                lambda root, graph: entrypoints_builder(root, graph, snapshotId),
+                catalog='live',
+            )
         else:
             project_path, snapshot = store.comparison_snapshot(project_id)
             if snapshot["metadata"]["snapshotId"] != snapshotId:
                 raise StoreError("Карта обновилась. Загрузите актуальный снимок перед просмотром входов.", 409)
             result = entrypoints_builder(project_path, snapshot, snapshotId)
-            captured = snapshot.get('metadata', {}).get('analysisMods', {}).get('fingerprint')
-        captured_settings = result.get('analysisMods', {}).get('settingsFingerprint') if capturedOnly else snapshot.get('metadata', {}).get('analysisMods', {}).get('settingsFingerprint')
+            result.setdefault('analysisMods', snapshot.get('metadata', {}).get('analysisMods', {}))
+        captured = result.get('analysisMods', {}).get('fingerprint')
+        captured_settings = result.get('analysisMods', {}).get('settingsFingerprint')
         current = (captured_settings == analysis_settings_fingerprint(store.mods) if captured_settings
                    else captured == active_analysis_rules(store.mods)['fingerprint'])
         result['analysisModsCurrent'] = current

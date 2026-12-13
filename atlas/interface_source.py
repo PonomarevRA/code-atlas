@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 import re
 
+from .syntax_traversal import walk_named
 from .source_viewer import _source_path, _read_regular_file, SourceError
 
 MAX_FILES = 1200
@@ -98,7 +99,15 @@ class SourceModel:
     """Сохраняет AST объявления и связывает их только с подтверждёнными raw IDs снимка."""
 
     def __init__(self, root: Path, graph: dict):
-        """Читает bounded C# corpus; same-name тип без namespace/import доказательства не разрешается."""
+        """
+        Загружает объявления C# в пределах бюджетов файлов, байтов и узлов AST.
+
+        Args:
+            root: Корень рабочей копии для чтения исходников.
+            graph: Неизменяемый снимок с файлами и идентификаторами объявлений.
+        Raises:
+            ImportError: Недоступна грамматика C# или Tree-sitter.
+        """
         from tree_sitter import Language, Parser
         import tree_sitter_c_sharp
         self.parser = Parser(Language(tree_sitter_c_sharp.language()))
@@ -137,12 +146,19 @@ class SourceModel:
             if tree.root_node.has_error:
                 self.truncated = True
                 if len(self.warnings) < 10: self.warnings.append(f"Файл содержит AST-ошибки; повреждённые объявления пропущены: {file}.")
-            count = sum(1 for _ in walk(tree.root_node))
+            # За один обход считаем весь файл и запоминаем только объявления.
+            # Если бюджет исчерпан, частичные данные этого файла не публикуем.
+            declarations = []
+            count = 0
+            for node in walk_named(tree.root_node):
+                count += 1
+                if node.type in TYPE_KINDS:
+                    declarations.append(node)
             if self.ast_nodes + count > MAX_AST_NODES:
                 self.truncated = True; break
             self.ast_nodes += count
             self.files[file] = source
-            self._collect(file, source, tree.root_node)
+            self._collect(file, source, tree.root_node, declarations)
         self.fingerprint = digest.hexdigest()
         for definition in self.types:
             self.type_index[(definition["qualifiedName"], len(definition["typeParameters"]))].append(definition)
@@ -176,13 +192,19 @@ class SourceModel:
             candidates.append(node["id"])
         return candidates[0] if len(set(candidates)) == 1 else None
 
-    def _collect(self, file, source, ast):
-        """Собирает namespace, imports, base types, methods и field declarations без исполнения кода."""
+    def _collect(self, file, source, ast, declarations):
+        """
+        Добавляет типы и их члены после проверки бюджета всего файла.
+
+        Args:
+            file: Путь из снимка для привязки к идентификаторам.
+            source: Исходные байты, определяющие позиции токенов.
+            ast: Корень дерева для чтения импортов и пространства имён.
+            declarations: Объявления типов в порядке обхода дерева, включая вложенные.
+        """
         usings = [text(node, source).removeprefix("global ").removeprefix("using ").removesuffix(";").strip() for node in ast.named_children if node.type == "using_directive"]
         file_namespace = next((text(node.child_by_field_name("name"), source) for node in ast.named_children if node.type == "file_scoped_namespace_declaration"), "")
-        for declaration in walk(ast):
-            if declaration.type not in TYPE_KINDS:
-                continue
+        for declaration in declarations:
             if declaration.has_error:
                 self.truncated = True
                 if len(self.warnings) < 10: self.warnings.append(f"Объявление с AST-ошибкой не разрешено: {file}:{declaration.start_point.row + 1}.")

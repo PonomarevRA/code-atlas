@@ -5,6 +5,8 @@ from pathlib import Path
 import ast
 import re
 
+from ..syntax_traversal import walk_named
+
 GRAMMARS = {'.cs': ('csharp', 'tree_sitter_c_sharp', 'language'),
             '.py': ('python', 'tree_sitter_python', 'language'),
             '.js': ('javascript', 'tree_sitter_javascript', 'language'),
@@ -19,15 +21,20 @@ MAX_AST_NODES = 100000
 
 
 def walk(root):
-    """Yield named syntax nodes iteratively, rejecting oversized files rather than claiming completeness."""
-    pending, count = [root], 0
-    while pending:
-        node = pending.pop()
-        count += 1
+    """
+    Enforce the per-file AST limit while reading the source inventory.
+
+    Args:
+        root: Parsed Tree-sitter root of one file.
+    Yields:
+        Named nodes in lexical pre-order, including the root.
+    Raises:
+        ValueError: The next node would exceed MAX_AST_NODES.
+    """
+    for count, node in enumerate(walk_named(root), start=1):
         if count > MAX_AST_NODES:
             raise ValueError('infrastructure AST budget')
         yield node
-        pending.extend(reversed(node.named_children))
 
 
 def text(node, content):

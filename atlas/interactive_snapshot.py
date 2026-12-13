@@ -8,21 +8,44 @@ from .health_snapshot_overlay import apply_overlay
 from .snapshot_objects import object_root, read_object
 
 MAX_RETAINED_SOURCE_BYTES = 256 * 1024 * 1024
+# Two mid-sized manifests may alternate between preview and final impact frames.
+# Keep the single-view ceiling and bound their combined logical size separately.
+MAX_PAIR_SOURCE_BYTES = 288 * 1024 * 1024
 
 
 class InteractiveSnapshot:
     """Keep provenance and topology, reading full metrics only for the selected declaration."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, catalog_only=False):
         self.path = path
+        self.catalog_only = catalog_only
         self.collection = None
+        self.paged = False
         self.graph = None
+        self.base_graph = None
 
     def bind(self, collection, times, header):
         """Retain the validated original row coordinates and intern tables for one revision."""
         self.collection = collection
         self.times = times
         self.codec = header.get(MARKER)
+
+    def project_page(self, manifest, header, key, batch):
+        """Keep verified page references for single-row restoration, never one offset per node."""
+        if key == 'nodes':
+            self.paged = True
+            self.collection = manifest['nodes']
+            self.codec = header.get(MARKER)
+            for node in batch:
+                self.reduce_node(node)
+                if self.catalog_only:
+                    # Registrations use project evidence, Roslyn names and file coordinates.
+                    for field in ('attributeFacts', 'htmlFacts', 'callableFacts', 'reviewDeclaration'):
+                        node.pop(field, None)
+        elif self.catalog_only:
+            # Browser references, mediator owners and semantic deduplication need these endpoints.
+            for index, edge in enumerate(batch):
+                batch[index] = {k: edge[k] for k in ('source', 'target', 'relation', 'callSite') if k in edge}
 
     def reduce_node(self, node):
         """Preserve hash evidence and codec references for aggregate validation across all rows."""
@@ -34,8 +57,15 @@ class InteractiveSnapshot:
                 keep = ('sourceHash', 'sourceKind', *FIELDS) if key == 'health' else ('sourceHash', 'sourceKind')
                 node[key] = {field: data[field] for field in keep if field in data}
 
-    def _restore(self, index):
-        """Reopen one checksummed chunk, using the tables validated on the first pass."""
+    def _restore_row(self, index):
+        """Locate the original row, including pages split short by the byte limit."""
+        if self.paged:
+            for page in self.collection:
+                if index < page['count']:
+                    reference = {key: page[key] for key in ('hash', 'bytes')}
+                    return read_object(object_root(self.path), reference)[index]
+                index -= page['count']
+            raise IndexError('Unknown snapshot row')
         number, offset = self.collection['order'][index]
         chunk = self.collection['chunks'][number]
         reference = {key: chunk[key] for key in ('hash', 'bytes')}
@@ -43,6 +73,11 @@ class InteractiveSnapshot:
         node = row[0]
         if len(row) == 2 and 'healthMeasuredAt' in row[1]:
             node['health']['measuredAt'] = self.times[row[1]['healthMeasuredAt']]
+        return node
+
+    def _restore(self, index):
+        """Rehydrate one verified declaration with its full health and overlay."""
+        node = self._restore_row(index)
         health = node.get('health')
         if self.codec is not None and isinstance(health, dict):
             for field in FIELDS:
@@ -74,7 +109,7 @@ class InteractiveSnapshot:
 
 
 class InteractiveCache:
-    """Allow one large retained projection across all temporary and permanent stores.
+    """Retain at most two compact projections in one store across the entire process.
 
     Stores own their data. The process-wide coordinator holds only a weak reference
     to the last owner, so closing a private session immediately releases its entry.
@@ -86,22 +121,45 @@ class InteractiveCache:
 
     def __init__(self):
         self.entry = None
+        self._secondary = None
+
+    def clear(self):
+        """Release both views at maintenance and store shutdown."""
+        with self._lock:
+            self.entry = self._secondary = None
+
+    @staticmethod
+    def _size(identity):
+        """Charge logical graph bytes plus any health overlay, never compressed file size."""
+        stamp = identity[2]
+        return stamp[1] + stamp[3]
 
     def get(self, identity, load):
         """Hits skip cold admission. The store coalesces misses by exact revision before entry."""
         with self._lock:
+            if self._secondary is not None and self._secondary[0] == identity:
+                self.entry, self._secondary = self._secondary, self.entry
             if self.entry is not None and self.entry[0] == identity:
                 return self.entry[1]
         with self._cold_slots:
             view = load()
-        stamp = identity[2]
+        size = self._size(identity)
         # Legacy, paged and oversized graphs live only as long as their simultaneous readers.
-        if view.collection is None or stamp[1] + stamp[3] > MAX_RETAINED_SOURCE_BYTES:
+        if view.paged or view.collection is None or size > MAX_RETAINED_SOURCE_BYTES:
             return view
         with self._lock:
             previous = self._owner() if self._owner else None
-            if previous is not None:
-                previous.entry = None
+            if previous is not None and previous is not self:
+                previous.entry = previous._secondary = None
+            # A new revision replaces the old one for this project. A third
+            # project evicts the least recently used of the other two.
+            for candidate in (self.entry, self._secondary):
+                if (candidate is not None and candidate[0][0] != identity[0]
+                        and self._size(candidate[0]) + size <= MAX_PAIR_SOURCE_BYTES):
+                    self._secondary = candidate
+                    break
+            else:
+                self._secondary = None
             self.entry = identity, view
             InteractiveCache._owner = ref(self)
         return view

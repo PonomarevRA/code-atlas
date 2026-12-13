@@ -4,6 +4,22 @@ For each stable version, record one to five short user-facing changes in Russian
 
 Для каждой стабильной версии добавляйте от одного до пяти коротких пунктов на русском и английском. Опишите, что пользователь сможет сделать или что стало работать лучше. Инструкции по установке и внутренние изменения ведите отдельно.
 
+## [0.1.13]
+
+### Русский
+
+- На больших картах обзор открывается раньше. Индекс для раскрытия деталей достраивается в фоне.
+- Агенты быстрее получают описание метода и его связей, в том числе при одновременных запросах.
+- Открытие каталога точек входа и поиск по карте требуют меньше памяти при холодном запуске.
+- При запуске на macOS первый запрос состояния окна может дождаться готовности WebKit, если автоматизация включена.
+
+### English
+
+- Large maps show the overview sooner while Atlas finishes indexing details in the background.
+- Agents get method descriptions and related calls faster, including during simultaneous requests.
+- Opening the entry point catalog and searching a map use less memory on a cold start.
+- On macOS, the first window inspection can wait for WebKit to become ready when desktop automation is enabled.
+
 ## [0.1.12]
 
 ### Русский

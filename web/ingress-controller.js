@@ -4,6 +4,9 @@ import { ingressOverlay, ingressOverviewTargets } from './ingress.js';
 import { requestJson } from './bounded-request.js';
 import { appendTestEntryDetails } from './test-entry-details.js';
 
+// Even captured-only reads may need the full graph on older snapshots.
+const MAX_AUTOMATIC_INGRESS_NODES = 100_000;
+
 /** Captured declarations win duplicate IDs; live transport entries remain available alongside them. */
 export function mergeIngressCatalogs(captured, full) {
   const entries = new Map();
@@ -21,8 +24,11 @@ export function createIngressController({ state, view, draw, controls, filteredN
   const catalog = createIngressCatalog({ state, filteredNodes, selectNode, selectEvidence: selectIngress,
     load: () => loadIngress(), retry: () => loadIngress({ force: true }), analyzePath, describeNode,
     prepare: prepareCatalog });
-  /** Share a request for the same project generation and allow the full scan to follow saved entries. */
-  function loadIngress({ capturedOnly = false, force = false } = {}) {
+  /**
+   * Share each snapshot scan. Mount and redraw pass automatic so large progressive
+   * maps wait for a catalog click, an entry link or an explicit toggle.
+   */
+  function loadIngress({ capturedOnly = false, force = false, automatic = false } = {}) {
     const ingress = state.ingress;
     const projectId = state.project?.id;
     const snapshotId = state.graph.metadata?.snapshotId;
@@ -32,7 +38,7 @@ export function createIngressController({ state, view, draw, controls, filteredN
       const current = active;
       if (capturedOnly || !active.capturedOnly) return active.promise;
       return active.promise.then(() => {
-        if (current.revision === ingress.revision && current.scope === ingress.scope) return loadIngress({ force });
+        if (current.revision === ingress.revision && current.scope === ingress.scope) return loadIngress({ force, automatic });
       });
     }
     if (ingress.scope !== scope) {
@@ -42,7 +48,15 @@ export function createIngressController({ state, view, draw, controls, filteredN
       ingress.status = 'idle';
       ingress.infrastructureStatus = null;
     }
-    if (!force && (ingress.infrastructureStatus === 'ready' || (capturedOnly && ingress.status !== 'idle'))) return Promise.resolve();
+    if (automatic && state.progressiveMap && state.graph.metadata.nodeCount > MAX_AUTOMATIC_INGRESS_NODES) {
+      if (ingress.status === 'idle') {
+        ingress.status = 'deferred';
+        ingress.message = 'Поиск точек входа начнётся при открытии каталога.';
+        catalog.render();
+      }
+      return Promise.resolve();
+    }
+    if (!force && (ingress.infrastructureStatus === 'ready' || (capturedOnly && ingress.status !== 'idle' && ingress.status !== 'deferred'))) return Promise.resolve();
     const request = { capturedOnly, scope, revision: ingress.revision + 1, promise: null };
     active = request;
     request.promise = fetchIngress(capturedOnly).finally(() => {
@@ -144,12 +158,13 @@ export function createIngressController({ state, view, draw, controls, filteredN
   function renderIngress(architecture, navigation = state.architecture) {
     if (!$('show-ingress').checked) return;
     if (state.ingress.status === 'idle' || state.ingress.infrastructureStatus === 'pending') {
-      loadIngress();
+      void loadIngress({ automatic: true });
     }
     if (state.ingress.status !== 'ready') {
       if (view.startOverview) view.renderIngress([], selectIngress, {
         status: state.ingress.status, openCatalog: () => catalog.open({ prepareGraph: false }) });
-      $('ingress-count').textContent = state.ingress.status === 'loading' ? '· индекс загружается' : '· индекс недоступен';
+      const labels = { loading: '· индекс загружается', deferred: '· по запросу' };
+      $('ingress-count').textContent = labels[state.ingress.status] || '· индекс недоступен';
       $('ingress-status').textContent = state.ingress.message;
       $('ingress-list').replaceChildren();
       $('ingress-page').textContent = '—';
@@ -254,7 +269,10 @@ export function createIngressController({ state, view, draw, controls, filteredN
     }
     revealDetails();
   }
-  $('show-ingress').addEventListener('change', () => draw(true));
+  $('show-ingress').addEventListener('change', () => {
+    if ($('show-ingress').checked && state.ingress.status === 'deferred') void loadIngress();
+    draw(true);
+  });
   $('ingress-kind').addEventListener('change', () => { state.ingress.page = 0; draw(true); });
   $('ingress-previous').addEventListener('click', () => { state.ingress.page--; draw(true); });
   $('ingress-next').addEventListener('click', () => { state.ingress.page++; draw(true); });

@@ -142,3 +142,135 @@ def test_catalog_warmup_preserves_semantic_revision(projected):
     before = semantic_stamp(path, state.mods)
     active_semantic_rules(state.mods, inventory={'files': ['service.py'], 'truncated': False})
     assert semantic_stamp(path, state.mods) == before
+
+
+def test_paged_description_restores_only_selected_row(projected, monkeypatch):
+    """Page coordinates are independent of file-owned chunks and equal labels."""
+    from atlas import snapshot_objects, snapshot_pages
+    state, project, path, graph, _ = projected
+    monkeypatch.setattr(snapshot_objects, 'PAGE_THRESHOLD', 1)
+    monkeypatch.setattr(snapshot_pages, 'PAGE_ROWS', 1)
+    manifest = write_snapshot(path, encode_health_payloads(graph))
+    assert manifest['version'] == snapshot_pages.VERSION
+    selected = state._read_snapshot_analysis(
+        project, 'first', lambda root, snapshot: snapshot['nodes'], description=('checkout', 'second'))
+    assert selected[1] == graph['nodes'][1]
+    assert 'documentationHealth' not in selected[0] and 'healthCallFacts' not in selected[0]
+    assert selected[0]['health'] == {'sourceHash': 'a' * 64, 'sourceKind': 'snapshot-captured-source'}
+    assert state._search_pages.interactive.entry is None
+    assert describe(state, project) == graph['nodes'][0]
+    checked_object_path(object_root(path), manifest['edges'][0]['hash']).unlink()
+    with pytest.raises(store.StoreError) as error:
+        describe(state, project)
+    assert error.value.status == 409
+
+
+def test_entry_catalog_releases_lock_and_fences_revision(projected, monkeypatch):
+    """Reading captured declarations cannot block unrelated lookups or publish stale results."""
+    state, project, path, graph, _ = projected
+    graph['metadata']['entrypointDiscovery'] = {'entries': [
+        {'id': 'e', 'kind': 'http', 'label': '/health', 'handlerNodeIds': ['first', 'absent']}]}
+    write_snapshot(path, encode_health_payloads(graph))
+    started, release = Event(), Event()
+    read = state._read_graph
+
+    def slow_decode(*args, **kwargs):
+        """Hold the decoder open so the test can simulate a concurrent publication."""
+        started.set()
+        assert release.wait(5)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(state, '_read_graph', slow_decode)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(state.captured_entrypoint_snapshot, project, 'first')
+        try:
+            assert started.wait(5)
+            assert state.lock.acquire(timeout=1)
+            try:
+                replacement = path.parent.parent / 'next' / path.name
+                replacement.parent.mkdir()
+                replacement.write_bytes(path.read_bytes())
+                state.projects[project]['_graph'] = str(replacement)
+            finally:
+                state.lock.release()
+        finally:
+            release.set()
+        with pytest.raises(store.StoreError) as error:
+            future.result(timeout=5)
+        assert error.value.status == 409
+    state.projects[project]['_graph'] = str(path)
+    result = state.captured_entrypoint_snapshot(project, 'first')
+    assert result['entries'][0]['handlerNodeIds'] == ['first']
+    result['entries'][0]['handlerNodeIds'].clear()
+    assert state.captured_entrypoint_snapshot(project, 'first')['entries'][0]['handlerNodeIds'] == ['first']
+
+
+def test_pair_retention_obeys_byte_limit_revision_and_owner(monkeypatch):
+    """Two active projects can alternate without retaining duplicate revisions or private sessions."""
+    from types import SimpleNamespace
+    cache = interactive_snapshot.InteractiveCache()
+    monkeypatch.setattr(interactive_snapshot, 'MAX_PAIR_SOURCE_BYTES', 30)
+    loads = []
+
+    def use(project, revision, size=12, overlay=1, owner=cache):
+        """Charge both source and overlay bytes for one synthetic view."""
+        def load():
+            """Return a different identity on every real cache miss."""
+            loads.append(project)
+            return SimpleNamespace(collection={}, paged=False)
+
+        return owner.get((project, revision, (1, size, 1, overlay)), load)
+
+    a, b = use('a', '1'), use('b', '1')
+    assert use('a', '1') is a and use('b', '1') is b and loads == ['a', 'b']
+    use('c', '1')
+    assert use('b', '1') is b and use('a', '1') is not a
+    use('a', '2')
+    assert use('b', '1') is b and use('a', '1') is not a
+    use('d', '1', overlay=8)
+    assert use('b', '1') is not b
+    use('other', '1', owner=interactive_snapshot.InteractiveCache())
+    assert cache.entry is None and cache._secondary is None
+
+
+def test_semantic_input_shares_original_view_without_inferred_edges(projected, monkeypatch):
+    """A node description must not trigger a second full graph decode for enrichment."""
+    state, project, path, graph, _ = projected
+    inferred = {'source': 'first', 'target': 'second', 'relation': 'calls'}
+    monkeypatch.setattr(state.semantic_overlay, 'project',
+                        lambda raw, *_: {**raw, 'edges': [*raw['edges'], inferred]})
+    assert describe(state, project) == graph['nodes'][0]
+
+    def reject(*args, **kwargs):
+        """Forbid a second disk read of the complete snapshot."""
+        pytest.fail('second graph decode')
+
+    monkeypatch.setattr(state, '_read_graph', reject)
+    base = state.semantic_input_snapshot(project, path)
+    assert base['edges'] == graph['edges']
+    assert state._search_pages.interactive.entry[1].graph['edges'] == [*graph['edges'], inferred]
+
+
+def test_paged_catalog_preserves_handlers_and_never_replaces_full_view(projected, monkeypatch):
+    """The narrow catalogue cannot remove method evidence from another reader of the same revision."""
+    from atlas import snapshot_objects
+    from atlas.entrypoints import build_entrypoints
+    state, project, path, graph, _ = projected
+    monkeypatch.setattr(snapshot_objects, 'PAGE_THRESHOLD', 1)
+    monkeypatch.setattr(store, 'MAX_RETAINED_SOURCE_BYTES', 0)
+    graph['nodes'][0]['attributeFacts'] = {'attributes': ['Test']}
+    graph['edges'][0]['metadata'] = {'location': 'L10'}
+    graph['metadata']['entrypointDiscovery'] = {'entries': [
+        {'id': 'e', 'kind': 'http', 'label': '/health', 'handlerNodeIds': ['first', 'absent']}]}
+    write_snapshot(path, encode_health_payloads(graph))
+
+    def catalog(root, snapshot):
+        """Check the projection before passing it through the real catalogue builder."""
+        assert 'attributeFacts' not in snapshot['nodes'][0]
+        assert 'metadata' not in snapshot['edges'][0]
+        return build_entrypoints(root, snapshot, 'first')['entries']
+
+    entries = state._read_snapshot_analysis(project, 'first', catalog, catalog='live')
+    assert entries[0]['handlerNodeIds'] == ['first']
+    assert describe(state, project) == graph['nodes'][0]
+    assert state.semantic_input_snapshot(project, path)['edges'] == graph['edges']

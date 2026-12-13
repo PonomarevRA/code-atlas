@@ -2,6 +2,7 @@
 from dataclasses import replace
 import json
 from pathlib import Path
+from threading import Event
 import os
 
 import pytest
@@ -53,6 +54,85 @@ def test_active_map_use_is_nonblocking_and_negative_cache_is_daily(semantic_proj
         assert len(contexts) == first + 1
     finally:
         service.close()
+
+
+def test_opening_uncached_map_probes_each_project_without_reading_graph_again(semantic_project, monkeypatch):
+    """Simulate a graph above the shared cache budget and preserve each target's exact source hashes."""
+    state, identifier, path, _, graph, _, _, _, _ = semantic_project
+    expected = {}
+    for node in graph['nodes']:
+        node['codeProjectId'] = node['id']
+        expected['python:' + node['id']] = {node['file']: node['commentSource']['sourceHash']}
+    store.write_json(path, graph)
+    monkeypatch.setattr(store, 'MAX_PUBLISHED_SOURCE_BYTES', 1)
+    reads, contexts = [], []
+    original_read = state._read_graph
+
+    def track_read(source, **options):
+        """Count disk reads from both the request and its asynchronous discovery job."""
+        reads.append(source)
+        return original_read(source, **options)
+
+    monkeypatch.setattr(state, '_read_graph', track_read)
+    service = SemanticEnrichment(state, provider_factory=lambda declaration, paths:
+        MissingProvider(declaration['modId'] + '/' + declaration['id'], contexts))
+    state.on_map_used = service.use
+    release = Event()
+    service.executor.submit(release.wait, 5)
+    try:
+        displayed = state.get_graph(identifier)
+        displayed['nodes'][0]['commentSource']['sourceHash'] = '0' * 64
+        displayed['nodes'][0]['codeProjectId'] = 'edited-by-client'
+        release.set()
+        drain(service)
+        assert reads == [path]
+        assert {ctx.target_id: ctx.source_hashes for ctx in contexts} == expected
+        assert service.status(identifier, path.parent.name)['enrichment'] == 'baseline'
+    finally:
+        release.set()
+        service.close()
+
+
+def test_malformed_optional_project_facts_do_not_prevent_map_opening(semantic_project):
+    """Malformed legacy ownership may disable discovery without invalidating the visual graph."""
+    state, identifier, path, _, graph, _, _, _, _ = semantic_project
+    graph['metadata'].update(groupingVersion=store.GROUPING_VERSION, groupingProvider=store.DEFAULT_ALGORITHM)
+    graph['codeProjects'] = ['invalid-old-project-facts']
+    store.write_json(path, graph)
+    service = SemanticEnrichment(state)
+    state.on_map_used = service.use
+    try:
+        assert len(state.get_graph(identifier)['nodes']) == len(graph['nodes'])
+        assert not service.pending
+    finally:
+        service.close()
+
+
+@pytest.mark.parametrize('retained', [False, True])
+def test_map_response_mutation_does_not_change_cache_or_next_read(semantic_project, monkeypatch, retained):
+    """Only shared maps need defensive graph copies, even when the response has nested facts."""
+    state, identifier, path, _, graph, _, _, _, _ = semantic_project
+    graph['metadata'].update(groupingVersion=store.GROUPING_VERSION, groupingProvider=store.DEFAULT_ALGORITHM)
+    store.write_json(path, graph)
+    monkeypatch.setattr(store, 'MAX_PUBLISHED_SOURCE_BYTES', 2**20 if retained else 1)
+    copied = []
+    original_copy = store.deepcopy
+
+    def track_copy(value):
+        """Track only full graph copies made on the map read path."""
+        if isinstance(value, dict) and 'nodes' in value:
+            copied.append(True)
+        return original_copy(value)
+
+    monkeypatch.setattr(store, 'deepcopy', track_copy)
+    first = state.get_graph(identifier)
+    first['nodes'][0]['commentSource']['sourceHash'] = 'client-mutation'
+    first['metadata']['client-only'] = True
+    second = state.get_graph(identifier)
+    assert 'client-only' not in second['metadata']
+    assert second['nodes'][0]['commentSource'] == graph['nodes'][0]['commentSource']
+    assert (identifier in state._published_graph) is retained
+    assert len(copied) == (2 if retained else 0)
 
 
 def test_selected_binding_publishes_without_agent_and_off_cancels_projection(semantic_project):

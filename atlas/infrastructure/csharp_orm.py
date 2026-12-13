@@ -30,7 +30,15 @@ def expand_contexts(syntaxes, sets):
 
 
 def receiver_types(syntax, member):
-    """Resolve explicit fields/parameters and CreateDbContext factory locals within their owning class/method."""
+    """
+    Resolve receiver types visible at one use, including CreateDbContext factory locals.
+
+    Args:
+        syntax: C# syntax inventory in lexical order.
+        member: Member access or invocation whose enclosing type and local scope apply.
+    Returns:
+        Simple type names keyed by receiver, empty outside supported types.
+    """
     owner, method = member.parent, None
     while owner and owner.type not in {'class_declaration', 'struct_declaration', 'record_declaration'}:
         if owner.type in {'method_declaration', 'constructor_declaration'}:
@@ -40,6 +48,9 @@ def receiver_types(syntax, member):
         return {}
     declared, variables = {}, []
     for node in syntax.nodes:
+        # Only declarations can introduce bindings. Avoid walking every expression's ancestors.
+        if node.type not in {'parameter', 'variable_declaration'}:
+            continue
         if not owner.start_byte <= node.start_byte < owner.end_byte:
             continue
         container = node.parent

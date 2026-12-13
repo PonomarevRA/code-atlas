@@ -35,9 +35,10 @@ from .graph_context import read_graph_node, read_graph_neighbors
 from .project_storage import snapshot_directory, temporary_extraction_cache
 from .semantic_overlay import SemanticOverlayReader, semantic_stamp
 from .search_pages import SearchPages
-from .interactive_snapshot import InteractiveSnapshot
+from .interactive_snapshot import InteractiveSnapshot, MAX_RETAINED_SOURCE_BYTES
 from .snapshot_objects import write_snapshot, read_snapshot
 from .progressive_map import publish_progressive_map, read_orientation
+from .preview_refresh import PreviewRefresh
 from .map_maintenance import MapMaintenance, guard_executor, map_operation
 
 
@@ -95,6 +96,7 @@ class ProjectStore:
         self.graphify_runtime = GraphifyRuntime(self.data_dir)
         self.executor = guard_executor(ThreadPoolExecutor(max_workers=1, thread_name_prefix="graphify"), self.maintenance)
         self.projects = self._load_projects()
+        self.preview_refresh = PreviewRefresh(self.maintenance)
         # Один разобранный опубликованный снимок на проект. Ключ включает stamp файла,
         # чтобы перезапись той же ревизии не отдавала старый разбор.
         self._published_graph: OrderedDict[str, tuple[str, list[int], dict]] = OrderedDict()
@@ -382,14 +384,31 @@ class ProjectStore:
         # разбирать большой raw JSON на каждом тёплом запросе не требуется.
         health_stamp = overlay_stamp(path)
         graph = read_cached_graph(path, algorithm)
-        if graph is None:
+        from_cache = graph is not None
+        if not from_cache:
             with self.lock:
                 path = self._snapshot_path(project_id, "_graph")
                 health_stamp = overlay_stamp(path)
-                graph = deepcopy(self._base_snapshot(project_id, path))
-            if (graph["metadata"].get("groupingVersion") != GROUPING_VERSION
-                    or graph["metadata"].get("groupingProvider") != algorithm):
-                graph = self._grouped_graph(path, graph, algorithm, health_stamp)
+                graph = self._base_snapshot(project_id, path)
+                # Пока держим lock, отсутствие записи означает, что прочитанный
+                # граф превысил лимит и принадлежит только этому запросу.
+                shared = project_id in self._published_graph
+            if shared:
+                # Снимок кэша неизменяем. Копируем вне блокировки реестра.
+                graph = deepcopy(graph)
+        # Группировка меняет владельцев файлов. Движкам нужны исходные
+        # проекты, поэтому готовую производную не передаём для их обнаружения.
+        callback = getattr(self, 'on_map_used', None)
+        status = None
+        if callback is not None:
+            try:
+                status = callback(project_id, path.parent.name, discovery_graph=None if from_cache else graph)
+            except (StoreError, ValueError):
+                # Optional discovery cannot prevent opening an existing map.
+                pass
+        if not from_cache and (graph["metadata"].get("groupingVersion") != GROUPING_VERSION
+                               or graph["metadata"].get("groupingProvider") != algorithm):
+            graph = self._grouped_graph(path, graph, algorithm, health_stamp)
         graph["metadata"]["snapshotId"] = path.parent.name
         graph["metadata"].pop("rawGraphPath", None)
         with self.lock:
@@ -401,14 +420,8 @@ class ProjectStore:
             else:
                 graph = apply_overlay(graph, path)
             graph = self.semantic_overlay.project(graph, path, self.mods)
-        callback = getattr(self, 'on_map_used', None)
-        if callback is not None:
-            try:
-                status = callback(project_id, path.parent.name)
-                graph = {**graph, 'metadata': {**graph['metadata'], 'semanticEngines': status}}
-            except (StoreError, ValueError):
-                # Optional discovery cannot prevent opening an existing map.
-                pass
+        if status is not None:
+            graph = {**graph, 'metadata': {**graph['metadata'], 'semanticEngines': status}}
         return graph
 
     def _grouped_graph(self, path: Path, graph: dict, algorithm: str, health_stamp=None) -> dict:
@@ -665,15 +678,14 @@ class ProjectStore:
         """Read a pinned entry catalogue without cloning the full graph or scanning source.
 
         Only the small returned DTO is copied. Neither the cached graph nor its
-        nested metadata may escape the store lock into a mutable API response.
+        nested metadata may escape the pinned reader into a mutable API response.
         """
         from .captured_entrypoints import captured_entrypoint_catalog
-        with self.lock:
-            path = self._snapshot_path(project_id, '_graph')
-            if path.parent.name != snapshot_id:
-                raise StoreError('Карта обновилась. Загрузите актуальный снимок перед просмотром входов.', 409)
-            graph = self._published_snapshot(project_id, path)
-            return deepcopy(captured_entrypoint_catalog(graph, snapshot_id))
+        return self._read_snapshot_analysis(
+            project_id, snapshot_id,
+            lambda _root, graph: captured_entrypoint_catalog(graph, snapshot_id),
+            catalog='captured',
+        )
 
     @map_operation
     def test_dataset_snapshot(self, project_id: str, snapshot_id: str, node_id: str,
@@ -725,13 +737,13 @@ class ProjectStore:
             metadata = {**graph.get("metadata", {}), "graphUpdatedAt": self._project(project_id).get("updatedAt")}
             return project_path, {**graph, "metadata": metadata}
 
-    def _interactive_view(self, identity):
+    def _interactive_view(self, identity, *, catalog_only=False):
         """Read one immutable projection outside the registry lock; callers verify stamps on exit."""
         _, path, stamp = identity
 
         def load():
             """Validate all objects and apply the same overlays as ordinary graph readers."""
-            view = InteractiveSnapshot(path)
+            view = InteractiveSnapshot(path, catalog_only=catalog_only)
             try:
                 with path.open('rb') as stream:
                     manifest = b'"_snapshotManifest"' in stream.read(80)
@@ -748,16 +760,37 @@ class ProjectStore:
                     if isinstance(health, dict):
                         node['health'] = {key: health[key] for key in ('sourceKind', 'sourceHash') if key in health}
             with self.lock:
+                # Enrichment must see original declarations, never its own inferred edges.
+                view.base_graph = graph
                 view.graph = self.semantic_overlay.project(graph, path, self.mods)
             if self._search_stamp(path) != stamp:
                 raise StoreError('Карта изменилась во время загрузки. Повторите запрос.', 409)
             return view
 
         pages = self._search_pages
-        return pages.share(('topology', identity), lambda: pages.interactive.get(identity, load))
+        return pages.share(('topology', identity, catalog_only), lambda: pages.interactive.get(identity, load))
 
-    def _interactive_analysis(self, project_id, path, root, updated, reader, node_id, position_index=False):
-        """Restrict reduced graphs to audited position and single-node description readers."""
+    def semantic_input_snapshot(self, project_id, path):
+        """Pin original ownership, hashes and calls for read-only engine discovery.
+
+        Large sources share the interactive reader with the description that
+        requested enrichment. Verify the stamp even on a hit and reject a switch
+        of the registered path while reading, before exposing any declarations.
+        """
+        stamp = self._search_pages.share(('semantic-input', project_id, path), lambda: self._search_stamp(path))
+        if stamp[1] + stamp[3] <= MAX_PUBLISHED_SOURCE_BYTES:
+            with self.lock:
+                if self._snapshot_path(project_id, '_graph') != path:
+                    raise StoreError('Карта обновилась. Повторите уточнение.', 409)
+                return self._base_snapshot(project_id, path)
+        view = self._interactive_view((project_id, path, stamp))
+        with self.lock:
+            if self._snapshot_path(project_id, '_graph') != path:
+                raise StoreError('Карта обновилась. Повторите уточнение.', 409)
+        return view.base_graph
+
+    def _interactive_analysis(self, project_id, path, root, updated, reader, node_id, position_index=False, catalog=None):
+        """Use reduced graphs only for audited position, description and entry catalogue readers."""
         view = None
         if position_index:
             from .position_context.cache import indexed_graph, verified_revision
@@ -766,7 +799,9 @@ class ProjectStore:
         else:
             stamp = self._search_stamp(path)
         if stamp[1] + stamp[3] > MAX_PUBLISHED_SOURCE_BYTES:
-            view = self._interactive_view((project_id, path, stamp))
+            # Never mix a reduced paged catalogue with node or dependency readers.
+            catalog_only = catalog is not None and stamp[1] > MAX_RETAINED_SOURCE_BYTES
+            view = self._interactive_view((project_id, path, stamp), catalog_only=catalog_only)
             try:
                 graph = view.graph if node_id is None else view.for_description(node_id)
             except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
@@ -789,7 +824,7 @@ class ProjectStore:
 
     @map_operation
     def _read_snapshot_analysis(self, project_id: str, snapshot_id: str, reader, *,
-                                description=None, position_key=None, position_index=False) -> dict:
+                                description=None, position_key=None, position_index=False, catalog=None) -> dict:
         """Run an audited read-only analysis against a pinned internally owned graph.
 
         The reader MUST NOT mutate the graph or expose it to mutable consumers.
@@ -810,17 +845,18 @@ class ProjectStore:
             if snapshot_path.parent.name != snapshot_id:
                 raise StoreError("Карта обновилась. Загрузите её перед анализом узла.", 409)
             updated = self._project(project_id).get("updatedAt")
-            if description is None and position_key is None:
+            interactive = description is not None or position_key is not None or catalog is not None
+            if not interactive:
                 graph = self._published_snapshot(project_id, snapshot_path)
                 metadata = {**graph.get("metadata", {}), "graphUpdatedAt": updated}
                 pinned = {**graph, "metadata": metadata}
 
-        if description is not None or position_key is not None:
+        if interactive:
             # Only overlapping calls share a result. A later call must reread the working tree.
-            key = ('analysis', project_id, snapshot_path, project_path, updated, description, position_key, position_index)
+            key = ('analysis', project_id, snapshot_path, project_path, updated, description, position_key, position_index, catalog)
             node_id = description[1] if description is not None else None
             result = deepcopy(self._search_pages.share(key, lambda: self._interactive_analysis(
-                project_id, snapshot_path, project_path, updated, reader, node_id, position_index)))
+                project_id, snapshot_path, project_path, updated, reader, node_id, position_index, catalog)))
         else:
             result = deepcopy(reader(project_path, pinned))
         self.assert_snapshot(project_id, snapshot_id)
@@ -875,31 +911,55 @@ class ProjectStore:
     @map_operation
     def federation_snapshots(self, primary_id: str, snapshot_id: str, related_ids: list[str], *,
                              architecture_only: bool = False) -> list[dict]:
-        """Pin all selected revisions atomically; trusted architecture readers may borrow a compact view.
+        """
+        Закрепляет выбранные ревизии для одного запроса федерации.
 
-        The default retains response-owned full copies. architecture_only is a
-        backend contract for audited read-only builders, never an HTTP option.
+        Args:
+            primary_id: Основной зарегистрированный проект.
+            snapshot_id: Ожидаемая ревизия основного проекта.
+            related_ids: До восьми различных дополнительных проектов.
+            architecture_only: Разрешает внутреннему анализатору читать общую проекцию без изменений.
+        Returns:
+            Основной проект и отсортированные дополнительные проекты с закреплёнными графами.
+            Обычный запрос получает независимые полные копии.
+        Raises:
+            StoreError: Неверный набор проектов, отсутствующая или изменившаяся карта.
         """
         if len(related_ids) > 8 or len(set(related_ids)) != len(related_ids) or primary_id in related_ids:
             raise StoreError("Выберите до восьми различных дополнительных репозиториев.", 400)
         with self.lock:
-            snapshots = []
+            snapshots, paths = [], []
             for project_id in [primary_id, *sorted(related_ids)]:
                 project = self._project(project_id)
                 path = self._snapshot_path(project_id, "_graph")
-                current_id = path.parent.name
-                if project_id == primary_id and current_id != snapshot_id:
+                if project_id == primary_id and path.parent.name != snapshot_id:
                     raise StoreError("Карта обновилась. Загрузите актуальный снимок.", 409)
-                if architecture_only:
-                    from .architecture_snapshot import ArchitectureSnapshotCache
-                    if not hasattr(self, '_architecture_snapshots'):
-                        self._architecture_snapshots = ArchitectureSnapshotCache()
-                    graph = self._architecture_snapshots.read(self, project_id, path)
-                else:
-                    graph = self._remember_graph(project_id, path)
+                paths.append(path)
                 snapshots.append({"id": project_id, "name": project["name"], "path": Path(project["path"]),
-                                  "snapshotId": graph["metadata"]["snapshotId"], "graph": graph})
-            return snapshots
+                                  "snapshotId": path.parent.name})
+            if not architecture_only:
+                for item, path in zip(snapshots, paths):
+                    item["graph"] = self._remember_graph(item["id"], path)
+                return snapshots
+            if not hasattr(self, '_architecture_snapshots'):
+                from .architecture_snapshot import ArchitectureSnapshotCache
+                self._architecture_snapshots = ArchitectureSnapshotCache()
+            cache = self._architecture_snapshots
+
+        # Проверки объектов манифеста и чтение страниц не должны задерживать запросы других проектов.
+        keys = [cache.key(self, item["id"], path) for item, path in zip(snapshots, paths)]
+        for item, key in zip(snapshots, keys):
+            item["graph"] = cache.read(self, key)
+        for key in keys:
+            if cache.key(self, key[0], key[1]) != key:
+                raise StoreError("Состав карты изменился. Повторите запрос.", 409)
+        with self.lock:
+            for item, path in zip(snapshots, paths):
+                project = self._project(item["id"])
+                if (self._snapshot_path(item["id"], "_graph") != path
+                        or Path(project["path"]) != item["path"] or project["name"] != item["name"]):
+                    raise StoreError("Один из репозиториев обновился. Загрузите общую карту заново.", 409)
+        return snapshots
 
     @map_operation
     def assert_snapshots(self, snapshots: dict[str, str]) -> None:
@@ -1224,4 +1284,5 @@ class ProjectStore:
     def close(self):
         """Завершает уже начатую сборку до закрытия хранилища."""
         self.executor.shutdown(wait=True, cancel_futures=True)
-        self._search_pages.interactive.entry = None
+        self.preview_refresh.close()
+        self._search_pages.interactive.clear()

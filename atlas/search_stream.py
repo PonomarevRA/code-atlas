@@ -1,6 +1,6 @@
 """Demand-driven, snapshot-scoped search with short waits and replayable frames."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from threading import BoundedSemaphore, Condition, Event, Thread
 from time import monotonic
@@ -10,7 +10,7 @@ from weakref import ref
 from .checkout_maps import CheckoutMapError
 from .map_maintenance import guard_executor
 from .mcp_response_budget import json_bytes
-from .search_stream_sources import capture_anchor, capture_sources, check_sources
+from .search_stream_sources import capture_anchor, capture_sources, check_stamps
 from .store import StoreError
 from .task_search import search_task
 from .task_terms import member_parts, plan
@@ -18,6 +18,21 @@ from .task_terms import member_parts, plan
 IDLE_SECONDS = 90
 MAX_STREAMS = 24
 MAX_FRAMES = 4
+
+
+class _Busy(Exception):
+    """No snapshot data may be returned until a later validation succeeds."""
+
+
+@contextmanager
+def _try_lock(lock, deadline):
+    """Allow brief contention from concurrent replay without queuing behind long graph reads."""
+    if not lock.acquire(timeout=max(0, deadline - monotonic())):
+        raise _Busy
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 @dataclass(frozen=True)
@@ -32,10 +47,11 @@ class Scope:
 class _Stream:
     """Only one worker at a time advances the generator. Frames never contain a full graph."""
     scope: Scope
-    iterator: object
+    request: object
     touched: float
     stopped: Event
     owner: ref
+    iterator: object = None
     identifier: str = field(default_factory=lambda: uuid4().hex)
     frames: list = field(default_factory=list)
     sources: dict = field(default_factory=dict)
@@ -95,24 +111,56 @@ class SearchStreams:
         self.reaper = None
 
     @contextmanager
-    def _access(self, scope, owner=None):
+    def _access(self, scope, owner):
         """Never hold a checkout lease across frames or while waiting for the client."""
         if scope.temporary:
             with self.sessions.access(scope.key) as entry:
-                if owner is not None and owner() is not entry.store:
+                if owner() is not entry.store:
                     raise StoreError('Checkout changed. Start a new stream.', 410)
-                entry.store.assert_snapshot(entry.project_id, scope.snapshot)
                 yield entry.store, entry.project_id
         else:
-            self.store.assert_snapshot(scope.key, scope.snapshot)
             yield self.store, scope.key
 
+    def _probe(self, scope, owner, need_source, deadline=0, *, renew=False):
+        """Check metadata under bounded locks, in manager-before-store order.
+
+        The manager lock pins an entry for this short check. Never keep a store
+        lock during lease renewal, session cleanup or working-tree file stats.
+        """
+        with _try_lock(self.sessions.lock, deadline) if scope.temporary else nullcontext():
+            store, project = self.store, scope.key
+            if scope.temporary:
+                entry = self.sessions._entry(scope.key)
+                if owner() is not entry.store:
+                    raise StoreError('Checkout changed. Start a new stream.', 410)
+                store, project = entry.store, entry.project_id
+            with _try_lock(store.lock, deadline):
+                if need_source:
+                    return store.source_scope(project, scope.snapshot)
+                store.assert_snapshot(project, scope.snapshot)
+            if renew and scope.temporary:
+                # Replay counts as a useful read. Heartbeats never renew a lease.
+                with self.sessions.access(scope.key):
+                    return
+
     def start(self, scope, body):
-        """Validate the publication before allocating a cursor, without opening the whole graph."""
-        with self._access(scope) as (store, project):
-            stopped = Event()
-            sources = capture_anchor(store, project, body)
-            iterator = _reader(scope, store, project, body, stopped)
+        """Check an idle publication immediately. Under contention the worker must validate first."""
+        owner = ref(self.store)
+        if scope.temporary:
+            # One identity hint only. Even if the manager is busy, a reused session ID
+            # must never redirect this cursor. Every read still requires manager access.
+            entries = self.sessions.entries
+            if not isinstance(entries, dict):
+                raise CheckoutMapError('Temporary maps unavailable.', 503, 'checkout_maps_unavailable')
+            entry = entries.get(scope.key)
+            if entry is None:
+                raise CheckoutMapError('Temporary map unavailable.', 410, 'checkout_map_gone')
+            owner = ref(entry.store)
+        try:
+            root = self._probe(scope, owner, body.kind in ('position', 'impact'))
+            sources = capture_anchor(root, body)
+        except _Busy:
+            sources = {}
         with self.changed:
             self._expire()
             if self.closed.is_set():
@@ -127,7 +175,7 @@ class SearchStreams:
             if self.reaper is None:
                 self.reaper = Thread(target=self._reap, daemon=True, name='search-stream-idle')
                 self.reaper.start()
-            stream = _Stream(scope, iterator, self.clock(), stopped, ref(store), sources=sources)
+            stream = _Stream(scope, body, self.clock(), Event(), owner, sources=sources)
             self.entries[stream.identifier] = stream
             return stream.identifier
 
@@ -150,6 +198,7 @@ class SearchStreams:
 
     def read(self, scope, identifier, cursor, wait_ms):
         """Share duplicate next calls, retaining the exact same frame for transport retries."""
+        deadline = monotonic() + wait_ms / 1000
         with self.changed:
             stream = self._get(scope, identifier)
             count = len(stream.frames)
@@ -167,7 +216,7 @@ class SearchStreams:
                     self.slots.release()
                     raise
             self.changed.wait_for(lambda: stream.stopped.is_set() or cursor < len(stream.frames),
-                                  timeout=wait_ms / 1000)
+                                  timeout=max(0, deadline - monotonic()))
             if stream.stopped.is_set():
                 return stream.envelope('cancelled', cursor)
             if cursor == len(stream.frames):
@@ -176,21 +225,41 @@ class SearchStreams:
             sources = stream.sources
         # Never replay a previous publication after a rebuild or checkout retirement.
         if frame['stage'] != 'error':
-            with self._access(scope, stream.owner) as (store, project):
-                check_sources(store, project, scope.snapshot, sources)
-                if stream.stopped.is_set():
-                    return stream.envelope('cancelled', cursor)
+            try:
+                until = min(deadline, monotonic() + 0.1)
+                if sources:
+                    root = self._probe(scope, stream.owner, True, until)
+                    check_stamps(root, sources)
+                self._probe(scope, stream.owner, False, until, renew=cursor < count)
+            except _Busy:
+                return stream.envelope('waiting', cursor, retryAfterMs=250)
+            if stream.stopped.is_set():
+                return stream.envelope('cancelled', cursor)
         return frame
 
     def _step(self, stream, cursor):
         """Validate prior evidence and detach one frame while its host snapshot is pinned."""
         snapshot = stream.scope.snapshot
         with self._access(stream.scope, stream.owner) as (store, project):
-            check_sources(store, project, snapshot, stream.sources)
+            store.assert_snapshot(project, snapshot)
+            if stream.stopped.is_set():
+                # An unsuccessful lease must not keep an abandoned checkout alive.
+                raise StoreError('Search cancelled.', 410)
+            prior = stream.sources
+            if stream.iterator is None:
+                body = stream.request
+                if not prior and body.kind in ('position', 'impact'):
+                    prior = capture_anchor(store.source_scope(project, snapshot), body)
+                stream.iterator = _reader(stream.scope, store, project, body, stream.stopped)
+                stream.request = None
+            if prior:
+                check_stamps(store.source_scope(project, snapshot), prior)
             event = next(stream.iterator)
             store.assert_snapshot(project, snapshot)
             sources = capture_sources(store, project, snapshot, event)
-            check_sources(store, project, snapshot, stream.sources)
+            if prior:
+                check_stamps(store.source_scope(project, snapshot), prior)
+                sources.update(prior)
         frame = stream.envelope(cursor=cursor, **event)
         if cursor >= MAX_FRAMES and not frame['done']:
             raise StoreError('Too many search frames.', 500)
@@ -204,7 +273,7 @@ class SearchStreams:
             if stream.stopped.is_set():
                 return
             cursor = len(stream.frames) + 1
-            sources = {}
+            sources = stream.sources
             try:
                 frame, sources = self._step(stream, cursor)
             except (StoreError, CheckoutMapError) as error:
@@ -213,9 +282,10 @@ class SearchStreams:
                 frame = stream.envelope('error', cursor, status=500, code='search_failed')
             with self.changed:
                 if not stream.stopped.is_set():
-                    stream.sources = sources | stream.sources
+                    stream.sources = sources
                     stream.frames.append(frame)
                     if frame['done']:
+                        stream.request = None
                         stream.iterator = None
                 stream.running = False
                 self.changed.notify_all()

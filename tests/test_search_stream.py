@@ -201,3 +201,42 @@ def test_internal_errors_are_terminal_and_private(streams, monkeypatch):
     final = streams.read(SCOPE, key, 1, 1000)
     assert final['stage'] == 'error' and final['done'] and final['status'] == 500
     assert 'sensitive-path' not in json.dumps(final)
+
+
+def test_busy_publication_yields_heartbeat_on_start_and_replay(streams, steps):
+    """A graph read under the store lock must not monopolize start or publish an unchecked replay."""
+    def start_and_read():
+        """Simulate the first POST from another thread while the store is unavailable."""
+        key = streams.start(SCOPE, Start(**START))
+        return streams.read(SCOPE, key, 0, 20)
+
+    with ThreadPoolExecutor(1) as pool:
+        with streams.store.lock:
+            first = pool.submit(start_and_read).result(timeout=1)
+            assert first['stage'] == 'waiting' and first['cursor'] == 0 and not steps
+        key = first['streamId']
+        page = streams.read(SCOPE, key, 0, 1000)
+        assert page['stage'] == 'preview'
+        with streams.store.lock:
+            waiting = pool.submit(streams.read, SCOPE, key, 0, 20).result(timeout=1)
+            assert waiting == first
+        assert streams.read(SCOPE, key, 0, 1000) == page
+        assert steps == ['first']
+
+
+@pytest.mark.parametrize('action', ['cancel', 'rebuild'])
+def test_deferred_start_rechecks_before_search(streams, steps, action):
+    """Dropping the pin or cancelling a queued search prevents any graph traversal."""
+    with ThreadPoolExecutor(1) as pool:
+        with streams.store.lock:
+            key = pool.submit(streams.start, SCOPE, Start(**START)).result(timeout=1)
+            assert streams.read(SCOPE, key, 0, 20)['stage'] == 'waiting'
+            if action == 'cancel':
+                assert streams.cancel(SCOPE, key)['stage'] == 'cancelled'
+            else:
+                streams.store.projects[PROJECT].pop('_graph')
+    if action == 'rebuild':
+        page = streams.read(SCOPE, key, 0, 1000)
+        assert page['stage'] == 'error' and page['status'] == 409
+    streams.close()
+    assert not steps

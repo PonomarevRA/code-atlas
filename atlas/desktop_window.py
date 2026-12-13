@@ -155,7 +155,7 @@ def show_window(webview, url: str, data_dir: Path, *, on_shutdown=None, automati
         from .desktop_automation_host import bind_window
 
         handler = bind_window(window, url)
-        automation.attach(handler)
+        automation.attach(handler, loaded=window.events.loaded)
     try:
         webview.start(
             gui=renderer, menu=menu, private_mode=False,

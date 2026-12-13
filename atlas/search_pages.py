@@ -81,6 +81,6 @@ class SearchPages:
     def clear(self):
         """Drop all pages during exclusive map maintenance."""
         self.compact_index = None
-        self.interactive.entry = None
+        self.interactive.clear()
         self.pages.clear()
         self.size = 0

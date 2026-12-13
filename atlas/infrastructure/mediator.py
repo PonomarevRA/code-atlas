@@ -66,7 +66,15 @@ def _request_type(expression, resolver, at):
 
 
 def mediator_edges(root, graph):
-    """Match typed Send requests to IRequestHandler.Handle declarations, with call-site evidence and budgets."""
+    """
+    Match typed MediatR Send calls to candidate IRequestHandler.Handle declarations.
+
+    Args:
+        root: Checkout root for the bounded C# source model.
+        graph: Read-only graph with raw IDs for methods and handler types.
+    Returns:
+        Ordered candidate edges with call-site evidence and model coverage.
+    """
     model = SourceModel(root, graph)
     handlers = defaultdict(list)
     for method in model.methods:
@@ -84,25 +92,29 @@ def mediator_edges(root, graph):
     for method in model.methods:
         if not method['id'] or method['constructor']:
             continue
-        resolver = _ReceiverResolver(model, method)
+        source = model.files[method['owner']['file']]
+        # Both spellings are required by the exact AST checks below.
+        if b'using MediatR;' not in source or b'Send' not in source:
+            continue
+        resolver = None
         for call in _owned_calls(method):
-            if call.type != 'invocation_expression':
-                continue
             function = call.child_by_field_name('function')
             if function is None or function.type != 'member_access_expression':
                 continue
-            if text(function.child_by_field_name('name'), resolver.source) != 'Send':
+            if text(function.child_by_field_name('name'), source) != 'Send':
                 continue
             receiver_node = function.child_by_field_name('expression')
-            receiver_name = text(receiver_node, resolver.source).removeprefix('this.')
+            receiver_name = text(receiver_node, source).removeprefix('this.')
             declared = method['owner']['fields'].get(receiver_name, '')
             for parameter in method['parameters']:
                 if parameter['name'] == receiver_name:
                     declared = parameter['type']
+            if declared.rsplit('.', 1)[-1] not in {'IMediator', 'ISender'}:
+                continue
+            if resolver is None:
+                resolver = _ReceiverResolver(model, method)
             receiver = resolver.infer(receiver_node, call)
             if receiver and model.definition(receiver) and not receiver.startswith('MediatR.'):
-                continue
-            if declared.rsplit('.', 1)[-1] not in {'IMediator', 'ISender'} or 'using MediatR;' not in resolver.source.decode('utf-8'):
                 continue
             args = call.child_by_field_name('arguments')
             if args is None or not args.named_children:

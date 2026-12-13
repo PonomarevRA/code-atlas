@@ -5,10 +5,13 @@ import hashlib
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 import stat
 
 
 MAX_SOURCE_BYTES = 1024 * 1024
+# Разрешены табуляция, LF, FF и CR. Остальные управляющие байты C0 считаем бинарными.
+_BINARY_CONTROL = re.compile(rb"[\x00-\x08\x0b\x0e-\x1f]")
 
 
 class SourceError(RuntimeError):
@@ -97,7 +100,7 @@ def read_node_source(project_path: Path, node: dict, snapshot_id: str, *, includ
     root, relative = _source_path(project_path, node)
     content = _read_regular_file(root, relative)
     source_read_at = datetime.now(timezone.utc).isoformat()
-    if any(byte < 32 and byte not in {9, 10, 12, 13} for byte in content):
+    if _BINARY_CONTROL.search(content):
         raise SourceError("Бинарные файлы не поддерживаются просмотрщиком исходников.", 415)
     try:
         text = content.decode("utf-8-sig")

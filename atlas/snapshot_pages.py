@@ -97,8 +97,12 @@ def validate(manifest: dict):
         raise ValueError('Snapshot pages exceed expanded budget')
 
 
-def read_pages(root: Path, manifest: dict) -> dict:
-    """Restore a validated manifest one page at a time, checking lengths and record counts."""
+def read_pages(root: Path, manifest: dict, *, project_page=None) -> dict:
+    """Verify every page before passing its rows to an optional internal projection.
+
+    The projection can discard cold fields, never pages. Canonical readers keep
+    the original order, full rows and independently validated header.
+    """
     fragments = []
     length = 0
     for ref in manifest['parts']:
@@ -122,6 +126,8 @@ def read_pages(root: Path, manifest: dict) -> dict:
             if (not isinstance(batch, list) or len(batch) != page['count']
                     or any(not isinstance(row, dict) for row in batch)):
                 raise ValueError('Invalid snapshot page contents')
+            if project_page is not None:
+                project_page(manifest, header, key, batch)
             rows.extend(batch)
         result[key] = rows
     return result

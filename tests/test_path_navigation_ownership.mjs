@@ -84,11 +84,49 @@ for (const pendingPath of [false, true]) {
   assert.equal(ready, 0, 'late catalogue must not reopen node readers');
   assert.equal(state.pathOnGraph, pendingPath ? null : path);
 }
+// A restored large overview must leave both graph-backed entrypoint passes to an explicit action.
+for (const trigger of ['catalog', 'toggle']) {
+  const requests = [], response = deferred();
+  const state = { project: { id: 'large' }, progressiveMap: {}, nodes: new Map(),
+    graph: { metadata: { snapshotId: 'snapshot', nodeCount: 938074 }, nodes: [] },
+    ingress: { revision: 0, status: 'idle' } };
+  const toggle = document.getElementById('show-ingress');
+  toggle.checked = true;
+  let card, draws = 0;
+  const controller = createIngressController({ state, filteredNodes: () => [], draw: () => draws++,
+    view: { startOverview: true, renderIngress: (_entries, _select, options) => { card = options; } },
+    request: url => { requests.push(url); return response.promise; } });
+  if (trigger === 'catalog') void controller.load({ automatic: true });
+  controller.render();
+  controller.render();
+  assert.equal(card.status, 'deferred');
+  assert.equal(requests.length, 0, 'neither mount nor redraw may hydrate a large map');
+  if (trigger === 'catalog') {
+    card.openCatalog();
+  } else {
+    toggle.checked = false;
+    toggle.listeners.change();
+    assert.equal(requests.length, 0);
+    toggle.checked = true;
+    toggle.listeners.change();
+  }
+  assert.equal(requests.length, 1, trigger);
+  const loading = controller.load();
+  assert.equal(requests.length, 1, 'repeated requests share the explicit scan');
+  const before = draws;
+  state.pathOnGraph = { rootNodeId: 'handler' };
+  response.resolve({ snapshotId: 'snapshot', entries: [] });
+  await loading;
+  assert.equal(state.ingress.status, 'ready');
+  assert.equal(draws, before, 'a late explicit scan must preserve a new path');
+  assert.equal(state.pathOnGraph.rootNodeId, 'handler');
+}
 // A progressive map loads captured entries then infrastructure once. Late work
 // must preserve a deliberate camera, focused card, selection, and either path state.
 for (const interaction of ['idle','canvas-focus','pan','focus','selection','block','pending-path','path']) {
   const responses=[deferred(),deferred()], requests=[];
-  const state={project:{id:'calc'},graph:{metadata:{snapshotId:'one',entrypointDiscovery:{}},nodes:[]},nodes:new Map(),
+  const nodeCount = interaction === 'idle' ? 14370 : 23743;
+  const state={project:{id:'calc'},graph:{metadata:{snapshotId:'one',nodeCount,entrypointDiscovery:{}},nodes:[]},nodes:new Map(),
     progressiveMap:{},ingress:{revision:0,status:'idle'},answerRevision:0};
   let draws=0, fits=0;
   const view={camera:{x:1,y:2,scale:1},ingressPositions:[{}],fit:()=>fits++,
@@ -99,7 +137,7 @@ for (const interaction of ['idle','canvas-focus','pan','focus','selection','bloc
     draw:()=>draws++,request:(url,options,budget)=>{
       if (!url.includes('capturedOnly')) assert.equal(budget.timeoutMs,120000);
       requests.push(url);return responses[requests.length-1].promise;}});
-  const loading=controller.load();assert.equal(controller.load(),loading);
+  const loading=controller.load({ automatic: true });assert.equal(controller.load(),loading);
   await Promise.resolve();
   if(interaction==='pan')view.camera.x=99;
   if(interaction==='selection')state.selected='handler';

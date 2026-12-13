@@ -308,7 +308,7 @@ def _json_size(value: object) -> int:
     return len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
 
 
-def read_snapshot(path: Path, *, projection=None) -> dict:
+def read_snapshot(path: Path, *, projection=None, project_page=None) -> dict:
     """
     Restore exact graph facts from a manifest, or read an unchanged legacy graph.
 
@@ -321,7 +321,9 @@ def read_snapshot(path: Path, *, projection=None) -> dict:
     if manifest is None:
         return value
     if manifest['version'] == snapshot_pages.VERSION:
-        return snapshot_pages.read_pages(object_root(path), manifest)
+        if projection is not None:
+            project_page = projection.project_page
+        return snapshot_pages.read_pages(object_root(path), manifest, project_page=project_page)
     references = list(_references(manifest))
     if sum(reference.get('bytes', MAX_EXPANDED_BYTES + 1) for reference in references) > MAX_EXPANDED_BYTES:
         raise ValueError('Snapshot expanded object budget exceeded')

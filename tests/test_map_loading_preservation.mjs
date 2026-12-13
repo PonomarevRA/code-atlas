@@ -9,6 +9,12 @@ import {beginPathNavigation} from '../web/path-navigation.js';
 const source = await readFile(process.env.ATLAS_APP_SOURCE || new URL('../web/app.js', import.meta.url), 'utf8');
 // app.js boots the browser immediately. Extract its owning function block,
 // rather than replacing the implementation with a second test-only loader.
+const apiCode = source.slice(source.indexOf('async function api('), source.indexOf('function status('));
+const getBudget = new Function('requestJson', apiCode + '\nreturn api;')((_url, _options, budget) => budget.timeoutMs);
+const scope = { projectId: 'p', snapshotId: 's', algorithm: 'graphistry' };
+assert.equal(await getBudget(mapPartPath(scope, 'map-overview')), 120000);
+assert.equal(await getBudget(mapPartPath(scope, 'map-group')), 30000);
+assert.equal(await getBudget('/projects/p/graph?algorithm=graphistry'), 120000);
 const mapCode = source.slice(source.indexOf('function commitProjectContext('), source.indexOf('/** Строит checklist'));
 const drawCode = source.slice(source.indexOf('function draw('),source.indexOf('/** Переходит по архитектуре'));
 assert.match(drawCode, /const progressive = system \? null : state\.progressiveMap;/,
@@ -68,7 +74,11 @@ function harness({empty = false, ingress = null} = {}) {
     clearFilters: () => effect('filters.clear'), clearComparison: () => effect('comparison.clear'),
     Option: class {constructor(label, value) {this.label = label; this.value = value;}},
     el: (tag, text) => ({tag, text}), localStorage: {setItem: () => effect('persist')},
-    loadIngress: () => {effect('ingress.load');return ingress?.promise;}, populateFilter: () => {}, renderCodeProjects: () => effect('projects.render'),
+    loadIngress: options => {
+      assert.equal(options?.automatic, true, 'mount must respect the automatic scan budget');
+      effect('ingress.load');
+      return ingress?.promise;
+    }, populateFilter: () => {}, renderCodeProjects: () => effect('projects.render'),
     status: (message, error) => messages.push({message, error}), draw: () => effect('draw'),
     controls: () => effects.push(state.loading ? 'controls.empty-busy' : 'controls.interactive'),
     isSystemMode: mode => mode === 'system',

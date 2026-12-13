@@ -18,6 +18,7 @@ function svg(tag, attributes, text) {
 /** Keep discovery states explicit without implying that an incomplete index is exhaustive. */
 function entryContext(entries, status, pending, counts) {
   if (status === 'loading' || status === 'idle') return 'Ищем API, сообщения и инструменты…';
+  if (status === 'deferred') return 'Большая карта. Откройте каталог, чтобы найти точки входа.';
   if (status === 'error') return 'Индекс пока недоступен. Откройте каталог, чтобы повторить поиск.';
   if (!entries.length) return 'Входы не обнаружены этим анализом. Проекты и папки доступны справа или ниже.';
   const kinds = [];
@@ -39,6 +40,7 @@ export function renderStartMapIngress(view, { entries = [], status = 'idle', pen
   }
   const loading = status === 'loading' || status === 'idle';
   const context = entryContext(entries, status, pending, counts);
+  const action = status === 'deferred' ? 'Найти входы →' : 'Выбрать вход →';
   const group = svg('g', { class: 'flow-card start-entry-card', 'data-entry-start': 'catalog',
     transform: `translate(${point.x},${point.y})`, role: 'button', tabindex: 0,
     'aria-label': `Каталог точек входа. ${context}. Открыть каталог.` });
@@ -47,7 +49,7 @@ export function renderStartMapIngress(view, { entries = [], status = 'idle', pen
   appendFlowCard(group, { ...style, width, height, title: 'Начните с точки входа',
     palette: { fill: '#e8eef4' }, color: point.color, showSemantics: false, showCounts: false,
     inPort: false, context, contextLines: 4, contextLineHeight: 17 * scale,
-    titleY: 18 * scale, note: loading ? 'Открыть каталог · поиск идёт →' : 'Выбрать вход →',
+    titleY: 18 * scale, note: loading ? 'Открыть каталог · поиск идёт →' : action,
     noteY: height - 14 * scale, noteFontSize: 12 * scale });
   group.append(svg('title', {}, 'Каталог всего репозитория. Пунктир показывает только найденную принадлежность входов видимым проектам, а не порядок выполнения.'));
   group.addEventListener('click', openCatalog);

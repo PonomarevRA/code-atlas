@@ -299,6 +299,7 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     register_graph_analysis_routes(
         app, store,
         entrypoints_builder=lambda *args: build_entrypoints(*args),
+        entrypoints_reads_shared_graph=True,
         federation_builder=lambda *args: build_federated_architecture(*args),
         federation_revision=lambda: id(build_federated_architecture),
         architecture_reads_shared_graph=True,

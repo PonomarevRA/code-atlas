@@ -133,3 +133,89 @@ def test_edit_while_materializing_frame(checkout, monkeypatch, kind, page_number
     monkeypatch.setattr(search_stream, 'capture_sources', edit_then_capture)
     frame = client.post(url, json=body).json()
     assert frame['stage'] == 'error' and frame['status'] == 409 and 'result' not in frame
+
+
+def test_busy_checkout_rejects_reused_session_id(checkout):
+    """A delayed first page cannot bind to a different checkout with the same session ID."""
+    client, url, snapshot, _, streams = checkout
+    manager = streams.sessions
+    body = dict(start('execution', snapshot), waitMs=20)
+    with ThreadPoolExecutor(1) as pool:
+        with manager.lock:
+            first = pool.submit(client.post, url, json=body).result(timeout=1).json()
+            assert first['stage'] == 'waiting' and first['cursor'] == 0
+            entry = manager.entries[first['checkoutSessionId']]
+            original = entry.store
+            entry.store = streams.store
+        try:
+            read = dict(action='next', streamId=first['streamId'], snapshotId=snapshot,
+                        cursor=0, waitMs=1000)
+            frame = client.post(url, json=read).json()
+            assert frame['stage'] == 'error' and frame['status'] == 410
+            assert 'result' not in frame and entry.leases == 0
+        finally:
+            with manager.lock:
+                entry.store = original
+
+
+def test_replay_checks_session_after_source_stats(checkout, monkeypatch):
+    """Retirement while file stamps are being verified invalidates even a cached page."""
+    from atlas import search_stream
+    client, url, snapshot, _, streams = checkout
+    page = client.post(url, json=start('execution', snapshot)).json()
+    assert page['stage'] == 'preview'
+    original = search_stream.check_stamps
+
+    def retire_after_check(*args):
+        """Close the old session between file validation and returning the page."""
+        original(*args)
+        streams.sessions.finish(page['checkoutSessionId'])
+
+    monkeypatch.setattr(search_stream, 'check_stamps', retire_after_check)
+    read = dict(action='next', streamId=page['streamId'], snapshotId=snapshot, cursor=0)
+    assert client.post(url, json=read).status_code == 410
+
+
+def test_private_replay_renews_only_verified_reads(checkout, private_api):
+    """Busy heartbeats do not prolong the lifetime of an idle checkout."""
+    client, url, snapshot, _, streams = checkout
+    _, manager, clocks, _, _, sid, _ = private_api
+    page = client.post(url, json=start('execution', snapshot)).json()
+    assert page['stage'] == 'preview'
+    read = dict(action='next', streamId=page['streamId'], snapshotId=snapshot, cursor=0, waitMs=20)
+    entry = manager.entries[sid]
+    initial = entry.deadline
+    clocks.advance(10)
+    with ThreadPoolExecutor(1) as pool, entry.store.lock:
+        waiting = pool.submit(client.post, url, json=read).result(timeout=1).json()
+        assert waiting['stage'] == 'waiting' and waiting['cursor'] == 0
+        assert entry.deadline == initial and entry.leases == 0
+    assert client.post(url, json=read).json() == page
+    assert entry.deadline == initial + 10 and entry.leases == 0
+
+
+def test_cancel_before_locked_read_does_not_renew_checkout(checkout, private_api, monkeypatch):
+    """Cancellation before a deferred snapshot check completes never counts as useful work."""
+    from threading import Event
+    client, url, snapshot, _, streams = checkout
+    _, manager, clocks, _, _, sid, _ = private_api
+    entry = manager.entries[sid]
+    initial = entry.deadline
+    clocks.advance(10)
+    entered = Event()
+    original = entry.store.assert_snapshot
+
+    def mark_worker(*args):
+        """Signal when the worker holds its lease but cannot yet validate the revision."""
+        entered.set()
+        original(*args)
+
+    monkeypatch.setattr(entry.store, 'assert_snapshot', mark_worker)
+    with ThreadPoolExecutor(1) as pool, entry.store.lock:
+        body = dict(start('execution', snapshot), waitMs=20)
+        first = pool.submit(client.post, url, json=body).result(timeout=1).json()
+        assert first['stage'] == 'waiting' and entered.wait(1)
+        cancel = dict(action='cancel', streamId=first['streamId'], snapshotId=snapshot)
+        assert client.post(url, json=cancel).json()['stage'] == 'cancelled'
+    streams.close()
+    assert entry.deadline == initial and entry.leases == 0

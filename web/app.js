@@ -792,8 +792,9 @@ observeSummaryViewport(view, () => {
 /** Отправляет только same-origin API-запросы и преобразует ошибки в понятный текст. */
 async function api(path, body, {signal} = {}) {
   const options = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
-  // A first grouping may exceed the normal read deadline; it still has a finite wait.
-  const timeoutMs = path.includes('/graph?') ? 120000 : 30000;
+  // A missing preview rebuilds its SQLite index before serving the first overview.
+  const buildsMap = path.includes('/graph?') || path.includes('/map-overview?');
+  const timeoutMs = buildsMap ? 120000 : 30000;
   return requestJson(`/api${path}`, {...options, signal}, {timeoutMs});
 }
 /** Обновляет доступное для скринридера состояние операции. */
@@ -972,7 +973,7 @@ function commitMapLoad(request, graph, preserveFilters) {
     if (!request.progressive) {
       healthRefresh.watch({ projectId: request.project.id, snapshotId: graph.metadata?.snapshotId });
     }
-    void loadIngress();
+    void loadIngress({ automatic: true });
     for (const field of ['kind', 'relation']) {
       const previous = $(field).value;
       $(field).replaceChildren(new Option(field === 'kind' ? 'Все типы' : 'Все связи', ''));

@@ -4,7 +4,7 @@ import base64
 from binascii import Error as Base64Error
 import json
 import re
-from threading import Lock
+from threading import Condition, Lock
 from typing import Literal
 from uuid import uuid4
 
@@ -12,6 +12,8 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 MAX_PNG_BYTES = 4 * 1024 * 1024
+# Keep the first inspect within its 30 s HTTP timeout even after a 22 s native call.
+_STARTUP_WAIT_SECONDS = 5
 ACTIONS = Literal["open_project", "open_node", "open_history", "filter_history",
                   "close_history", "return_to_map"]
 
@@ -38,20 +40,50 @@ class DesktopAutomation:
     """Bind commands to the active window and serialize calls without a work queue."""
 
     def __init__(self):
+        """Allow the HTTP worker to arrive before the first window is created."""
         self.binding = None
-        self.lifecycle = Lock()
+        self.starting = True
+        self.lifecycle = Condition()
         self.operation = Lock()
 
-    def attach(self, handler):
-        """Create a new identity for each window lifetime."""
+    def attach(self, handler, *, loaded=None):
+        """
+        Bind a window and release inspections when its first document loads.
+
+        Args:
+            handler: Native adapter for this window lifetime.
+            loaded: Optional pywebview event subscribed before the GUI starts.
+                An adapter without a load event is ready immediately.
+        """
+        binding = (uuid4().hex, handler)
+
+        def mark_loaded():
+            """Ignore callbacks from retired documents, even if the adapter is reused."""
+            with self.lifecycle:
+                if self.binding is binding:
+                    self.starting = False
+                    self.lifecycle.notify_all()
+
         with self.lifecycle:
-            self.binding = (uuid4().hex, handler)
+            self.binding = binding
+            self.starting = loaded is not None
+            if loaded is None:
+                self.lifecycle.notify_all()
+            else:
+                loaded += mark_loaded
 
     def detach(self, handler):
-        """Retire only the handler being closed."""
+        """
+        Wake pending inspections when the active window closes.
+
+        Args:
+            handler: Adapter being retired, ignored if another one is active.
+        """
         with self.lifecycle:
             if self.binding and self.binding[1] is handler:
                 self.binding = None
+                self.starting = False
+                self.lifecycle.notify_all()
 
     def call(self, operation, scope):
         """Reject stale identities and scopes before invoking a native adapter."""
@@ -62,15 +94,31 @@ class DesktopAutomation:
         finally:
             self.operation.release()
 
+    def _require_window(self, operation, scope):
+        """
+        Wait only for initial discovery, releasing the lifecycle lock during startup.
+
+        Args:
+            operation: Only inspect may wait for a newly created window.
+            scope: Any supplied window ID must resolve immediately.
+        Returns:
+            The active window ID and handler for the caller's lifetime checks.
+        Raises:
+            HTTPException: The window ID is stale or no window is ready within the allowed wait.
+        """
+        with self.lifecycle:
+            if self.binding and scope.windowId is not None and scope.windowId != self.binding[0]:
+                raise HTTPException(409, "desktop_window_changed")
+            if self.starting and operation == "inspect" and scope.windowId is None:
+                self.lifecycle.wait_for(lambda: not self.starting, timeout=_STARTUP_WAIT_SECONDS)
+            if self.starting or self.binding is None:
+                raise HTTPException(503, "desktop_window_unavailable")
+            return self.binding
+
     def _call_bound(self, operation, scope):
         """Fence native results against window closure and bound response size."""
-        with self.lifecycle:
-            binding = self.binding
-        if binding is None:
-            raise HTTPException(503, "desktop_window_unavailable")
+        binding = self._require_window(operation, scope)
         window_id, handler = binding
-        if scope.windowId is not None and scope.windowId != window_id:
-            raise HTTPException(409, "desktop_window_changed")
 
         def invoke(name, payload):
             try:

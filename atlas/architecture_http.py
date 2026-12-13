@@ -8,25 +8,21 @@ import re
 from .infrastructure.syntax import literal, parse, text
 
 
-def _known_call(syntax, callee: str) -> bool:
+def _known_call(language: str, callee: str) -> bool:
     """
     Match known call spellings in the parsed language, without treating comments as imports.
 
     Args:
-        syntax: Already parsed bounded source inventory, including actual import AST nodes.
+        language: Source language after checking required C# imports once per file.
         callee: Call expression spelling; receiver types are not runtime-resolved.
     Returns:
         A syntactic candidate classification, never proof of runtime dispatch.
     """
-    if syntax.language == 'python':
+    if language == 'python':
         return bool(re.fullmatch(r'(requests|httpx)\.(get|post|put|delete|patch|head|options)', callee))
-    if syntax.language in {'javascript', 'typescript'}:
+    if language in {'javascript', 'typescript'}:
         return callee in {'fetch', 'window.fetch', 'globalThis.fetch'}
-    if syntax.language != 'csharp':
-        return False
-    imported = any(node.type == 'using_directive' and 'System.Net.Http' in text(node, syntax.content)
-                   for node in syntax.nodes)
-    if not imported:
+    if language != 'csharp':
         return False
     return bool(re.fullmatch(r'(?:httpClient|_httpClient|client)\.(?:GetAsync|PostAsync|PutAsync|DeleteAsync|PatchAsync|GetStringAsync)', callee))
 
@@ -47,10 +43,15 @@ def http_facts(source: dict, *, syntax=None) -> list[dict]:
     syntax = syntax if syntax is not None else parse(source)
     if syntax is None:
         return []
+    if syntax.language == 'csharp':
+        imported = any(node.type == 'using_directive' and 'System.Net.Http' in text(node, syntax.content)
+                       for node in syntax.nodes)
+        if not imported:
+            return []
     result = []
     for node, callee, values in syntax.calls():
         # A candidate still needs an actual call AST node and an ordinary literal destination.
-        if not _known_call(syntax, callee) or not values:
+        if not _known_call(syntax.language, callee) or not values:
             continue
         value = literal(values[0])
         if not value:
