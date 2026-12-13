@@ -37,7 +37,8 @@ def member_parts(term):
     if '.' not in term or '/' in term or ':' in term:
         return term, None
     owner, _, member = term.rpartition('.')
-    if member in {'cs','js','ts','jsx','tsx','py','mjs','c','cpp','h','go','java','rs','sh','html','css','md'} or _CONFIG.search(term):
+    extensions = ('cs', 'js', 'ts', 'jsx', 'tsx', 'py', 'mjs', 'c', 'cpp', 'h', 'go', 'java', 'rs', 'sh', 'html', 'css', 'md')
+    if member in extensions or _CONFIG.search(term):
         return term, None
     return member, owner.rsplit('.', 1)[-1]
 
@@ -59,7 +60,7 @@ def plan(question):
     for match in _WORDS.finditer(question):
         raw = match.group()
         word = raw.casefold()
-        quoted = match.start() and question[match.start()-1] == chr(96)
+        quoted = match.start() > 0 and question[match.start() - 1] == chr(96)
         if not quoted and (word in _STOP or len(word) < 2 or word.isdecimal()):
             continue
         if not quoted and not word.isascii():

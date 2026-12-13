@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .analysis_diagnostics import diagnostic_summary
 from .mcp_response_budget import bound_list_response
+from .project_scopes import _captured_project
 from .store import StoreError
 from .task_terms import lexical_score, locate_only, member_parts, path_classifier, plan
 
@@ -46,6 +47,7 @@ class _Page:
     """Bound intermediate matches per category, with exact ordering for ties."""
 
     def __init__(self, limit):
+        """Limit is per group, independent of graph size."""
         self.limit = limit
         self.rows = []
         self.total = 0
@@ -53,7 +55,7 @@ class _Page:
     def add(self, rank, node, reason, link=None):
         """Keep the original position as a final tie-breaker, including for duplicate raw IDs."""
         for index, row in enumerate(self.rows):
-            if row[3]['id'] == node['id']:
+            if row[3]['id'] == node['id'] and (node['id'] is not None or _path(row[3]) == _path(node)):
                 if row[0] <= rank:
                     return
                 self.rows.pop(index)
@@ -106,6 +108,26 @@ def _links(graph, anchors, incoming, maximum):
     return candidates, overflow
 
 
+def _manifests(roots, page):
+    """Include the captured build marker even when the file has no searchable graph node."""
+    seen = {_path(row[3]) for row in page.rows}
+    for _, _, _, node, _, _ in roots:
+        source = PurePosixPath(_path(node))
+        facts = _captured_project(node, source)
+        if not facts:
+            continue
+        if facts['kind'] == 'logical-area':
+            build = node['codeProjectFacts'].get('buildProject')
+            facts = _captured_project({'codeProjectFacts': build}, source)
+        if not facts or facts['kind'] != 'build-project':
+            continue
+        path = facts['manifest']
+        if path not in seen and _path({'file': path}):
+            seen.add(path)
+            page.add((3, path), dict(id=None, kind='file', file=path, label=PurePosixPath(path).name),
+                     'build-manifest')
+
+
 def _expand(graph, pages, classify, incoming):
     """Prefer graph-linked tests/configs and mark adjacent configuration as a hypothesis."""
     roots = pages['matches'].rows
@@ -129,6 +151,7 @@ def _expand(graph, pages, classify, incoming):
             pages[group].add((0, *rank), node, 'edge', edge)
         elif group == 'configs' and PurePosixPath(path).parent in parents:
             pages[group].add((2,), node, 'same-directory')
+    _manifests(roots, pages['configs'])
     return overflow
 
 
@@ -163,7 +186,7 @@ def _bounded(result):
 def _locate(store, project_id, snapshot_id, terms, shortened, limit):
     """Rank a compact name page without opening the whole graph to expand neighboring nodes."""
     member, _ = member_parts(terms[0])
-    page = store.search_project_nodes(project_id, snapshot_id, member, max(32, limit), [], True)
+    page = store.search_project_nodes(project_id, snapshot_id, member, limit=32, compact=True)
     classify = path_classifier()
     candidates = []
     best = 0

@@ -30,6 +30,8 @@ from .git_compare import compare_graph
 from .grouping_providers import DEFAULT_ALGORITHM, list_grouping_algorithms
 from .store import ProjectStore, StoreError
 from .task_search import TaskQuery, search_task
+from .search_stream import SearchStreams
+from .search_stream_api import register_stream_routes
 from .remote_repositories import RemoteRepositories
 from .runtime_paths import managed_repositories_dir, default_data_dir, resource_root
 from .source_viewer import read_node_source
@@ -180,6 +182,8 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     http_state = HTTPState((data_maps.request_stop, remote_repositories.request_stop,
                             references.request_stop, research.request_stop))
 
+    streams = SearchStreams(store, checkout_maps)
+
     @asynccontextmanager
     async def lifespan(app):
         """Запускает первичный индекс справочников; завершение ждёт локальные workers."""
@@ -195,7 +199,7 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
             http_state.request_stop()
             release_updates.close()
             failure = None
-            shutdown_services = (("artifact readers", artifacts), ("temporary checkout maps", checkout_maps), ("map cleanup", cleanup), ("temporary analysis contexts", analysis_contexts), ("temporary browser sessions", browser_sessions), ("optional semantic engines", engine_enrichment), ("agent activity", activity), ("health refresh", health_refresh), ("research workflows", research), ("remote repositories", remote_repositories),
+            shutdown_services = (("search streams", streams), ("artifact readers", artifacts), ("temporary checkout maps", checkout_maps), ("map cleanup", cleanup), ("temporary analysis contexts", analysis_contexts), ("temporary browser sessions", browser_sessions), ("optional semantic engines", engine_enrichment), ("agent activity", activity), ("health refresh", health_refresh), ("research workflows", research), ("remote repositories", remote_repositories),
                                   ("document search", document_search), ("documents", documents), ("project store", store), ("semantic index", semantic), ("data maps", data_maps),
                                   ("language references", references), ("library documentation", libraries), ("technical logs", technical_logs))
             if module_generations is not None:
@@ -224,6 +228,7 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     app.state.analysis_contexts = analysis_contexts
     app.state.checkout_maps = checkout_maps
     register_checkout_routes(app, checkout_maps)
+    register_stream_routes(app, streams)
     register_artifact_routes(app, artifacts)
     from .integration_shadow_api import register_integration_shadow_routes
     register_integration_shadow_routes(app, store, checkout_maps)

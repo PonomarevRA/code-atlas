@@ -28,6 +28,7 @@ from .code_health_mcp import register_health_tools
 from .mcp_response_budget import bound_list_response, compact_description
 from .checkout_compact import compact_checkout_search, first_page_limit
 from .mcp_transport import LoopbackTransport
+from .search_stream_mcp import register_search_stream_tool
 from .code_health_record_mcp import register_health_record_tool
 from .test_dataset_mcp import register_test_data_tools
 from .html_mcp import register_html_tools
@@ -73,6 +74,9 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
         "При state=capacity карта ещё не создана. Следуйте nextCalls с тем же ownerKey и retryAfterMs. "
         "Вытеснение требует разрешения удалить одну простаивающую временную карту. "
         "Для первого знакомства с готовой временной картой используйте get_checkout_brief. "
+        "Для долгого поиска используйте search_stream с action=start, затем next с cursor или cancel, если данных достаточно. "
+        "Для зависимостей используйте kind=position, для оценки влияния kind=impact с file и line, "
+        "для статического пути kind=execution с nodeId. Сверяйте предварительные данные с исходниками. "
         "Для вопроса о задаче используйте search_task с snapshotId, именем или маршрутом. "
         "Начинайте поиск search_checkout_nodes и search_nodes с compact=true (первые 5). "
         "При неоднозначности уточните запрос или limit. Сверьте raw-ID и исходники. "
@@ -102,6 +106,7 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
         return selected
 
     request = transport.request
+    register_search_stream_tool(server, request, selected_project, project_id, data_map_id)
     register_architecture_tools(server, request, selected_project)
     register_integration_shadow_tools(server, request, selected_project, project_id, data_map_id)
     register_semantic_engine_tools(server, request, selected_project, project_id)

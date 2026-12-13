@@ -51,7 +51,7 @@ def operation_context(scope, payload):
         fields["nodeId"] = unquote(node_match[1])
     query = fields.get("query") or fields.get("question")
     # Task questions can include private context beyond a short symbol name.
-    preview = None if path.rstrip('/').endswith('/search-task') else text(query, 512)
+    preview = None if path.rstrip('/').endswith(('/search-task', '/search-stream')) else text(query, 512)
     # A shortened raw ID could identify a different node; omit rather than alter references.
     node_id = fields["nodeId"]
     if not isinstance(node_id, str) or len(node_id) > 512 or any(ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF for char in node_id):

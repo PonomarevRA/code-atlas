@@ -115,3 +115,47 @@ def test_terms_and_file_hints():
         assert classify(path)[1] == 'matches'
     for path in ('src/SomeTest.java', 'src/a.test.js', 'Foo.Tests/Example.cs', 'test/test_orders.py'):
         assert classify(path)[1] == 'tests'
+
+
+def test_project_marker_has_no_invented_coordinates(tmp_path):
+    """Use only the declared snapshot manifest, once, without fabricating a raw ID or a line."""
+    from hashlib import sha256
+    state, project, path, graph = legacy_store(tmp_path)
+    manifest = 'app/package.json'
+    facts = dict(id='project-' + sha256(manifest.encode()).hexdigest()[:16], path='app',
+                 discoveryVersion='project-discovery-v1', kind='build-project', label='App',
+                 modId='js', ruleId='package', modFingerprint='a' * 64, sourceHash='b' * 64,
+                 sourceKind='snapshot-captured-source', manifest=manifest)
+    graph['nodes'] = [dict(id=str(n), kind='function', file='app/src/app.js', line=n,
+                           label='readConfig', codeProjectFacts=facts) for n in (1, 5)]
+    store.write_json(path, graph)
+    try:
+        page = search_task(state, project, 'first', 'readConfig')
+        assert page['configs'] == [dict(id=None, line=None, file=manifest, label='package.json',
+                                        kind='file', reason='build-manifest')]
+    finally:
+        state.close()
+
+
+def test_detail_question_prefers_one_symbol(task_map):
+    """Keep attributes for a named test compact and support explicit expansion of the same question."""
+    question = 'Какой атрибут xUnit у теста `SendTest`?'
+    compact = search_task(*task_map, 'first', question)
+    assert compact['mode'] == 'locate'
+    assert compact['tests'] == [dict(file='suite/MailerTests.cs', line=8)]
+    assert search_task(*task_map, 'first', question, mode='context')['mode'] == 'context'
+
+
+def test_response_budget_keeps_valid_anchors(tmp_path):
+    """Long optional neighbors can be dropped without silently truncating the raw anchor."""
+    state, project, path, graph = legacy_store(tmp_path)
+    graph['nodes'].append(dict(id='big', label='x' * 16000, file='other.py', line=4, kind='function'))
+    graph['edges'].append(dict(source='big', target='first', relation='calls'))
+    store.write_json(path, graph)
+    try:
+        page = search_task(state, project, 'first', 'First')
+        assert page['matches'][0]['id'] == 'first'
+        assert page['truncated'] and not page['related']
+        assert len(json.dumps(page, ensure_ascii=False).encode()) <= 16000
+    finally:
+        state.close()

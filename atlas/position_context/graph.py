@@ -158,9 +158,9 @@ def traverse(graph, nodes, anchor, body):
     return list(included.values()), found, sections, {'scanLimitReached': scans > 10000, 'missingEndpointEdges': missing}
 
 
-def bound(result):
-    """Fit whole records into 64000 bytes; mandatory identities are never sliced."""
-    while size(result) > 64000:
+def bound(result, *, max_bytes=64_000):
+    """Fit whole records within the transport budget, preserving mandatory identities."""
+    while size(result) > max_bytes:
         result['truncated'] = True
         evidence = result['sourceEvidence']
         if evidence.get('events'):
