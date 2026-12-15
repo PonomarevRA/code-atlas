@@ -18,8 +18,29 @@ from ..code_health_service import CodeHealthService
 from ..build_progress import progress_for
 from ..integrations.graphify.runtime import GraphifyRuntime
 from ..store import ProjectStore
+from ..mod_store import ModStore
 from .errors import CheckoutCapacity, CheckoutMapError
 from .models import CheckoutEntry, MARKER, MAX_SESSIONS, RECLAIM_IDLE_SECONDS, SCHEMA, TTL_SECONDS
+
+
+class _CheckoutLanguageMods(ModStore):
+    """Keep private catalogs isolated while respecting the host's bundled language choices."""
+
+    def __init__(self, store, host_root):
+        """Read only activation settings from the host. Never enumerate its custom packages."""
+        super().__init__(store.data_dir, usage=store.usage)
+        self._host_state = ModStore(host_root).state
+
+    def state(self):
+        """Apply opt-out, manual pins and auto-off to the three static source strategies."""
+        local = super().state()
+        host = self._host_state()
+        for identifier in ('language-erlang', 'language-lua', 'language-hcl'):
+            if identifier in host:
+                local[identifier] = host[identifier]
+            elif host.get('__autoAnalysisDisabled__'):
+                local[identifier] = False
+        return local
 
 
 class _CapturedRuntime(GraphifyRuntime):
@@ -147,6 +168,8 @@ class CheckoutMaps:
     def _new_store(self, path, runtime_python, *, overlay_base=False):
         """Create one private extraction/health owner with no canonical store dependency."""
         store = self.store_factory(path)
+        if isinstance(store, ProjectStore):
+            store.mods = _CheckoutLanguageMods(store, self.base)
         store.graphify_runtime = _CapturedRuntime(path, runtime_python)
         if overlay_base:
             from ..worktree_overlay_git import clean_stamp

@@ -5,7 +5,7 @@ from pathlib import Path
 MODULES = {
     '.py': 'python', '.java': 'java', '.js': 'javascript', '.mjs': 'javascript',
     '.cjs': 'javascript', '.jsx': 'javascript', '.ts': 'typescript', '.tsx': 'typescript',
-    '.go': 'go', '.cpp': 'cpp', '.cc': 'cpp', '.cxx': 'cpp', '.hpp': 'cpp',
+    '.go': 'go', '.c': 'c', '.cpp': 'cpp', '.cc': 'cpp', '.cxx': 'cpp', '.hpp': 'cpp',
     '.kt': 'kotlin', '.php': 'php', '.rs': 'rust', '.swift': 'swift',
 }
 

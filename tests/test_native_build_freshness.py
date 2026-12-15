@@ -35,6 +35,8 @@ def test_ordinary_release_build_refreshes_preserved_mtime_source(tmp_path, monke
         "CONF['code_cache'] = {}\n"
         "PYZ([('fixture', str(__import__('pathlib').Path(SPECPATH).parent / 'fixture.py'), 'PYMODULE')])\n")
     monkeypatch.setattr(BUILD, 'ROOT', tmp_path)
+    # This fixture builds a one-module PYZ. The grammar suites exercise the actual bindings.
+    monkeypatch.setattr(BUILD, 'check_infrastructure_grammars', lambda: {})
     monkeypatch.setattr(BUILD, 'build_overlay', lambda *args, **kwargs: {})
     monkeypatch.setattr(BUILD, 'restore_native_resources', lambda *args, **kwargs: {})
     # This harness isolates PYZ freshness; exact privacy assets are qualified by their separate packaging tests.

@@ -7,6 +7,8 @@ from .analysis_facts import analysis_preview
 def member_preview(node):
     """Описание видимости и до трёх пар доступны сразу; полные данные сохраняет get_node."""
     result = compact_health(node)
+    if node.get('sourceKind') == 'partial-c-definition':
+        result.update(sourceKind='partial-c-definition', declarationOnly=True, runtimeStatus='unknown')
     analysis = analysis_preview(node)
     if analysis:
         result['analysisFacts'] = analysis

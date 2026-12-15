@@ -1,0 +1,32 @@
+{
+  "apiVersion": 1,
+  "id": "language-hcl",
+  "name": "HCL / Terraform",
+  "version": "1.0.0",
+  "description": "Static Terraform and Terragrunt block declarations and references, excluding configuration values.",
+  "analysis": {
+    "apiVersion": 1,
+    "projectRules": [
+      {
+        "id": "hcl-projects",
+        "language": "hcl",
+        "extensions": [".tf", ".hcl"],
+        "manifestNames": ["main.tf", "terragrunt.hcl"],
+        "manifestSuffixes": [],
+        "sourceRootMarkers": [],
+        "logicalFolders": true,
+        "runtimeAnalysis": "hcl-infrastructure-v1"
+      }
+    ]
+  },
+  "wiki": {
+    "section": "Explore-Code",
+    "pages": [
+      {
+        "id": "overview",
+        "title": "HCL · Terraform и Terragrunt",
+        "path": "wiki/Overview.md"
+      }
+    ]
+  }
+}

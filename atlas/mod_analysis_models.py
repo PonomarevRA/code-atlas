@@ -2,7 +2,8 @@
 from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-LANGUAGES = Literal['csharp', 'python', 'java', 'javascript', 'typescript', 'go', 'cpp', 'kotlin', 'php', 'rust', 'swift', 'html']
+LANGUAGES = Literal['csharp', 'python', 'java', 'javascript', 'typescript', 'go', 'cpp', 'kotlin', 'php', 'rust', 'swift', 'html',
+                    'erlang', 'lua', 'hcl']
 RULE_ID = r'^[a-z][a-z0-9-]{0,47}$'
 
 
@@ -41,7 +42,8 @@ class AnalysisProjectRule(BaseModel):
     logicalFolders: bool = Field(default=False, strict=True)
     dotnetAnalysis: Literal['project-context-di-v1'] | None = None
     runtimeAnalysis: Literal['jpms-context-v1', 'module-workspace-context-v1',
-                             'cpython-source-v1', 'v8-source-v1'] | None = None
+                             'cpython-source-v1', 'v8-source-v1', 'erlang-otp-v1',
+                             'lua-module-v1', 'hcl-infrastructure-v1'] | None = None
     model_config = {'extra': 'forbid'}
 
     @model_validator(mode='after')
@@ -55,6 +57,12 @@ class AnalysisProjectRule(BaseModel):
     def runtime_analysis_requires_language(self):
         """Keep host-owned runtime strategies attached to their own project markers."""
         if self.runtimeAnalysis is None:
+            return self
+        from .file_language_context import FILE_STRATEGIES
+        if self.runtimeAnalysis in FILE_STRATEGIES:
+            language, suffixes, _ = FILE_STRATEGIES[self.runtimeAnalysis]
+            if self.language != language or not set(self.extensions).issubset(suffixes):
+                raise ValueError(f'{self.runtimeAnalysis} requires matching {language} sources')
             return self
         language, marker = {
             'jpms-context-v1': ('java', 'module-info.java'),

@@ -14,10 +14,11 @@ sys.path.insert(0, str(root / 'packaging'))
 from native_documents import DOCUMENT_PACKAGES, DOCUMENT_DISTRIBUTIONS
 from build_target import select_target, lnav_pack_data
 from semantic_engines import semantic_worker_data
-from graphify_grammars import check_sql_grammar
+from graphify_grammars import INFRASTRUCTURE_PINS, PACK_FIXTURES, check_infrastructure_grammars, check_sql_grammar
 
 build_target = select_target(os.environ.get('ATLAS_BUILD_TARGET'))
 check_sql_grammar()
+check_infrastructure_grammars()
 
 native_root = Path(os.environ.get('ATLAS_NATIVE_DOCUMENTS_ROOT', root / 'build' / 'native-documents'))
 native_overlay = native_root / 'overlay'
@@ -88,7 +89,16 @@ for distribution in ['langgraph', 'langgraph-checkpoint-sqlite']:
 for distribution in ['html5lib', 'cssselect2', 'tinycss2', 'webencodings']:
     datas += copy_metadata(distribution)
 # Graphify selects these grammar modules dynamically by file extension.
+# The pack resolves bindings by name. Collect only Erlang and R, keeping the
+# unrelated native grammars out of the distributed application.
+for language in PACK_FIXTURES:
+    hiddenimports.append('tree_sitter_language_pack.bindings.' + language)
+    datas.append((str(root / 'packaging/assets' / f'tree-sitter-{language}-NOTICE.txt'), 'licenses'))
+for distribution in INFRASTRUCTURE_PINS:
+    datas += copy_metadata(distribution)
 for module in pkgutil.iter_modules():
+    if module.name == 'tree_sitter_language_pack':
+        continue
     if module.name.startswith('tree_sitter_'):
         package_datas, package_binaries, package_imports = collect_all(module.name)
         datas += package_datas
@@ -119,6 +129,6 @@ if sys.platform == 'win32':
 collection = COLLECT(*executables, analysis.binaries, analysis.datas, name='CodeAtlas')
 if sys.platform == 'darwin':
     bundle = BUNDLE(collection, name='Code Atlas.app', icon=str(icon) if icon.is_file() else None,
-                    bundle_identifier='local.code-atlas.desktop', version='0.1.13',
+                    bundle_identifier='local.code-atlas.desktop', version='0.1.14',
                     info_plist={'CFBundleDisplayName': 'Code Atlas', 'NSHighResolutionCapable': True,
                                 'NSDocumentsFolderUsageDescription': 'Code Atlas читает выбранные вами локальные репозитории для построения карт и просмотра исходников.'})

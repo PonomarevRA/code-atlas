@@ -12,7 +12,9 @@ Architecture is a static system overview. It discovers DB, Kafka, RabbitMQ and H
 - Kubernetes: прямые env, configMapKeyRef, envFrom уникального ConfigMap в известной области и ссылки secretKeyRef. JSON-настройки внутри ConfigMap учитываются.
 - Compose environment, env-файлы, application YAML и properties. Файлы обнаруживаются и без узлов кода.
 
-Values-файлы считаются отдельными кандидатами окружения. Активное окружение не выбирается автоматически. include/tpl/lookup, сложные выражения, условные ветки и неизвестные namespaces не интерпретируются. Статический Helm source не выдаётся за rendered manifest. Содержимое Secret не декодируется; возвращаются только ссылки. Credentials, URL paths/query и тела SQL не входят в публичные факты зависимостей.
+Каждый YAML-документ в values-файле рассматривается отдельно в пределах ближайшего chart. Даже при совпадении адресов сохраняются разные идентификаторы и строки источников. Документы Secret и чувствительные пути ключей исключены из подстановки. [Пример проверки связи и итоги ревизии](architecture-dependency-review.md).
+
+Активное окружение не выбирается автоматически. include/tpl/lookup, сложные выражения, условные ветки и неизвестные namespaces не интерпретируются. Статический Helm source не выдаётся за rendered manifest. Содержимое Secret не декодируется; возвращаются только ссылки. Credentials, URL paths/query и тела SQL не входят в публичные факты зависимостей.
 
 Явный `Broker: Default` разрешается через единственный `BrokerConnectionSettings.Default.Servers` в ближайшей области того же документа. Файлы и профили не смешиваются; несколько адресных настроек или символическое значение оставляют ссылку неподтверждённой. `SecurityProtocol` и относительный HTTP `rewrite.uri` не создают отдельные подключения. Копии настроек внутри `TestResults` и `test-results` исключены из deployment discovery.
 

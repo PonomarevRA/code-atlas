@@ -29,7 +29,10 @@ def _compact_summary(summary: dict, budget: int) -> dict:
         result['organization'] = profile
         review = profile.get('decompositionReview')
         if review and json_bytes(result) > budget:
-            profile['decompositionReview'] = {**review, 'files': [], 'examplesTruncated': True}
+            trimmed = {**review, 'files': [], 'examplesTruncated': True}
+            profile['decompositionReview'] = trimmed
+            if trimmed.get('bridgeCandidates') and json_bytes(result) > budget:
+                del trimmed['bridgeCandidates']
     if json_bytes(result) > budget:
         # Even a coverage table can grow beyond the preview. Never invent zero scores.
         result = {key: value for key, value in result.items()

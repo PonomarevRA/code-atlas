@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+from xml.etree.ElementTree import ParseError
 
 from .architecture_rules import ANALYZER, Rules
 from .project_scope_context import ProjectScopeContext
@@ -54,14 +55,16 @@ def inventory(root: Path, exclusions=()) -> tuple[list[str], list[str]]:
     return sorted(files), sorted(set(reasons))
 
 
-def select_layers(config: Rules, files: list[str], scope: ProjectScopeContext) -> tuple[dict, dict]:
+def select_layers(config: Rules, files: list[str], scope: ProjectScopeContext | None) -> tuple[dict, dict]:
     """Присваивает области файлам; неизвестные проекты и пересечения не угадываются."""
     memberships = {layer.id: set() for layer in config.layers}
     reasons = {layer.id: [] for layer in config.layers}
-    projects = {project['id']: project for project in scope.projects}
-    owners_by_file = {}
-    for node in scope.nodes:
-        owners_by_file.setdefault(node.get('file') or node.get('source_file'), set()).add(node.get('codeProjectId'))
+    projects, owners_by_file = set(), {}
+    if scope is not None:
+        projects.update(project['id'] for project in scope.projects)
+        for node in scope.nodes:
+            file = node.get('file') or node.get('source_file')
+            owners_by_file.setdefault(file, set()).add(node.get('codeProjectId'))
     for layer in config.layers:
         if layer.projects:
             # Проектные области опираются на снимок, не на полный новый discovery.
@@ -134,13 +137,8 @@ def _python_imports(file: str, text: str, modules: dict, python_root: str) -> li
     return sorted(result)
 
 
-def capture(root: Path, graph: dict, snapshot_id: str, config: Rules) -> dict:
-    """Фиксирует байты области и проверяет их повторно; stale-факты не подтверждают нарушение."""
-    root = root.resolve()
-    files, inventory_reasons = inventory(root, config.exclude)
-    scope = ProjectScopeContext(root, graph)
-    layers, layer_reasons = select_layers(config, files, scope)
-    selected = sorted(set().union(*layers.values()))
+def extract_declarations(files, sources, config: Rules, source_kind: str):
+    """Разбирает одни и те же декларации из захваченных файлов и неизменяемых Git-объектов."""
     modules, collisions = {}, set()
     for file in files:
         if not file.endswith('.py'):
@@ -156,20 +154,6 @@ def capture(root: Path, graph: dict, snapshot_id: str, config: Rules) -> dict:
         parts = name.split('.')
         if any('.'.join(parts[:end]) in collisions for end in range(1, len(parts) + 1)):
             modules.pop(name)
-    sources, errors, total = {}, {}, 0
-    for file in selected:
-        if total > MAX_BYTES:
-            errors[file] = 'source-byte-limit'
-            continue
-        try:
-            source = read_node_source(root, {'file': file}, snapshot_id, include_syntax=False)
-            total += len(source['text'].encode())
-            if total > MAX_BYTES:
-                errors[file] = 'source-byte-limit'
-                continue
-            sources[file] = source
-        except SourceError:
-            errors[file] = 'source-unreadable'
     edges, completeness = [], {}
     needed = {relation for rule in config.rules for relation in rule.relations}
     for file, source in sources.items():
@@ -196,7 +180,7 @@ def capture(root: Path, graph: dict, snapshot_id: str, config: Rules) -> dict:
                             facts.append((target, reference['line']))
                 else:
                     reasons.append('unsupported-file-or-relation')
-            except (SyntaxError, ValueError, RecursionError) as error:
+            except (SyntaxError, ValueError, ParseError, RecursionError) as error:
                 reasons.append('source-parse-error:' + type(error).__name__)
             completeness[file][relation] = sorted(set(reasons))
             for target, line in facts:
@@ -205,7 +189,33 @@ def capture(root: Path, graph: dict, snapshot_id: str, config: Rules) -> dict:
                     break
                 edges.append({'source': file, 'target': target, 'relation': relation,
                               'confidence': 'declared', 'file': file, 'line': line,
-                              'sourceHash': source['sourceByteHash'], 'sourceKind': 'captured-working-tree'})
+                              'sourceHash': source['sourceByteHash'], 'sourceKind': source_kind})
+    return edges, completeness
+
+
+def capture(root: Path, graph: dict, snapshot_id: str, config: Rules) -> dict:
+    """Фиксирует байты области и проверяет их повторно; stale-факты не подтверждают нарушение."""
+    root = root.resolve()
+    files, inventory_reasons = inventory(root, config.exclude)
+    scope = ProjectScopeContext(root, graph)
+    layers, layer_reasons = select_layers(config, files, scope)
+    selected = sorted(set().union(*layers.values()))
+    sources, errors, total = {}, {}, 0
+    for file in selected:
+        if total > MAX_BYTES:
+            errors[file] = 'source-byte-limit'
+            continue
+        try:
+            source = read_node_source(root, {'file': file}, snapshot_id, include_syntax=False)
+            total += len(source['text'].encode())
+            if total > MAX_BYTES:
+                errors[file] = 'source-byte-limit'
+                continue
+            sources[file] = source
+        except SourceError:
+            errors[file] = 'source-unreadable'
+    edges, completeness = extract_declarations(files, sources, config, 'captured-working-tree')
+    needed = {relation for rule in config.rules for relation in rule.relations}
     # Raw code edges не считаются полнотой. Для доказательства нужны byte hashes
     # обоих методов; legacy graph confidence без этих фактов остаётся неизвестным.
     if 'code-dependency' in needed:

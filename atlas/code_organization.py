@@ -136,7 +136,7 @@ def organization_profiles(nodes: list[dict], edges: list[dict], dependencies: di
                    'branches': sum(node['complexity'].get('branchingCount') or 0 for node in items),
                    'outgoingFiles': file_graph.out_degree(filename), 'incomingFiles': file_graph.in_degree(filename),
                    'inCycle': filename in file_cycles, 'crossFolderEdges': 0}
-        metrics.update(groups.observations(filename, items))
+        metrics.update(groups.observations(filename, items, local_complete=local_complete))
         coverage = file_coverage(filename, inventory=inventory_complete, local=local_complete,
                                  outgoing=outgoing_complete, topology=False, source_hash=source_hash)
         inventory[filename] = (metrics, coverage)

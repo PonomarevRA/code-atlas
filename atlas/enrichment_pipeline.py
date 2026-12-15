@@ -17,6 +17,7 @@ from .project_overview import capture_overview
 from .integration_shadow import capture_integration_shadow
 from .dotnet_project_context import capture_contexts
 from .language_runtime_context import capture_language_runtime_contexts
+from .file_language_context import capture_file_contexts
 from .analysis_diagnostics import record_recovered_cpp_members
 from .c_family_build_facts import attach_c_family_build_facts
 
@@ -76,6 +77,10 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
     phase('overview', 6)
     graph = capture_overview(graph, root)
     graph = capture_integration_shadow(graph, root)
+    # Publish per-file facts after the transforms that copy metadata.
+    file_contexts = capture_file_contexts(root, graph['metadata'], rules)
+    if file_contexts:
+        graph['metadata'].setdefault('languageRuntimeContexts', {}).update(file_contexts)
     graph.setdefault('metadata', {})['analysisMods'] = deepcopy(rules)
     graph.setdefault('metadata', {})['atlasFeatures'] = {'version':PIPELINE_VERSION,
         'stages':['project-discovery', 'language-runtime-contexts', 'map-documents', 'interface-dispatch', *[name for name, _ in stages], 'c-family-build-declarations', 'test-discovery', 'python-entrypoints', 'java-test-calls', 'code-health', 'integration-shadow'],

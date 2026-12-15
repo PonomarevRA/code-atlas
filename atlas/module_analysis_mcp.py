@@ -9,7 +9,7 @@ from pydantic import Field
 from .mcp_response_budget import json_bytes
 
 
-MODULE_ANALYSIS_TOOLS = ["analyze_code_modules"]
+MODULE_ANALYSIS_TOOLS = ["analyze_code_modules", "read_module_blocks"]
 
 
 def register_module_analysis_tools(server, request, selected_project) -> None:
@@ -45,3 +45,23 @@ def register_module_analysis_tools(server, request, selected_project) -> None:
         if json_bytes(result) > 64_000:
             raise ValueError("Module response exceeds MCP budget; select a smaller folder scope.")
         return result
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def read_module_blocks(
+        snapshotId: Annotated[str, Field(min_length=1, max_length=128)],
+        projectId: str | None = None,
+        depth: Annotated[int, Field(strict=True, ge=1, le=32)] = 2,
+        grouping: Literal['functional', 'folder'] = 'functional',
+        blockId: Annotated[str, Field(min_length=1, max_length=4096)] | None = None,
+        collection: Literal['blocks', 'imports', 'interfaces'] = 'blocks',
+        offset: Annotated[int, Field(strict=True, ge=0, le=1000000)] = 0,
+        limit: Annotated[int, Field(strict=True, ge=1, le=20)] = 20,
+    ) -> dict:
+        """List folder blocks or pass blockId for interfaces, imports and advisory file groups.
+
+        Keep depth and snapshot pinned. Page collection=imports for file-level evidence,
+        or interfaces with a blockId. Missing static evidence does not prove independence.
+        """
+        path = "/api/projects/" + quote(selected_project(projectId), safe="") + "/module-blocks"
+        return await request("POST", path, {"snapshotId": snapshotId, "depth": depth,
+            "blockId": blockId, "grouping": grouping, "collection": collection, "offset": offset, "limit": limit})

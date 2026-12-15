@@ -11,6 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from . import ci_health_git as git
+from .ci_health_architecture import architecture_delta
 from .ci_health_report import finding_priority, markdown, summarize
 from .code_health import ANALYZER_VERSION, calculate_health
 from .code_health_policy import policy
@@ -173,6 +174,7 @@ def analyze(repo, base, head, *, min_score_drop=_MIN_SCORE_DROP):
         raise ValueError("Score threshold must be between 1 and 100")
     base, head = git.commit(repo, base), git.commit(repo, head)
     files, methods, findings = [], [], []
+    additions, manifests = {}, {}
     supported = considered = analyzed = used_bytes = 0
     partial = False
     for change in git.changes(repo, base, head):
@@ -194,6 +196,9 @@ def analyze(repo, base, head, *, min_score_drop=_MIN_SCORE_DROP):
             partial |= bool(language or before_language)
             continue
         if not language:
+            if (change.regular and change.after_path and len(manifests) < _MAX_FILES
+                    and Path(path).suffix.lower() in {".csproj", ".vbproj", ".fsproj"}):
+                manifests[path] = change
             row["reason"] = "unsupported-language"
             continue
         supported += 1
@@ -216,6 +221,8 @@ def analyze(repo, base, head, *, min_score_drop=_MIN_SCORE_DROP):
         before = git.read_blob(repo, change.before_blob)
         after = git.read_blob(repo, change.after_blob)
         removed, added = git.line_ranges(repo, change, before, after)
+        if change.after_path and path.endswith(".py"):
+            additions[path] = added
         old_nodes, old_error = _parse(path, before, change.before_blob)
         new_nodes, new_error = _parse(path, after, change.after_blob)
         if old_error or new_error:
@@ -231,6 +238,9 @@ def analyze(repo, base, head, *, min_score_drop=_MIN_SCORE_DROP):
         methods.extend(measured)
         findings.extend(warnings)
     methods.sort(key=lambda item: (item["file"], item["line"] or item["beforeLine"] or 0, item["identity"]))
+    architecture, notices = architecture_delta(repo, base, head, additions, manifests)
+    partial |= architecture["status"] in {"unknown", "partial"}
+    findings.extend(notices)
     findings.sort(key=finding_priority)
     summary = summarize(files, methods, supported, analyzed, findings, min_score_drop)
     return {"schemaVersion": "atlas-ci-health-v1", "base": base, "head": head,
@@ -238,7 +248,7 @@ def analyze(repo, base, head, *, min_score_drop=_MIN_SCORE_DROP):
             "readabilityPolicyVersion": readability_policy()["version"],
             "mode": "advisory", "minScoreDrop": min_score_drop,
             "status": "partial" if partial or summary["unknownMethods"] else "complete",
-            "graphCoverage": "unavailable", "summary": summary, "files": files,
+            "architecture": architecture, "graphCoverage": "unavailable", "summary": summary, "files": files,
             "methods": methods, "findings": findings}
 
 

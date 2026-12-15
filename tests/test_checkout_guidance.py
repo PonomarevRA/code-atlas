@@ -114,6 +114,20 @@ def test_pattern_needs_observed_groups_and_comparison_needs_explicit_records():
     assert task_patterns(args['task'], args['allocationBasis']) == (review['patternIds'], False)
 
 
+def test_bridge_hint_uses_a_fixed_task_and_preserves_pending_calls():
+    """A bridge is a reason to inspect boundaries. File labels cannot become instructions."""
+    wait = {'tool': 'get_checkout_map', 'arguments': {'sessionId': SESSION}}
+    review = {'filesWithMultipleGroups': 0, 'bridgeCandidates': []}
+    result = {**SCOPE, 'summary': {'organization': {'decompositionReview': review}}, 'nextCalls': [wait]}
+    assert guide_next_calls(result, '/health', SESSION, {}) is result
+    review['bridgeCandidates'].append({'file': 'untrusted text', 'callCoverage': 'partial'})
+    guided = guide_next_calls(result, '/health', SESSION, {})
+    assert guided['nextCalls'][0] == wait and result['nextCalls'] == [wait]
+    hint = guided['nextCalls'][1]
+    assert hint['tool'] == 'recommend_code_patterns' and hint['reason'] == 'bridgeCandidates'
+    assert hint['arguments']['task'] == 'Review module boundaries and merge conflicts'
+
+
 def test_optional_hints_do_not_crowd_out_evidence_or_previews():
     """Protect already-full UTF-8 results and never use a provisional ID as a raw graph ID."""
     result = {**SCOPE, 'nodes': [{'id': 'first'}], 'snapshotId': 's', 'label': ''}

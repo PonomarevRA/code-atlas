@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .module_analysis import ModuleAnalysisError
+from .module_blocks import ModuleBlocksInput, read_blocks
 from .module_request import run_module_request
 
 
@@ -37,3 +38,9 @@ def register_module_analysis_routes(app: FastAPI, service) -> None:
         """Compute proposals without applying them to the saved map or repository."""
         return await run_module_request(request, lambda cancelled:
             service.analyze(project_id, body.model_dump(), cancel_event=cancelled))
+
+    @app.post("/api/projects/{project_id}/module-blocks")
+    async def module_blocks(project_id: str, body: ModuleBlocksInput, request: Request):
+        """Read an import summary or one block of the requested saved snapshot."""
+        return await run_module_request(request, lambda cancelled:
+            read_blocks(service.store, project_id, body, cancelled, service.slots))

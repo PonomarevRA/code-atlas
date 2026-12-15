@@ -1,7 +1,7 @@
 /** Optional, explicitly activated mods decorate presentation; the host owns facts and navigation. */
 import { requestJson } from './bounded-request.js';
 import { extensionWorkspaceDescriptor } from './extension-workspace-id.js';
-let enabled = [], decorators = [], workspaces = [], cleanups = [], revision = 0;
+let enabled = [], decorators = [], workspaces = [], currentSession = null;
 export const modErrors = [];
 /** Keep hook input small, immutable and detached from snapshot/source objects. */
 function facts(node) {
@@ -10,46 +10,90 @@ function facts(node) {
     health:Object.freeze({...node.health && {score:node.health.score, documentationScore:node.health.documentationScore,level:node.health.level}}),
     complexity:Object.freeze({...node.complexity && {score:node.complexity.score,maxNestingDepth:node.complexity.maxNestingDepth}})});
 }
-/** Release staged or active mod effects without interrupting the remaining cleanup. */
+/** Release consumers before dependencies, even when one cleanup fails. */
 function releaseMods(callbacks) {
-  for (const cleanup of callbacks) {
-    try { cleanup(); } catch (error) { modErrors.push(String(error).slice(0, 300)); }
+  while (callbacks.length) {
+    const cleanup = callbacks.pop();
+    try {
+      // pagehide cannot await promises, but failures must not escape as unhandled rejections.
+      const session = currentSession;
+      const result = cleanup();
+      if (result?.then) Promise.resolve(result).catch(error => {
+        if (currentSession === session) modErrors.push(String(error).slice(0, 300));
+      });
+    } catch (error) {
+      modErrors.push(String(error).slice(0, 300));
+    }
   }
 }
 
-/** An activation publishes hooks only when it finishes successfully for the current catalogue. */
-async function activateFrontend(item, importer, isCurrent) {
-  const staged = { decorators: [], workspaces: new Map(), cleanups: [] };
-  if (!item.manifest.frontend) return staged;
+/** Stop waiting even if import() or an older mod ignores the abort signal. */
+async function untilCancelled(start, signal) {
+  if (signal.aborted) return null;
+  let stop;
+  const cancelled = new Promise(resolve => { stop = () => resolve(null); });
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    return await Promise.race([start(), cancelled]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
+
+/** Keep hooks private until activation succeeds. Staged disposers are live immediately. */
+async function activateFrontend(item, importer, session) {
+  const { signal } = session.controller;
   const asset = item.manifest.frontend.split('/').map(encodeURIComponent).join('/');
-  const module = await importer(`/api/mods/${encodeURIComponent(item.id)}/assets/${item.fingerprint}/${asset}`);
-  if (!isCurrent()) return null;
-  if (typeof module.activate !== 'function') throw new Error('Mod must export activate(api)');
+  const url = `/api/mods/${encodeURIComponent(item.id)}/assets/${item.fingerprint}/${asset}`;
+  const module = await untilCancelled(() => importer(url), signal);
+  if (signal.aborted) return;
+  if (typeof module?.activate !== 'function') throw new Error('Mod must export activate(api)');
+  const staged = { decorators: [], workspaces: new Map(), cleanups: [] };
+  const lifetime = new AbortController();
+  /** A failed activation must not keep background requests alive until the next reload. */
+  function release() {
+    lifetime.abort();
+    releaseMods(staged.cleanups);
+  }
   let accepting = true;
+  /** Every hook shares the same registration window, even across awaited setup. */
+  function assertActive() {
+    if (!accepting || signal.aborted) throw new Error('Mod hooks can only be registered during activation');
+  }
   const api = Object.freeze({
-    apiVersion: 1, modId: item.id,
+    apiVersion: 1, modId: item.id, signal: lifetime.signal,
     registerCardDecorator(callback) {
+      assertActive();
       if (typeof callback !== 'function' || staged.decorators.length >= 8) throw new Error('Invalid/too many card hooks');
       staged.decorators.push({ id: item.id, callback });
     },
     registerWorkspace(input) {
-      if (!accepting || !isCurrent()) throw new Error('Workspaces can only be registered during activation');
+      assertActive();
       const descriptor = extensionWorkspaceDescriptor(item.id, input);
       if (staged.workspaces.has(descriptor.id) || staged.workspaces.size >= 8) throw new Error('Duplicate or too many workspaces');
       staged.workspaces.set(descriptor.id, descriptor);
     },
     onDispose(callback) {
+      assertActive();
       if (typeof callback !== 'function' || staged.cleanups.length >= 8) throw new Error('Invalid/too many disposal hooks');
       staged.cleanups.push(callback);
     },
   });
+  session.cleanups.push(release);
   try {
-    await module.activate(api);
-    if (isCurrent()) return staged;
-    releaseMods(staged.cleanups);
-    return null;
+    await untilCancelled(() => {
+      const result = module.activate(api);
+      if (!result?.then) accepting = false;
+      return result;
+    }, signal);
+    if (signal.aborted) return;
+    decorators.push(...staged.decorators);
+    workspaces.push(...staged.workspaces.values());
   } catch (error) {
-    releaseMods(staged.cleanups);
+    accepting = false;
+    // Activation is sequential. Drop the failed mod's staged registrations immediately.
+    if (!signal.aborted) session.cleanups.pop();
+    release();
     throw error;
   } finally {
     accepting = false;
@@ -59,39 +103,85 @@ async function activateFrontend(item, importer, isCurrent) {
 /** Return only workspaces from explicitly enabled, successfully activated frontend mods. */
 export function modWorkspaces() { return [...workspaces]; }
 
-/** Reloading the dedicated management page remains possible even if an executable mod breaks the map. */
+/** Retire the previous catalogue before fetching. Safe mode never imports executable assets. */
 export async function loadMods({fetcher, importer=url=>import(url), safe=false}={}) {
-  const current=++revision;
-  const isCurrent = () => current === revision;
-  modErrors.length=0;
-  releaseMods(cleanups);
-  cleanups=[]; enabled=[]; decorators=[]; workspaces=[];
-  if(safe) return [];
-  const result=await requestJson('/api/mods',{}, {fetcher,timeoutMs:5000});
-  if(!isCurrent()) return [];
-  const pending=result.mods.filter(item=>item.enabled).sort((a,b)=>a.id.localeCompare(b.id));
-  const active=[];
-  while(pending.length) {
-    const index=pending.findIndex(item=>(item.manifest.requires || []).every(id=>active.some(dependency=>dependency.id===id)));
-    if(index<0) {modErrors.push('Unresolved mod dependencies');break;}
-    active.push(...pending.splice(index,1));
+  const previous = currentSession;
+  const session = {controller: new AbortController(), cleanups: []};
+  const {signal} = session.controller;
+  currentSession = session;
+  modErrors.length = 0;
+  enabled = []; decorators = []; workspaces = [];
+  if (previous) {
+    previous.controller.abort();
+    releaseMods(previous.cleanups);
   }
-  for(const item of active) {
+  if (safe || signal.aborted) return [];
+  let result;
+  try {
+    result = await requestJson('/api/mods', {signal}, {fetcher, timeoutMs: 5000});
+  } catch (error) {
+    if (signal.aborted) return [];
+    throw error;
+  }
+  if (signal.aborted) return [];
+  const pending = result.mods.filter(item => item.enabled).sort((a,b) => a.id.localeCompare(b.id));
+  const attempted = new Set(), active = new Set();
+  while (pending.length) {
+    const index = pending.findIndex(item => (item.manifest.requires || []).every(id => attempted.has(id)));
+    if (index < 0) {
+      modErrors.push('Unresolved mod dependencies');
+      break;
+    }
+    const [item] = pending.splice(index, 1);
+    attempted.add(item.id);
     try {
-      if((item.manifest.requires || []).some(id=>!enabled.some(dependency=>dependency.id===id))) throw new Error('Dependency failed to activate');
-      const staged = await activateFrontend(item, importer, isCurrent);
-      if (!staged || !isCurrent()) return [];
+      if ((item.manifest.requires || []).some(id => !active.has(id))) throw new Error('Dependency failed to activate');
+      if (item.manifest.frontend) await activateFrontend(item, importer, session);
+      if (signal.aborted) return [];
       enabled.push(item);
-      decorators.push(...staged.decorators);
-      workspaces.push(...staged.workspaces.values());
-      cleanups.push(...staged.cleanups);
+      active.add(item.id);
     } catch (error) {
-      if (!isCurrent()) return [];
+      if (signal.aborted) return [];
       modErrors.push(`${item.id}: ${String(error).slice(0, 300)}`);
     }
   }
   return enabled;
 }
+
+/** Defer optional startup past first paint. A workspace route can request the same job immediately. */
+export function scheduleModLoading({initialize, dispose, immediate, host = window}) {
+  let frame, idle, timer, loading, closed = false;
+  /** A navigation can preempt idle time or close the page before the first frame. */
+  function unschedule() {
+    if (frame != null) host.cancelAnimationFrame(frame);
+    if (idle != null) host.cancelIdleCallback(idle);
+    if (timer != null) host.clearTimeout(timer);
+    frame = idle = timer = null;
+  }
+  /** A single promise serves bootstrap, deep links and history restoration. */
+  function load() {
+    if (closed) return;
+    unschedule();
+    loading ??= initialize(() => !closed);
+    return loading;
+  }
+  host.addEventListener('pagehide', event => {
+    if (event.persisted || closed) return;
+    closed = true;
+    unschedule();
+    dispose();
+  });
+  if (immediate) load();
+  else {
+    frame = host.requestAnimationFrame(() => {
+      frame = null;
+      if (host.requestIdleCallback) idle = host.requestIdleCallback(load, {timeout: 500});
+      else timer = host.setTimeout(load, 0);
+    });
+  }
+  return load;
+}
+
 /** All Flow variants use the same appearance tokens without changing their measured geometry. */
 export function applyModTheme(group) {
   for(const item of enabled) {

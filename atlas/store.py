@@ -790,7 +790,7 @@ class ProjectStore:
         return view.base_graph
 
     def _interactive_analysis(self, project_id, path, root, updated, reader, node_id, position_index=False, catalog=None):
-        """Use reduced graphs only for audited position, description and entry catalogue readers."""
+        """Use reduced graphs for audited position, description, block and entry catalogue readers."""
         view = None
         if position_index:
             from .position_context.cache import indexed_graph, verified_revision
@@ -861,6 +861,40 @@ class ProjectStore:
             result = deepcopy(reader(project_path, pinned))
         self.assert_snapshot(project_id, snapshot_id)
         return result
+
+    @map_operation
+    def module_block_page(self, project_id, snapshot_id, scope, reader, cancelled, slots):
+        """Share only overlapping pinned reads; a cancelled owner cannot cancel another caller."""
+        from .module_analysis import ModuleAnalysisError
+
+        key = ('module-blocks', project_id, snapshot_id, scope)
+
+        def read():
+            """Admit before loading. Large snapshots need topology, not full health profiles."""
+            if cancelled.is_set():
+                raise ModuleAnalysisError('Module request cancelled', code='module_analysis_cancelled', status=499)
+            if not slots.acquire(blocking=False):
+                raise ModuleAnalysisError('Module analysis busy', code='module_analysis_busy', status=429)
+            try:
+                with self.lock:
+                    path = self._snapshot_path(project_id, '_graph')
+                    if path.parent.name != snapshot_id:
+                        raise StoreError('Карта обновилась. Загрузите новый снимок.', 409)
+                    project = self._project(project_id)
+                    root, updated = Path(project['path']), project.get('updatedAt')
+                return self._interactive_analysis(project_id, path, root, updated, reader, None)
+            finally:
+                slots.release()
+
+        try:
+            page = self._search_pages.share(key, read)
+        except ModuleAnalysisError as error:
+            if error.status != 499 or cancelled.is_set():
+                raise
+            # A remaining subscriber can take ownership after the original request left.
+            page = self._search_pages.share(key, read)
+        self.assert_snapshot(project_id, snapshot_id)
+        return deepcopy(page)
 
     @map_operation
     def health_snapshot(self, project_id: str, snapshot_id: str | None = None,

@@ -14,6 +14,41 @@ The summary lists up to ten largest drops at HEAD declaration lines. Findings ta
 
 The pilot is advisory. Findings do not fail the scan. Execution errors remain visible and are tolerated by the example jobs. Leave the GitHub job out of required branch protection checks.
 
+## New architecture violations in MRs and PRs
+
+Add `architecture-rules.json` to the root of the base branch. GitLab and GitHub use the existing scan step. The policy from the diff base applies to both Git trees. A waiver added in the current PR will take effect on subsequent comparisons after merge. Findings remain advisory.
+
+This example prevents the domain module from importing the web layer. Only the legacy adapter can import the specified contracts file.
+
+```json
+{
+  "version": "atlas-architecture-v1",
+  "pythonRoot": "src",
+  "layers": [
+    {"id": "domain", "paths": ["src/domain/*.py"]},
+    {"id": "web", "paths": ["src/web/*.py"]}
+  ],
+  "rules": [{
+    "id": "domain-no-web",
+    "kind": "forbidden",
+    "layers": ["domain"],
+    "target": ["web"],
+    "relations": ["python-import"],
+    "exceptions": [{
+      "source": "src/domain/legacy.py",
+      "target": "src/web/contracts.py",
+      "relation": "python-import",
+      "reason": "Temporary adapter until contracts move to the domain package"
+    }]
+  }]
+}
+```
+
+- Each exception requires two exact repository-relative paths, a relation and a reason. Only layer selectors accept wildcards. An exception applies to one direction in one rule. To check cycles use `"kind": "cycles"` and `"layers": ["domain", "web"]` without `target`.
+- Select Python files for static `python-import` rules with an explicit `pythonRoot`. Select `.csproj`, `.fsproj` or `.vbproj` manifests for `project-reference`. The scanner runs neither MSBuild nor project code. Project IDs and `code-dependency` require a snapshot and remain unconfirmed in CI.
+- Inspect `architecture.new` in `atlas-health.json` for new file pairs and changed cyclic components with up to 16 witness edges each. Moving a line preserves the dependency identity. Inline annotations require a witness on an added HEAD line.
+- `unknownRules` lists rules that could not be fully compared. These produce no claims of new violations. An invalid policy reports `unknown`. Missing configuration reports `not-configured`. Each revision permits up to 20,000 paths and 16 MiB of selected source with a 1 MiB per-file limit. Base configuration is limited to 256 KiB.
+
 ## GitLab
 
 ### One repository

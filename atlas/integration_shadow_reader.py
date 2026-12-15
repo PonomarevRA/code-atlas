@@ -7,7 +7,7 @@ import threading
 from collections import OrderedDict
 
 from .snapshot_objects import MAX_MANIFEST_BYTES, _manifest, object_root
-from .snapshot_object_store import checked_object_path, read_object
+from .snapshot_object_store import checked_object_path, read_object, read_snapshot_bytes
 from .store import StoreError
 
 _CACHE_LOCK = threading.Lock()
@@ -30,8 +30,9 @@ def _header(path):
         prefix = source.read(1024)
         if not re.match(rb'\s*\{\s*"_snapshotManifest"\s*:', prefix):
             raise ValueError('Legacy metadata requires a rebuilt manifest snapshot')
-        content = prefix + source.read(MAX_MANIFEST_BYTES + 1 - len(prefix))
-    if len(content) > MAX_MANIFEST_BYTES:
+        source.seek(0)
+        content = read_snapshot_bytes(source, MAX_MANIFEST_BYTES)
+    if content is None:
         raise ValueError('Legacy metadata unavailable within header budget; rebuild snapshot')
     document = json.loads(content)
     manifest = _manifest(document)

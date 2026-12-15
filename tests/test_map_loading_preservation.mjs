@@ -20,6 +20,7 @@ const drawCode = source.slice(source.indexOf('function draw('),source.indexOf('/
 assert.match(drawCode, /const progressive = system \? null : state\.progressiveMap;/,
   'draw preserves the loaded map object rather than converting it to a truthy flag');
 assert.match(drawCode, /progressiveMap\.render\(progressive,/);
+const catalogCode = source.slice(source.indexOf('async function refreshProjects('), source.indexOf('const updateProjectDataMaps ='));
 const jobCode = source.slice(source.indexOf('async function watchJob('), source.indexOf("$('project-form').addEventListener"));
 assert(mapCode.includes('async function openProject('));
 assert(jobCode.includes('await monitorJob('));
@@ -221,17 +222,23 @@ for (const failure of ['network', 'shape']) {
 }
 
 /** Execute actual logical-job lifetime code against the shared loading registry. */
-function jobs(requestedProjectId = null) {
+function jobs(requestedProjectId = null, catalogReads = null) {
   const monitors = [], state = {project: {id: 'other'}, projects:[], graph:{metadata:{}}};
   state.requestedProjectId = requestedProjectId;
   const opened = [];
-  const openedOptions = [];
-  const host = {state, beginLoading, openCompletedMap, pathViewer:{opened:false}, controls: () => {}, status: () => {}, api: async () => ({}),
+  const openedOptions = [], messages = [];
+  const host = {state, beginLoading, openCompletedMap, pathViewer:{opened:false}, controls: () => {}, status: message => messages.push(message), api: async () => ({}),
     refreshProjects: async () => {}, openProject: async (id,_preserve,options) => {opened.push(id);openedOptions.push(options); return true;},
     monitorJob: (_job, callbacks) => {const pending = {...deferred(), callbacks}; monitors.push(pending); return pending.promise;}};
+  if (catalogReads) {
+    const selector = {replaceChildren(){}, append(){}};
+    const read = () => catalogReads.shift().promise;
+    host.refreshProjects = new Function('state', '$', 'api', 'Option', catalogCode + '\nreturn refreshProjects;')(
+      state, () => selector, read, class {});
+  }
   const names = Object.keys(host);
   const watchJob = new Function(...names, 'let jobLoadingRelease = null; let jobLoadingRevision = 0;\n' + jobCode + '\nreturn watchJob;')(...names.map(name => host[name]));
-  return {state, monitors, watchJob, opened,openedOptions};
+  return {state, monitors, watchJob, opened, openedOptions, messages};
 }
 
 {
@@ -360,6 +367,46 @@ console.log('Map loading: same/cross-project retention, failure, cancellation, s
   assert.equal(loadingSnapshot().count,0);
 }
 console.log('Actual map load and watchJob preserve the entry path through delayed rebuild commit PASS');
+
+// A superseded watcher must not change the snapshot offered by the rebuild button, even on a late failure.
+for (const lateFailure of [false, true]) {
+  const older = deferred(), newer = deferred();
+  const h = jobs('other', [older, newer]);
+  h.state.graph.metadata.snapshotId = 'original';
+  h.state.pathOnGraph = {snapshotId:'original', rootNodeId:'handler'};
+  const complete = {status:'completed', projectId:'other'};
+  const first = h.watchJob({id:'first'});
+  const delayed = h.monitors[0].callbacks.onState(complete);
+  const second = h.watchJob({id:'second'});
+  const latest = h.monitors[1].callbacks.onState(complete);
+  newer.resolve({projects:[{id:'other', snapshotId:'latest'}]});
+  await latest;
+  const message = h.messages.at(-1);
+  if (lateFailure) older.reject(new Error('stale catalogue'));
+  else older.resolve({projects:[{id:'other', snapshotId:'superseded'}]});
+  await delayed;
+  for (const monitor of h.monitors) monitor.resolve();
+  await Promise.all([first, second]);
+  assert.equal(h.state.pathOnGraph.snapshotId, 'original');
+  assert.equal(h.state.pendingMapUpdate.snapshotId, 'latest');
+  assert.equal(h.state.projects[0].snapshotId, 'latest', 'explicit acceptance reads the latest catalogue');
+  assert.equal(h.messages.at(-1), message, 'a stale error must not hide the pending update');
+  assert.deepEqual(h.opened, []);
+  assert.equal(loadingSnapshot().count, 0);
+}
+
+// Only obsolete errors are discarded. The current watcher must still report a failed catalogue read.
+{
+  const catalog = deferred(), h = jobs('other', [catalog]);
+  const watching = h.watchJob({id:'current'});
+  const completed = h.monitors[0].callbacks.onState({status:'completed', projectId:'other'});
+  catalog.reject(new Error('current failure'));
+  await completed;
+  h.monitors[0].resolve();
+  await watching;
+  assert.match(h.messages.at(-1), /current failure/);
+  assert.equal(loadingSnapshot().count, 0);
+}
 
 // Completion of A cannot abort the user's staged B request while A is still committed.
 {

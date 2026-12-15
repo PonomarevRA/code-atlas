@@ -49,6 +49,43 @@ def test_codec_roundtrip_does_not_mutate_input_or_alias_decoded_profiles():
     assert decode_health_payloads(json.loads(json.dumps(encode_health_payloads(overlay)))) == overlay
 
 
+def test_repeated_health_profiles_reuse_strings_without_sharing_mutable_facts():
+    """Avoid decoding large repeated text for every method while preserving peer isolation."""
+    graph = sample()
+    for node in graph['nodes']:
+        node['health']['organization']['findings'] = [{'message': 'Repeated context ' * 100}]
+    decoded = decode_health_payloads(json.loads(json.dumps(encode_health_payloads(graph))))
+    first, second = [node['health']['organization'] for node in decoded['nodes']]
+    assert first['findings'][0]['message'] is second['findings'][0]['message']
+    first['findings'][0]['message'] = 'changed'
+    assert second['findings'][0]['message'] == 'Repeated context ' * 100
+
+
+def test_unserialized_input_preserves_json_normalization_for_every_owner():
+    """Even a direct in-memory encode/decode must normalize integer keys and tuples."""
+    graph = sample()
+    for node in graph['nodes']:
+        node['health']['organization']['extra'] = {1: ('α', None, False)}
+    decoded = decode_health_payloads(encode_health_payloads(graph))
+    assert decoded == json.loads(json.dumps(graph))
+    first, second = [node['health']['organization']['extra']['1'] for node in decoded['nodes']]
+    first.clear()
+    assert second == ['α', None, False]
+
+
+def test_read_only_and_mutable_profile_ownership_stay_distinct():
+    """Only internal read-only projections can reuse the mutable table itself."""
+    graph = sample()
+    packed = encode_health_payloads(graph)
+    row = packed[MARKER]['tables']['organization'][0]
+    shared = decode_health_payloads(packed, read_only=True)
+    assert all(node['health']['organization'] is row for node in shared['nodes'])
+    owned = decode_health_payloads(encode_health_payloads(graph))
+    first, second = [node['health']['organization'] for node in owned['nodes']]
+    first['coverage']['local']['status'] = 'edited'
+    assert row['coverage']['local']['status'] == second['coverage']['local']['status'] == 'complete'
+
+
 @pytest.mark.parametrize('bad', [True, -1, 999, '0', None])
 def test_codec_rejects_invalid_reference_indexes(bad):
     packed = json.loads(json.dumps(encode_health_payloads(sample())))

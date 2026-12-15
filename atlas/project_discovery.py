@@ -311,7 +311,15 @@ def capture_project_scopes(graph: dict, root: Path, rules: dict) -> dict:
                                for project in candidates if project['manifest'] in ambiguous}
         projects = [project for project in candidates if project['manifest'] not in ambiguous]
         project_index = _project_index(projects, blocked_directories)
-        assignments = [(path, _nearest_project(path, project_index)) for path in files]
+        assignments = []
+        for path in files:
+            project = _nearest_project(path, project_index)
+            # Terraform input files belong to their directory. A parent module
+            # cannot own a nested module just because it has the nearest main.tf.
+            if (project and rule.get('runtimeAnalysis') == 'hcl-infrastructure-v1'
+                    and project['path'] != str(path.parent)):
+                project = None
+            assignments.append((path, project))
         areas = _logical_areas(assignments, rule) if rule.get('logicalFolders') else {}
         for project in projects:
             descriptors[project['id']] = project

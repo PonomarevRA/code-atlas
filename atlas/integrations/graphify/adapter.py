@@ -25,7 +25,7 @@ class GraphifyError(RuntimeError):
 
 
 def _offline_environment() -> dict[str, str]:
-    """Убирает настройки внешних провайдеров и переопределения каталога вывода."""
+    """Возвращает окружение дочернего процесса без настроек удалённых провайдеров и каталога вывода."""
     environment = analyzer_environment()
     environment['PYTHONNOUSERSITE'] = '1'
     environment['PYTHONSAFEPATH'] = '1'
@@ -36,7 +36,7 @@ def _offline_environment() -> dict[str, str]:
 
 
 def _line_number(location: object) -> int | None:
-    """Извлекает первую строку из координат Graphify вида L42 или L42-L51."""
+    """Возвращает номер первой строки из L42 или L42-L51 и None для координат без цифр."""
     match = re.search(r"\d+", str(location or ""))
     return int(match.group()) if match else None
 
@@ -294,14 +294,18 @@ def build_graph(project_path: Path, output_parent: Path, *, chunked: bool = True
     if result.returncode:
         details = (result.stderr or result.stdout).strip()[-4000:]
         raise GraphifyError(f"Graphify завершился с кодом {result.returncode}: {details}")
-    graph = _read_result(output_parent, chunked)
+    graph = _read_result(output_parent, chunked, project_path)
     graph["metadata"]["buildLog"] = (result.stdout + result.stderr)[-12000:]
     graph["metadata"]["integration"] = integration
     return graph
 
 
-def _read_result(output_parent: Path, chunked: bool) -> dict:
-    """Normalize completed output and verify the requested chunk provenance before enrichment."""
+def _read_result(output_parent: Path, chunked: bool, project_path: Path) -> dict:
+    """Return a normalized graph from a completed job, checking chunk evidence first.
+
+    The project root is used solely to verify original bytes for declaration recovery.
+    Invalid output or inconsistent chunk evidence raises GraphifyError.
+    """
     graph_path = output_parent / "graphify-out" / "graph.json"
     try:
         raw = json.loads(graph_path.read_text(encoding="utf-8"))
@@ -322,6 +326,9 @@ def _read_result(output_parent: Path, chunked: bool) -> dict:
             diagnostics = graph['metadata']['chunkAnalysis'].get('analysisDiagnostics')
             if diagnostics is not None:
                 from ...analysis_diagnostics import attach_diagnostics
+                if graph['metadata']['chunkAnalysis'].get('parseErrorIndices'):
+                    from ...c_partial_declarations import recover_c_definitions
+                    recover_c_definitions(graph, project_path)
                 attach_diagnostics(graph, diagnostics)
         except (OSError, ValueError, TypeError) as error:
             raise GraphifyError('Не удалось проверить результат чанкового анализа Graphify.') from error

@@ -5,7 +5,7 @@ import { renderMapEmptyState } from './map-empty-state.js';
 import { createProjectOverview, projectScopeLabel } from './project-overview.js';
 import { analysisDiagnosticsState, analysisIssueCard } from './analysis-diagnostics.js';
 import { restoreProgressiveFocus } from './progressive-navigation.js';
-import { loadMods, modErrors, modWorkspaces } from './mod-runtime.js';
+import { loadMods, modErrors, modWorkspaces, scheduleModLoading } from './mod-runtime.js';
 import { projectDataMaps } from './project-data-maps.js';
 import { createMapBlocks, blockMembers } from './map-blocks.js';
 import { createGroupOverview } from './group-overview-controller.js';
@@ -498,6 +498,17 @@ function moveToReadingStep({ id, nodeId, occurrenceId }) {
 }
 const relatedRepositories = new RelatedRepositories({ state, controls, onChange: () => systemView.invalidate() });
 const systemView = new SystemArchitectureView({ state, view, controls, getRelatedIds: () => relatedRepositories.getSelected(), onInspect: () => activitySidebar.reveal('details'), onDocumentation: node => documentationViewer.select(node),
+  /** Restore the prior rail on explicit dismissal without persisting temporary layout changes. */
+  onInspectBlocks() {
+    const {left, right} = workspacePanels.state;
+    const previous = activitySidebar.selected.right;
+    activitySidebar.reveal('details');
+    return () => {
+      if (right && !workspacePanels.mobile) activitySidebar.reveal(previous);
+      else workspacePanels.setOpen('right', false, {remember:false});
+      if (left && workspacePanels.mobile) workspacePanels.reveal('left');
+    };
+  },
   openEvidenceSource: openArchitectureSource, canOpenEvidenceSource: architectureSourceNode,
   closeEvidenceSource: () => architectureSourcePanel.close(), openProjectCode: async (projectId, repositoryId = state.project?.id) => {
   if (repositoryId !== state.project?.id) {
@@ -882,9 +893,10 @@ $('coverage-open').addEventListener('click', () => {
   if (coverageCallable(node)) url.searchParams.set('node', node.id);
   location.assign(url.href);
 });
-/** Читает каталог проектов; не меняет выбор пользователя. */
-async function refreshProjects() {
+/** Обновляет список без смены проекта. Ответ прежней сборки не должен подменить снимок для перехода с пути. */
+async function refreshProjects(isCurrent = null) {
   const data = await api('/projects');
+  if (isCurrent && !isCurrent()) return;
   state.projects = data.projects;
   $('projects').replaceChildren(new Option('Выберите проект', ''));
   for (const project of data.projects) $('projects').append(new Option(project.name || project.path, project.id));
@@ -1751,7 +1763,10 @@ async function watchJob(job) {
             await openCompletedMap({ state, job, projectId: current.projectId, refreshProjects, openProject,
               hasActivePath: () => Boolean(state.pathOnGraph || pathViewer.opened), status,
               isCurrent: () => revision === jobLoadingRevision });
-          } catch (error) { status(`Индекс построен, но список не обновлён: ${error.message}`, true); }
+          } catch (error) {
+            if (revision !== jobLoadingRevision) return;
+            status(`Индекс построен, но список не обновлён: ${error.message}`, true);
+          }
         } else status('Graphify строит карту…');
         controls();
       },
@@ -1994,7 +2009,7 @@ async function restoreWorkspace(requested, transition) {
   if (!id) extensionWorkspaces.show(null);
   await workspaceNavigation.restore(requested, transition);
   if (!id || !transition.isCurrent()) return;
-  await modLoading;
+  await modLoading();
   if (!transition.isCurrent()) return;
   if (!extensionWorkspaces.show(id, { focus: true })) {
     extensionWorkspaces.show(null);
@@ -2092,22 +2107,24 @@ window.addEventListener('storage', event => { if (event.key === 'atlas-mods-revi
 window.addEventListener('pageshow', event => {
   if (event.persisted && modRevision !== modRevisionMark()) location.reload();
 });
-window.addEventListener('pagehide', event => {
-  if (event.persisted) return;
-  extensionWorkspaces.dispose();
-  void loadMods({ safe: true });
-});
-
 /** Bootstrap extension navigation in parallel with core setup. Only an extension deep link waits for mods. */
-async function initializeMods() {
+async function initializeMods(isCurrent) {
   try {
     await loadMods({ safe: new URLSearchParams(location.search).get('mods') === 'off' });
+    if (!isCurrent()) return;
     extensionWorkspaces.replace(modWorkspaces());
     if (modErrors.length) status('Ошибка мода: ' + modErrors.join('; ') + '. Встроенная карта доступна.');
     draw(false);
   } catch (error) {
-    status('Моды недоступны: ' + error.message + '. Встроенная карта доступна.');
+    if (isCurrent()) status('Моды недоступны: ' + error.message + '. Встроенная карта доступна.');
   }
 }
-modLoading = initializeMods();
+modLoading = scheduleModLoading({
+  initialize: initializeMods,
+  immediate: new URLSearchParams(location.search).has('workspace'),
+  dispose() {
+    extensionWorkspaces.dispose();
+    void loadMods({ safe: true });
+  },
+});
 initialize();

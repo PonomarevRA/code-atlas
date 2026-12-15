@@ -52,12 +52,13 @@ def test_private_health_preserves_measurement(private_api, limit):
         assert row['itemTruncated'] and 'complexity' not in row and 'complexity' in full
 
 
-def test_private_health_bounds_unicode_and_large_examples():
+@pytest.mark.parametrize('field', ['files', 'bridgeCandidates'])
+def test_private_health_bounds_unicode_and_large_examples(field):
     """
     Preserve aggregate uncertainty and whole identities when even the summary overflows.
     """
     large = 'ёж\n' * 20_000
-    review = {'status': 'partial', 'mergeRisk': 'unknown', 'files': [{'file': large}]}
+    review = {'status': 'partial', 'mergeRisk': 'unknown', field: [{'file': large}]}
     coverage = {'local': {'complete': 0, 'unknown': 1, 'total': 1}}
     organization = {'coverage': coverage, 'decompositionReview': review, 'files': [large]}
     nodes = [{'healthIdentity': str(i), 'label': 'ф' * 900, 'line': i} for i in range(120)]
@@ -75,4 +76,4 @@ def test_private_health_bounds_unicode_and_large_examples():
     }
     assert 0 < len(page['nodes']) < page['totalStoredItems'] == len(nodes)
     assert [row['healthIdentity'] for row in page['nodes']] == [str(i) for i in range(len(page['nodes']))]
-    assert review['files'] == [{'file': large}] and response['warnings'] == [large]
+    assert review[field] == [{'file': large}] and response['warnings'] == [large]

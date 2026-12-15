@@ -35,6 +35,11 @@ def diagnostic_summary(graph: dict) -> dict:
         coverage['filesWithRecoveredMembers'] = recovered
         coverage['message'] = (coverage.get('message', '')
                                + f' Из них объявления восстановлены в {recovered} файлах.').strip()
+    partial_c = diagnostics.get('partialCDefinitions')
+    if partial_c:
+        coverage['partialCDefinitions'] = dict(partial_c)
+        coverage['message'] = (coverage.get('message', '')
+                               + f" Объявлений C без связей — {partial_c['definitions']} в {partial_c['files']} файлах.").strip()
     compiler = diagnostics.get('compilerDeclarationCoverage')
     if compiler:
         coverage['compilerDeclarationCoverage'] = deepcopy(compiler)

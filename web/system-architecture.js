@@ -79,9 +79,10 @@ export class SystemArchitectureView {
    * Общий GraphView используется только для отображения, переход в код выполняется явно.
    */
   constructor({ state, view, controls, openProjectCode, getRelatedIds = () => [], onDocumentation = () => {}, onInspect = () => {},
-    openEvidenceSource = () => {}, canOpenEvidenceSource = () => false, closeEvidenceSource = () => {},
+    onInspectBlocks = onInspect, openEvidenceSource = () => {}, canOpenEvidenceSource = () => false, closeEvidenceSource = () => {},
     fetcher = (...args) => fetch(...args) }) {
     this.onInspect = onInspect;
+    this.onInspectBlocks = onInspectBlocks;
     this.openEvidenceSource = openEvidenceSource;
     this.canOpenEvidenceSource = canOpenEvidenceSource;
     this.closeEvidenceSource = closeEvidenceSource;
@@ -97,6 +98,16 @@ export class SystemArchitectureView {
     this.page = 0;
     this.status = 'idle';
     this.savedControls = new ArchitectureSavedControls(this);
+    $('module-blocks-open')?.addEventListener('click', () => {
+      if (this.blockSession) this.closeBlocks(true);
+      else void this.openBlocks();
+    });
+    $('module-blocks-close')?.addEventListener('click', () => this.closeBlocks(true));
+    $('module-blocks')?.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      this.closeBlocks(true);
+    });
     // These are wrapping status/provenance columns, not fixed-width form fields.
     $('selection').setAttribute('data-ag-width', 'content');
     $('selection').setAttribute('data-ag-width-min-em', '6');
@@ -120,6 +131,53 @@ export class SystemArchitectureView {
     $('architecture-reset')?.addEventListener('click', () => this.resetExploration());
     view.onSystemEdge = edge => this.selectEdge(edge);
   }
+  /** Загружает инспектор только при явном открытии для зафиксированного основного снимка. */
+  async openBlocks() {
+    const projectId = this.state.project?.id, snapshotId = this.state.graph.metadata?.snapshotId;
+    if (!projectId || !snapshotId || this.blockSession) return;
+    const panel = $('module-blocks'), title = $('module-blocks-title'), status = $('module-blocks-status');
+    const session = this.blockSession = new AbortController();
+    const context = this.contextKey();
+    const isCurrent = () => !session.signal.aborted && context === this.contextKey() && isSystemMode($('view-mode').value);
+    this.restoreBlocksRail = this.onInspectBlocks();
+    panel.hidden = false;
+    $('module-blocks-open').setAttribute('aria-expanded', 'true');
+    title.focus();
+    status.textContent = 'Загружаем блоки…';
+    // The host may collapse the drawer or switch activities independently of map navigation.
+    if (globalThis.MutationObserver) {
+      const hosts = [$('workspace-right'), $('activity-block-details')].filter(Boolean);
+      const observer = new MutationObserver(() => {
+        if (hosts.some(node => node.hidden)) this.closeBlocks();
+      });
+      for (const host of hosts) observer.observe(host, {attributes:true, attributeFilter:['hidden']});
+      session.signal.addEventListener('abort', () => observer.disconnect(), {once:true});
+    }
+    try {
+      const {mountModuleBlocks} = await import('./module-blocks.js');
+      if (isCurrent()) await mountModuleBlocks({projectId, snapshotId, isCurrent, fetcher:this.fetcher, title, status,
+        content:$('module-blocks-content'), signal:session.signal});
+    } catch {
+      if (isCurrent()) status.textContent = 'Не удалось загрузить инспектор. Закройте и откройте блоки снова.';
+    }
+  }
+
+  /** Прерывает чтение и восстанавливает прежние сведения об узле без изменения камеры. */
+  closeBlocks(returnFocus = false) {
+    if (!this.blockSession) return;
+    this.blockSession.abort();
+    this.blockSession = null;
+    $('module-blocks').hidden = true;
+    $('module-blocks-status').replaceChildren();
+    $('module-blocks-content').replaceChildren();
+    $('module-blocks-open').setAttribute('aria-expanded', 'false');
+    if (returnFocus) {
+      if (typeof this.restoreBlocksRail === 'function') this.restoreBlocksRail();
+      $('module-blocks-open').focus();
+    }
+    this.restoreBlocksRail = null;
+  }
+
   /**
    * Ключ из committed project/snapshot и точного related scope, а не текущего символа.
    */
@@ -128,6 +186,7 @@ export class SystemArchitectureView {
    * Сохраняет камеру последней архитектурной шкалы до переключения в код.
    */
   suspend() {
+    if (!isSystemMode($('view-mode').value)) this.closeBlocks();
     this.clearGuide();
     this.architectureFindings?.hide();
     const camera = this.view.camera;
@@ -148,6 +207,7 @@ export class SystemArchitectureView {
   }
   /** Отменяет только запрос архитектуры этого окна при явном переходе к пути. */
   cancelPending() {
+    this.closeBlocks();
     this.controller?.abort();
     this.controller = null;
     this.revision++;
@@ -160,6 +220,7 @@ export class SystemArchitectureView {
    * Отменяет транспорт, сохраняя bounded сессию при возвращении в тот же scope.
    */
   reset() {
+    this.closeBlocks();
     this.suspend(); this.onDocumentation(null); this.controller?.abort(); this.revision++;
     this.key = this.contextKey(); this.session = this.sessions.get(this.key); this.data = this.session.data;
     this.projection = null; this.displayData = null; this.selectedNodeId = null; this.selectedEdge = null;
@@ -259,6 +320,8 @@ export class SystemArchitectureView {
    */
   render(fit = false) {
     if (!isSystemMode($('view-mode').value)) return;
+    const trigger = $('module-blocks-open');
+    if (trigger) trigger.disabled = !this.state.project?.id || !this.state.graph.metadata?.snapshotId;
     const focusedGraphId = document.activeElement?.closest?.('[data-node-id]')?.getAttribute('data-node-id');
     const focusedResultId = document.activeElement?.getAttribute?.('data-architecture-result');
     if (this.key !== this.contextKey() && this.status !== 'idle') this.reset();
@@ -415,6 +478,7 @@ export class SystemArchitectureView {
    * Очищает выбор raw-символа прежде чем показывать синтетический объект.
    */
   beginSelection() {
+    this.closeBlocks();
     this.clearGuide();
     this.onInspect?.();
     this.state.selected = null;

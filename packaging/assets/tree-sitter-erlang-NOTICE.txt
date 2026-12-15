@@ -1,0 +1,8 @@
+Erlang grammar included via tree-sitter-language-pack 0.11.0
+https://github.com/WhatsApp/tree-sitter-erlang
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+The upstream Erlang grammar identifies its license as Apache-2.0.
+The Apache License, Version 2.0 is bundled in
+tree_sitter_hcl-1.2.0.dist-info/licenses/LICENSE.
+https://www.apache.org/licenses/LICENSE-2.0

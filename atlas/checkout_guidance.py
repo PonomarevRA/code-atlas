@@ -60,10 +60,11 @@ def _pattern(result: dict, suffix: str) -> dict:
     elif suffix == '/health':
         organization = (result.get('summary') or {}).get('organization') or {}
         review = organization.get('decompositionReview') or {}
-        if (review.get('filesWithMultipleGroups') or 0) > 0:
+        has_groups = (review.get('filesWithMultipleGroups') or 0) > 0
+        if has_groups or review.get('bridgeCandidates'):
             return _append(result, 'recommend_code_patterns',
                            {'task': 'Review module boundaries and merge conflicts', 'allocationBasis': 'none'},
-                           'filesWithMultipleGroups')
+                           'filesWithMultipleGroups' if has_groups else 'bridgeCandidates')
     return result
 
 
@@ -108,10 +109,18 @@ def guide_next_calls(result: dict, suffix: str, session_id: str | None, body: di
         return result
     if suffix in ('/file-search', '/health'):
         return _pattern(result, suffix)
-    if suffix not in ('/search', '/describe') or not body or result.get('provisional'):
+    if suffix not in ('/search', '/describe', '/architecture', '/module-blocks') or not body or result.get('provisional'):
         return result
     snapshot = result.get('snapshotId')
     if not snapshot or body.get('snapshotId') not in (None, snapshot):
         return result
     scope = {'sessionId': session_id, 'snapshotId': snapshot}
+    if suffix == '/architecture':
+        return _append(result, 'read_checkout_module_blocks', scope, 'inspect-import-boundaries')
+    if suffix == '/module-blocks':
+        if body.get('blockId') and body.get('collection') == 'blocks':
+            args = {**scope, 'collection': 'imports', 'depth': body['depth'],
+                    'grouping': body.get('grouping', 'functional'), 'blockId': body['blockId']}
+            return _append(result, 'read_checkout_module_blocks', args, 'verify-import-evidence')
+        return result
     return _describe(result, scope, body) if suffix == '/search' else _impact(result, scope, body)

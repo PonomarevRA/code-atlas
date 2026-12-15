@@ -11,6 +11,7 @@ UNASSIGNED_PROJECT = "__unassigned__"
 _DOTNET_SUFFIXES = {".csproj", ".fsproj", ".vbproj"}
 _PACKAGE_MANIFESTS = {"package.json", "pyproject.toml", "Cargo.toml"}
 _SOURCE_LANGUAGES = {
+    '.erl': 'erlang', '.hrl': 'erlang', '.lua': 'lua', '.tf': 'hcl', '.hcl': 'hcl',
     '.py': 'python', '.js': 'javascript', '.jsx': 'javascript',
     '.mjs': 'javascript', '.cjs': 'javascript', '.ts': 'typescript', '.tsx': 'typescript',
     '.html': 'html', '.htm': 'html', '.cs': 'csharp', '.fs': 'fsharp', '.vb': 'vb',

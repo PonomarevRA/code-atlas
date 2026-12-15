@@ -79,6 +79,16 @@ def markdown(report):
         "", f"Methods · {counts['addedMethods']} added, {counts['comparedMethods']} paired, "
         f"{counts['removedMethods']} removed. Findings · **{counts['findingCount']}**.",
     ]
+    architecture = report.get("architecture", {})
+    if architecture.get("status") in {"complete", "partial"}:
+        lines += ["", f"Architecture coverage **{architecture['status']}** · "
+                  f"**{architecture['newCount']}** new violations, "
+                  f"{architecture['appliedExceptions']} applied exceptions, "
+                  f"{len(architecture['unknownRules'])} unconfirmed rules."]
+        for item in architecture["new"][:10]:
+            lines.append(f"- `{item['ruleId']}` · {item['kind']} · see the witness in `atlas-health.json`")
+    elif architecture.get("status") == "unknown":
+        lines += ["", f"Architecture coverage **unknown** · `{architecture['reason']}`."]
     if not counts["supportedFiles"]:
         lines += ["", "**No supported files to assess in this diff.**"]
     elif not counts["changedMethods"]:

@@ -13,12 +13,13 @@ from .map_readiness import build_readiness, ratio
 # Only aggregate durations survive temporary session cleanup. Keys contain no paths or owners.
 _recent = OrderedDict()
 _lock = Lock()
-_SOURCE = frozenset('py pyi js jsx ts tsx mjs mts cjs cts cs java go rs swift kt rb cpp h c sh php html htm css'.split())
+_SOURCE = frozenset('py pyi js jsx ts tsx mjs mts cjs cts cs java go rs swift kt rb cpp h c m mm metal sh php html htm css'.split())
 
 
 def early_search_capabilities(extensions):
     """Report known file readers independently of preview mods and graph publication."""
-    names = {**SUFFIXES, '.c': 'c', '.sh': 'bash', '.html': 'html', '.htm': 'html', '.css': 'css'}
+    names = {**SUFFIXES, '.c': 'c', '.m': 'objc', '.mm': 'objc', '.metal': 'metal',
+             '.sh': 'bash', '.html': 'html', '.htm': 'html', '.css': 'css'}
     result = {}
     for extension, count in extensions.items():
         name = names.get('.' + extension)

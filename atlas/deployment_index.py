@@ -23,6 +23,31 @@ def _chart(filename: str, charts: set[str]) -> str | None:
     return None
 
 
+def _chart_values(records: dict, charts: set[str]) -> dict:
+    """Index public YAML documents from parsed records by their nearest captured chart.
+
+    Templates reuse this index. A values file can contain both usable profiles
+    and Secret documents, so filter individual documents before resolving paths.
+    """
+    profiles = {}
+    for filename, record in records.items():
+        path = PurePosixPath(filename)
+        if not path.name.lower().startswith('values') or path.suffix.lower() not in {'.yaml', '.yml'}:
+            continue
+        chart = _chart(filename, charts)
+        if chart is None:
+            continue
+        documents = record['documents']
+        for index, document in enumerate(documents):
+            if str(document.get('kind', '')).lower() == 'secret':
+                continue
+            profiles.setdefault(chart, []).append({
+                'source': record['source'], 'lines': record['lines'], 'document': document,
+                'index': index, 'multiple': len(documents) > 1,
+            })
+    return profiles
+
+
 def _build(root: Path, snapshot_id: str, files: list[str], discovery: dict) -> dict:
     """Read each bounded input once; fail individual files without removing other facts."""
     coverage = {**discovery, 'readFiles': 0, 'parseErrors': 0, 'unavailableFiles': 0,
@@ -59,16 +84,10 @@ def _build(root: Path, snapshot_id: str, files: list[str], discovery: dict) -> d
                 coverage['errors'].append({'file': filename, 'code': getattr(error, 'code', 'INVALID_CONFIGURATION')})
     charts = {filename for filename in files if PurePosixPath(filename).name == 'Chart.yaml'}
     bindings = configmaps(records, charts)
+    profiles = _chart_values(records, charts)
     facts, seen = [], set()
     for filename, record in records.items():
-        values = []
-        chart = _chart(filename, charts)
-        if record['templates'] and chart is not None:
-            for candidate, item in records.items():
-                path = PurePosixPath(candidate)
-                if path.name.startswith('values') and _chart(candidate, charts) == chart:
-                    for document in item['documents']:
-                        values.append({'document': document, 'source': item['source'], 'lines': item['lines']})
+        values = profiles.get(_chart(filename, charts), []) if record['templates'] else []
         try:
             projected = configuration_facts(record['source'], record['documents'], record['lines'], record['templates'], values,
                                             bindings=bindings, charts=charts)

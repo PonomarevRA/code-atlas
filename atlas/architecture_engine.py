@@ -15,6 +15,11 @@ def rules_identity(config: Rules) -> str:
         item = rule.model_dump()
         for key in ('layers', 'target', 'relations'):
             item[key] = sorted(set(item[key]))
+        # Сохраняем совместимость со старыми baseline без исключений.
+        if rule.exceptions:
+            item['exceptions'] = sorted(entry.key() for entry in rule.exceptions)
+        else:
+            item.pop('exceptions')
         rules.append(item)
     return fingerprint({'version': config.version, 'pythonRoot': config.pythonRoot, 'exclude': sorted(set(config.exclude)), 'layers': sorted(layers, key=lambda item: item['id']),
                         'rules': sorted(rules, key=lambda item: item['id'])})
@@ -49,6 +54,8 @@ def evaluate(config: Rules, facts: dict) -> dict:
         sources = set().union(*(set(facts['layers'].get(layer, [])) for layer in rule.layers))
         targets = set().union(*(set(facts['layers'].get(layer, [])) for layer in rule.target)) if rule.target else sources
         edges = []
+        exceptions = {item.key() for item in rule.exceptions}
+        allowed = set()
         ambiguous = any(reason.startswith(('overlapping-selector:', 'unknown-project:', 'ambiguous-project-ownership'))
                         for layer in names for reason in facts['layerReasons'].get(layer, []))
         for edge in facts['edges']:
@@ -65,7 +72,11 @@ def evaluate(config: Rules, facts: dict) -> dict:
             elif edge['source'] in facts['errors'] or edge['target'] in facts['errors'] or ambiguous or not compatible:
                 reasons.append('ambiguous-or-stale-evidence')
             else:
-                edges.append(edge)
+                key = (edge['source'], edge['target'], edge['relation'])
+                if key in exceptions:
+                    allowed.add(key)
+                else:
+                    edges.append(edge)
         edges.sort(key=lambda edge: (edge['source'], edge['target'], edge['relation'], edge.get('line') or 0))
         retained, total = [], 0
         remaining = max(0, MAX_FINDINGS - len(findings))
@@ -91,6 +102,7 @@ def evaluate(config: Rules, facts: dict) -> dict:
         results.append({'ruleId': rule.id, 'status': status, 'reasons': sorted(set(reasons))[:100],
                         'reasonsTruncated': len(set(reasons)) > 100, 'findingCount': total,
                         'findingsTruncated': limited, 'selectedFiles': len(selected),
+                        'appliedExceptions': len(allowed), 'unusedExceptions': len(exceptions - allowed),
                         'coverage': 'unknown' if reasons else 'complete'})
     counts = {status: sum(item['status'] == status for item in results) for status in ('passed', 'violated', 'unknown')}
     status = 'violated' if counts['violated'] else ('unknown' if counts['unknown'] else 'passed')

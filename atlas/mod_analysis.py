@@ -74,8 +74,15 @@ def _validate_build_providers(rules: dict) -> None:
 
 def _validate_providers(rules: dict) -> None:
     """Reject overlapping active providers rather than selecting facts by package name order."""
-    extensions, annotations = {}, {}
+    from .file_language_context import FILE_STRATEGIES
+    extensions, annotations, file_strategies = {}, {}, set()
     for rule in rules['projectRules']:
+        strategy = rule.get('runtimeAnalysis')
+        if strategy in FILE_STRATEGIES:
+            if strategy in file_strategies:
+                from .mod_store import ModError
+                raise ModError(f'Conflicting analysis strategies for {strategy}')
+            file_strategies.add(strategy)
         for extension in rule['extensions']:
             if extension in extensions:
                 from .mod_store import ModError

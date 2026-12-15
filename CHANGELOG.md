@@ -4,6 +4,24 @@ For each stable version, record one to five short user-facing changes in Russian
 
 Для каждой стабильной версии добавляйте от одного до пяти коротких пунктов на русском и английском. Опишите, что пользователь сможет сделать или что стало работать лучше. Инструкции по установке и внутренние изменения ведите отдельно.
 
+## [0.1.14]
+
+### Русский
+
+- На карте архитектуры можно раскрыть функциональный блок, увидеть его публичные интерфейсы и проследить импорты до исходных файлов.
+- Через MCP агенты могут проверить связи между блоками и предложить, какие файлы и функции стоит оставить вместе.
+- Atlas Health показывает в запросе на слияние новые нарушения правил зависимостей с учётом разрешённых исключений.
+- Появились модули для Erlang, Lua и HCL. Atlas также лучше распознаёт исходники Metal и Objective-C.
+- Если открыть путь от точки входа во время обновления карты, завершение фоновой загрузки больше не возвращает к обзору.
+
+### English
+
+- Expand a functional block on the architecture map to inspect public interfaces and trace imports back to source files.
+- Agents can use MCP to check dependencies between blocks and suggest which files and functions to keep together.
+- Atlas Health flags new dependency rule violations in merge and pull requests while respecting allowed exceptions.
+- New modules support Erlang, Lua and HCL. Atlas also recognizes more Metal and Objective-C code.
+- When you open a path from an entry point during a map refresh, the path stays open as background loading finishes.
+
 ## [0.1.13]
 
 ### Русский

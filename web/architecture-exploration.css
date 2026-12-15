@@ -154,3 +154,28 @@ svg .architecture-route-focused .community-edge.system-edge:not(.architecture-gu
   height: min(60dvh, 42rem);
   border: 1px solid GrayText;
 }
+
+/* The block inspector borrows the Details rail and leaves its previous selection intact. */
+#module-blocks:not([hidden]) + #selection {display:none;}
+#module-blocks:not([hidden]), #module-blocks-content, #module-blocks section {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:.5rem; min-inline-size:0; overflow-wrap:anywhere;
+}
+#module-blocks :is(header,nav) {display:flex; align-items:center; justify-content:space-between; gap:.5rem; flex-wrap:wrap;}
+#module-blocks :is(h3,h4,p,button) {margin:0; max-inline-size:100%; min-inline-size:0;}
+#module-blocks h3 {font-size:1rem;}
+#module-blocks h4 {font-size:.9375rem;}
+#module-blocks p, #module-blocks-open {font-size:.875rem;}
+#module-blocks button, #module-blocks-open {
+  min-block-size:max(2rem,var(--ag-control-height,2rem)); block-size:auto; white-space:normal; overflow-wrap:anywhere; text-align:start;
+}
+#module-blocks button {font-size:.875rem; justify-content:flex-start;}
+#module-blocks button.module-block {display:grid; grid-template-columns:minmax(0,1fr); gap:.25rem; padding:.5rem;}
+#module-blocks .module-block span {font-weight:400;}
+#module-blocks .module-neighbor button {inline-size:100%;}
+#module-blocks summary {cursor:pointer; padding-block:.375rem; font-size:.875rem;}
+#module-blocks details p {padding-block:.25rem;}
+#module-blocks .muted {color:inherit;}
+#module-blocks :focus-visible {outline:2px solid var(--atlas-accent,Highlight); outline-offset:2px;}
+#module-blocks-status {font-size:.875rem;}
+#module-blocks-status:empty {display:none;}
+#module-blocks section {border-block-start:1px solid var(--atlas-border,currentColor); padding-block-start:.75rem;}

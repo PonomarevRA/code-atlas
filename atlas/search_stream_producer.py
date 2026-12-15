@@ -7,7 +7,7 @@ from .agent_views import searchable_coordinates
 from .map_maintenance import map_operation
 from .mcp_response_budget import json_bytes
 from .search_relevance import match_priority
-from .snapshot_object_store import read_object
+from .snapshot_object_store import read_object, read_snapshot_bytes
 from .store import StoreError
 
 
@@ -71,8 +71,8 @@ def _plan(path):
         prefix = source.read(80)
         cap = snapshot_objects.MAX_MANIFEST_BYTES if b'"_snapshotManifest"' in prefix else MAX_LEGACY_BYTES
         source.seek(0)
-        data = source.read(cap + 1)
-    if len(data) > cap:
+        data = read_snapshot_bytes(source, cap)
+    if data is None:
         return [], False, []
     document = json.loads(data)
     manifest = snapshot_objects._manifest(document)

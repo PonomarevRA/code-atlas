@@ -161,3 +161,12 @@ uses explicit Atlas tokenization; E is not seconds or defect count, and is not M
 Full drafts provide estimated readabilityScore; scenario projections do not. Compare
 R only with complete matching profile versions and equal assessment bases.
 See `docs/code-health.md` for the score definitions and review boundaries.
+
+## Reviewing a proposed module boundary
+
+Look for `summary.organization.decompositionReview.bridgeCandidates` even when
+`filesWithMultipleGroups` is zero. Follow example lines and check `callCoverage`,
+shared state, callers, contracts and tests. The optional pattern suggestion in
+`nextCalls` is a review aid. A bridge does not prove that moving code is safe or
+that a merge will conflict. Missing or truncated examples do not establish that
+a file is cohesive. Use the saved record for a truncated preview.

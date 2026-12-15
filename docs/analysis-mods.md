@@ -117,6 +117,32 @@ Python, JavaScript, TypeScript, Go, C++, Kotlin, PHP, Rust and Swift. These pack
 declare project discovery only; they do not claim identical language-flow
 capabilities or resolve every build-system configuration.
 
+## File-level evidence for Erlang, Lua and HCL
+
+These three bundled mods can be enabled or disabled independently. Each
+manifest selects a fixed parser in Atlas. The parser never runs project code.
+
+| Mod | Files | Static evidence |
+| --- | --- | --- |
+| `language-erlang` | `.erl`, `.hrl` | OTP module, behaviours, exports and callbacks with arity, records and include names |
+| `language-lua` | `.lua` | Functions, methods, literal imports, dynamic require locations and return shape |
+| `language-hcl` | `.tf`, `.hcl` | Terraform and Terragrunt blocks, counts and references. The context omits configuration values and excludes state and tfvars files |
+
+During a build, call `search_checkout_file` with a relative path and a name
+to search the working file's anchors. Inspect `languageRuntimeContext` for
+the file summary. After rebuilding, `describe_checkout_node` exposes the
+captured summary in `analysisFacts.languageRuntimeContext`. Compare source
+hashes before combining working-tree and snapshot evidence. Lines start at 1.
+The summary describes a file, so a reference there does not prove a call
+from the selected function or a deployed resource.
+
+Snapshot collection checks the captured hash and limits input to 1 MiB per
+file, 2,048 candidate files and 64 MiB per language. Inspect
+`metadata.languageRuntimeContexts[language].coverage` for skipped inputs,
+status counts and truncated files. A partial result can still contain useful
+anchors. Missing grammars leave the baseline graph available. Rebuild after
+changing the mod selection to refresh captured facts.
+
 ## Test annotations and data
 
 Library rules declare exact fully qualified annotation names and one role:

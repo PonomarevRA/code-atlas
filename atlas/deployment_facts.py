@@ -204,18 +204,66 @@ def source_documents(source: dict):
 
 
 def _lookup(document: dict, path: list):
-    """Read a literal values path only; functions, indexes and implicit overrides stay unknown."""
+    """Return a public string for a literal path in one values document, otherwise None."""
     value = document
     for key in path:
-        if not isinstance(value, dict) or key not in value:
+        if SENSITIVE.search(key) or not isinstance(value, dict) or key not in value:
             return None
         value = value[key]
     return value if isinstance(value, str) else None
 
 
+def _helm_bindings(source, templates, variant):
+    """Return token values, source references and a profile ID for one candidate document.
+
+    Keep the original file path in evidence. A document suffix distinguishes
+    profiles sharing a file even if their concrete destinations are identical.
+    """
+    context = variant['source']['file'] if variant else ''
+    if variant and variant['multiple']:
+        context += f".document-{variant['index'] + 1}"
+    resolved, references = {}, {}
+    for template in templates:
+        path = template['valuePath']
+        value = _lookup(variant['document'], path) if variant and template['resolvable'] else None
+        token = template['token']
+        resolved[token] = value if value is not None else token
+        evidence = []
+        if value is not None:
+            evidence.append({'file': variant['source']['file'],
+                             'line': variant['lines'].get((variant['index'], tuple(path)), 1),
+                             'sourceHash': variant['source']['sourceByteHash']})
+        references[token] = {'kind': 'helm-values', 'key': '.'.join(path),
+                             'name': variant['source']['file'] if variant else source['file'],
+                             'resolved': value is not None, 'evidence': evidence}
+    return resolved, references, context
+
+
+def _environment_bindings(document, source, bindings, charts):
+    """Yield names, values, locations and independently verified configuration references.
+
+    Only captured ConfigMaps supply values. A Secret reference stays opaque,
+    even if a manifest also claims a resolved value for the same variable.
+    """
+    for name, value, origin, value_from in _environment(document):
+        proof = None
+        if value_from:
+            secret = value_from.get('secretKeyRef')
+            config = value_from.get('configMapKeyRef')
+            if isinstance(secret, dict):
+                value = None
+                proof = {'kind': 'secret', 'name': safe_name(secret.get('name')),
+                         'key': safe_name(secret.get('key')), 'resolved': False}
+            elif isinstance(config, dict):
+                value, proof = resolve_configmap(config, document, source, bindings, charts)
+        yield name, value, origin, proof
+    if bindings:
+        yield from env_from(document, source, bindings, charts)
+
+
 def configuration_facts(source: dict, documents: list, coordinates: dict,
                         templates: list, values: list[dict], *, bindings=None, charts=None) -> list[dict]:
-    """Project declared dependencies and explicit env bindings, separately for each values file.
+    """Return static dependency facts from parsed documents, source coordinates and optional chart bindings.
 
     Values are alternative profiles. A template is resolved only from one captured
     values document at a time; no active environment or override order is invented.
@@ -225,24 +273,14 @@ def configuration_facts(source: dict, documents: list, coordinates: dict,
     for document_index, document in enumerate(documents):
         if str(document.get('kind', '')).lower() == 'secret':
             continue
+        # Reuse the preprocessed document across all candidate values files.
+        scalars = list(_scalars(document))
+        aliases = broker_alias_index(scalars)
+        environments = list(_environment_bindings(document, source, bindings or {}, charts or set()))
         variants = values if templates and values else [None]
         for variant in variants:
-            resolved, references = {}, {}
-            for template in templates:
-                value = _lookup(variant['document'], template['valuePath']) if variant and template['resolvable'] else None
-                token = template['token']
-                resolved[token] = value if value is not None else token
-                references[token] = {'kind': 'helm-values', 'name': variant['source']['file'] if variant else source['file'],
-                                     'key': '.'.join(template['valuePath']), 'resolved': value is not None,
-                                     'evidence': []}
-                if value is not None:
-                    references[token]['evidence'] = [{'file': variant['source']['file'],
-                        'line': variant['lines'].get((0, tuple(template['valuePath'])), 1),
-                        'sourceHash': variant['source']['sourceByteHash']}]
-            context = variant['source']['file'] if variant else ''
+            resolved, references, context = _helm_bindings(source, templates, variant)
             seen = set()
-            scalars = list(_scalars(document))
-            aliases = broker_alias_index(scalars)
             for path, value in scalars:
                 # Env fields need the declared env name, not a path ending in '.value'.
                 if any(part in {'env', 'environment', 'environments'} and index + 1 < len(path) and path[index + 1].isdigit()
@@ -258,33 +296,16 @@ def configuration_facts(source: dict, documents: list, coordinates: dict,
                 if fact:
                     result.append(fact)
                     seen.add(fact['id'])
-            environments = list(_environment(document))
-            if bindings:
-                for name, value, origin, proof in env_from(document, source, bindings, charts or set()):
-                    environments.append((name, value, origin, {'resolvedConfigMap': proof}))
-            for name, value, origin, value_from in environments:
+            for name, value, origin, proof in environments:
                 path = _key_parts(name)
                 line = coordinates.get((document_index, origin + ('name',)),
                                        coordinates.get((document_index, origin), 1))
-                reference = references.get(value) if isinstance(value, str) else None
-                actual = resolved.get(value, value) if isinstance(value, str) else value
-                if value_from:
-                    for key, kind in [('secretKeyRef', 'secret'), ('configMapKeyRef', 'configmap')]:
-                        ref = value_from.get(key)
-                        if isinstance(ref, dict):
-                            reference = {'kind': kind, 'name': safe_name(ref.get('name')),
-                                         'key': safe_name(ref.get('key')), 'resolved': False}
-                            actual = None
-                            if kind == 'configmap' and bindings:
-                                actual, reference = resolve_configmap(ref, document, source, bindings, charts or set())
-                    if 'resolvedConfigMap' in value_from:
-                        reference = value_from['resolvedConfigMap']
-                fact = _fact(source, path, actual, line, context=context)
+                actual, reference = value, proof
+                if reference is None and isinstance(value, str):
+                    actual = resolved.get(value, value)
+                    reference = references.get(value)
+                fact = _fact(source, path, actual, line, context=context, binding=reference)
                 if fact and fact['id'] not in seen:
-                    if reference:
-                        fact['configurationReference'] = {key: reference[key] for key in ('kind', 'name', 'key', 'resolved') if key in reference}
-                        fact['configurationBindingKnown'] = reference['resolved']
-                        fact['evidence'].extend(reference.get('evidence', []))
                     result.append(fact)
                     seen.add(fact['id'])
     return result

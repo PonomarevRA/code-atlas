@@ -8,3 +8,9 @@ tree-sitter-javascript==0.25.0
 tree-sitter-python==0.25.0
 tree-sitter-rust==0.24.2
 tree-sitter-typescript==0.23.2
+# Strict architecture policy validation (same versions as requirements.lock).
+annotated-types==0.8.0
+pydantic==2.13.5
+pydantic-core==2.46.5
+typing-extensions==4.16.0
+typing-inspection==0.4.4

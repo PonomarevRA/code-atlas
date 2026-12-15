@@ -2,3 +2,8 @@
 graphifyy[mcp]==0.9.85
 # Bounded event validation for deferred JSON artifacts.
 ijson==3.4.0.post0
+# Graphify uses the offline language pack for Erlang and R, plus the HCL binding for Terraform.
+tree-sitter-language-pack==0.11.0
+tree-sitter-embedded-template==0.25.0
+tree-sitter-yaml==0.7.2
+tree-sitter-hcl==1.2.0

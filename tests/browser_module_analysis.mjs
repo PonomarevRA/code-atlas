@@ -87,7 +87,8 @@ try {
   await proposals.getByRole('checkbox').first().check();
   assert.ok(await proposals.locator('rect[stroke-width="4"]').count() > 0);
   await proposals.getByRole('button', {name: 'Проверить обновление'}).click();
-  await page.waitForFunction(() => !document.querySelector('#module-proposals').hasAttribute('aria-busy'));
+  // The controller marks its output busy. The outer section never acquires this attribute.
+  await page.waitForFunction(() => !document.querySelector('#module-proposals [data-proposal-output]').hasAttribute('aria-busy'));
   assert.match(await proposals.locator('[data-proposal-status]').innerText(), /Готово/);
   assert.ok(await proposals.locator('rect[stroke-width="4"]').count() > 0);
   assert.equal(await page.locator('#snapshot').inputValue(), 'first');

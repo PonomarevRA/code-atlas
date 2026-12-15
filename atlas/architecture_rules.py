@@ -31,6 +31,29 @@ class Layer(StrictModel):
         return self
 
 
+class EdgeException(StrictModel):
+    """Разрешает одну направленную связь по точным путям и требует обоснование."""
+    source: str = Field(min_length=1, max_length=300)
+    target: str = Field(min_length=1, max_length=300)
+    relation: Relation
+    reason: str = Field(min_length=1, max_length=300)
+
+    @model_validator(mode='after')
+    def literal_paths(self):
+        """Исключение не может расширить область шаблоном или выйти за корень."""
+        for path in (self.source, self.target):
+            if (any(part in {'', '.', '..'} for part in path.split('/'))
+                    or any(char in path for char in '*?[]\\:') or not path.isprintable()):
+                raise ValueError('Exceptions require literal relative POSIX paths')
+        if not self.reason.strip() or not self.reason.isprintable():
+            raise ValueError('Exception requires a readable reason')
+        return self
+
+    def key(self):
+        """Строка исходника и пояснение не влияют на совпадение ребра."""
+        return self.source, self.target, self.relation
+
+
 class Rule(StrictModel):
     """Запрет направленного ребра или цикла внутри выбранных слоёв."""
     id: str = Field(min_length=1, max_length=80, pattern=r'^[A-Za-z0-9_.-]+$')
@@ -38,12 +61,17 @@ class Rule(StrictModel):
     layers: list[str] = Field(min_length=1, max_length=32)
     target: list[str] = Field(default_factory=list, max_length=32)
     relations: list[Relation] = Field(min_length=1, max_length=3)
+    exceptions: list[EdgeException] = Field(default_factory=list, max_length=64)
 
     @model_validator(mode='after')
     def direction(self):
         """Не допускает неявную целевую область или лишнюю цель для циклов."""
         if (self.kind == 'forbidden') != bool(self.target):
             raise ValueError('Only forbidden rules require target layers')
+        if any(item.relation not in self.relations for item in self.exceptions):
+            raise ValueError('Exception relation must belong to this rule')
+        if len({item.key() for item in self.exceptions}) != len(self.exceptions):
+            raise ValueError('Duplicate directed exception')
         return self
 
 

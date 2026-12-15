@@ -17,7 +17,7 @@ def compatible_tree(language, source, parser):
     """Parse original bytes first; retry only a known bounded grammar incompatibility."""
     tree = parser.parse(source)
     adaptation = None
-    if tree.root_node.has_error and language in {'swift', 'c', 'cpp'}:
+    if tree.root_node.has_error and language in {'swift', 'c', 'cpp', 'metal', 'typescript', 'scala'}:
         result = _view_builder()(language, source, parser)
         if result is not None:
             tree = parser.parse(result['source'])

@@ -16,6 +16,15 @@ python packaging/build.py
 
 PyInstaller onedir includes Python, Graphify, grammars, Graphistry/igraph, Pillow, web assets, skill and wiki. Build does not install packages itself. Put the licensed Noto font/license and icon variants in `packaging/assets` before building. Root CI owns signing/publishing; unsigned local macOS builds are not notarized.
 
+Offline grammar checks parse SQL, Erlang, R and Terraform fixtures before compilation.
+Graphify uses `tree-sitter-language-pack==0.11.0` for Erlang and R. Only these
+two bindings from the pack are bundled. The build includes the four grammar wheels' license files
+and separate notices for [Erlang](https://github.com/WhatsApp/tree-sitter-erlang)
+and [R](https://github.com/r-lib/tree-sitter-r).
+The language pack publishes wheels for macOS x64/ARM64, Linux glibc x64/ARM64
+and Windows x64. Native Windows ARM64 and musl builds need a compatible wheel
+before these targets can be qualified.
+
 Document modules are compiled ahead of time through Cython into native `.pyd`/DLL
 extensions on Windows and `.so` extensions on macOS/Linux. Compilation happens in
 `build/native-documents/overlay`, never in the source checkout or on the target

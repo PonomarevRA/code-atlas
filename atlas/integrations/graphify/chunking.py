@@ -14,14 +14,20 @@ MAX_REPORT_BYTES = 16 * 1024 * 1024
 def _validate_parser_views(value, identities):
     """Fence compatibility metadata to original source hashes and bounded coordinate maps."""
     policies = {'swift': ('swift-optional-cast-coalescing-v3', 'swift-effect-condition-v2'),
-                'c': ('c11-atomic-scalar-v1',),
+                'c': ('c11-atomic-scalar-v1', 'c-conditional-initializer-v1', 'c-pg-list-iteration-v1'),
                 'csharp': ('csharp-contextual-syntax-v1',),
                 'java': ('java-flexible-this-constructor-v1',),
+                'typescript': ('tsx-text-ampersand-v1',),
+                'scala': ('scala-lambda-argument-v1',),
+                'metal': ('metal-qualifiers-v1',),
                 'cpp': ('v8-cpp-declaration-annotations-v1', 'v8-cpp-header-grammar-v1')}
     suffixes = {'swift': {'.swift'}, 'c': {'.c'}, 'csharp': {'.cs'}, 'java': {'.java'},
-                'cpp': {'.cc', '.cpp', '.cxx', '.h', '.hpp'}}
+                'typescript': {'.tsx'}, 'scala': {'.scala'},
+                'metal': {'.metal'}, 'cpp': {'.cc', '.cpp', '.cxx', '.h', '.hpp'}}
     known = {item['file']: item for item in identities}
-    if (not isinstance(value, dict) or value.get('version') not in {'atlas-parser-views-v5', 'atlas-parser-views-v6', 'atlas-parser-views-v7', 'atlas-parser-views-v8'}
+    versions = ('atlas-parser-views-v5', 'atlas-parser-views-v6', 'atlas-parser-views-v7',
+                'atlas-parser-views-v8', 'atlas-parser-views-v9', 'atlas-parser-views-v10', 'atlas-parser-views-v11')
+    if (not isinstance(value, dict) or value.get('version') not in versions
             or type(value.get('count')) is not int or not 0 <= value['count'] <= len(known)
             or not isinstance(value.get('files'), list)
             or len(value['files']) != min(value['count'], 256)
@@ -38,9 +44,13 @@ def _validate_parser_views(value, identities):
                 or record.get('policy') not in policies[language]
                 or Path(path).suffix.lower() not in suffixes[language]
                 or (language == 'csharp' and value['version'] == 'atlas-parser-views-v5')
-                or (language == 'java' and (value['version'] not in {'atlas-parser-views-v7', 'atlas-parser-views-v8'}
+                or (language == 'java' and (value['version'] not in versions[2:]
                                             or record.get('extractionFactsPreserved') is not True))
-                or (language == 'cpp' and value['version'] != 'atlas-parser-views-v8')
+                or (language == 'cpp' and value['version'] not in versions[3:])
+                or (language == 'metal' and value['version'] not in versions[4:])
+                or ((language in {'typescript', 'scala'} or record.get('policy') == 'c-pg-list-iteration-v1')
+                    and value['version'] not in versions[6:])
+                or (record.get('policy') == 'c-conditional-initializer-v1' and value['version'] not in versions[5:])
                 or record.get('sourceHash') != identity['sha256']
                 or not isinstance(record.get('parserViewHash'), str)
                 or re.fullmatch(r'[a-f0-9]{64}', record['parserViewHash']) is None
@@ -55,14 +65,21 @@ def _validate_parser_views(value, identities):
         if (not isinstance(edits, list) or not (0 if header_retry else 1) <= len(edits) <= 512
                 or not isinstance(insertions, list) or len(insertions) > 128):
             raise ValueError('Invalid parser adaptation bounds')
-        if (language == 'java' and len(edits) > 32) or (language == 'cpp' and len(edits) > 128):
+        if ((language == 'java' and len(edits) > 32)
+                or (language == 'scala' and len(edits) % 2)
+                or ((language in {'cpp', 'scala', 'typescript'} or record['policy'] == 'c-pg-list-iteration-v1')
+                    and len(edits) > 128)):
             raise ValueError('Invalid parser adaptation bounds for language')
+        if record['policy'] == 'c-conditional-initializer-v1' and (len(edits) > 128 or len(edits) % 2):
+            raise ValueError('Invalid conditional initializer directive pairs')
         previous = -1
         for edit in edits:
             if (not isinstance(edit, dict) or set(edit) != {'startByte', 'endByte'}
                     or type(edit['startByte']) is not int or type(edit['endByte']) is not int
                     or not 0 <= edit['startByte'] < edit['endByte'] <= identity['bytes']
                     or edit['startByte'] < previous
+                    or (language == 'scala' and edit['endByte'] - edit['startByte'] != 2)
+                    or (language == 'typescript' and edit['endByte'] - edit['startByte'] != 1)
                     or (language == 'java' and edit['endByte'] - edit['startByte'] != 4)):
                 raise ValueError('Invalid parser adaptation edit')
             previous = edit['endByte']
@@ -181,6 +198,32 @@ def read_chunk_report(output: Path) -> dict:
         fingerprint = sha256(json.dumps(identities, sort_keys=True).encode()).hexdigest()
         if fingerprint != report.get('sourceFingerprint'):
             raise ValueError('Captured source fingerprint mismatch')
+    if 'parseErrorIndices' in report:
+        _validate_parse_indices(report, identities)
     if 'parserAdaptations' in report:
         _validate_parser_views(report['parserAdaptations'], identities or [])
     return report
+
+
+def _validate_parse_indices(report, identities):
+    """Bind the uncapped parse-error inventory to the sampled issues and failure count."""
+    indices = report['parseErrorIndices']
+    diagnostics = report.get('analysisDiagnostics')
+    if (identities is None or not diagnostics or not isinstance(indices, list)
+            or len(indices) > diagnostics['failedFileCount']):
+        raise ValueError('Invalid parse error inventory')
+    previous = -1
+    paths = set()
+    for index in indices:
+        if type(index) is not int or not previous < index < len(identities):
+            raise ValueError('Invalid parse error position')
+        previous = index
+        paths.add(identities[index]['file'])
+    other_failures = 0
+    for issue in diagnostics['issues']:
+        if issue['code'] != 'PARSE_ERROR' and not issue.get('excludedData'):
+            other_failures += 1
+        if (issue['path'] in paths) != (issue['code'] == 'PARSE_ERROR'):
+            raise ValueError('Contradictory parse error inventory')
+    if len(indices) + other_failures > diagnostics['failedFileCount']:
+        raise ValueError('Excess parse error positions for the failure count')

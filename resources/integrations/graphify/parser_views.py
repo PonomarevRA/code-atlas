@@ -4,27 +4,33 @@ from functools import lru_cache
 from pathlib import Path
 import runpy
 
-VERSION = 'atlas-parser-views-v8'
+VERSION = 'atlas-parser-views-v11'
 POLICIES = {'swift': ('swift-optional-cast-coalescing-v3', 'swift-effect-condition-v2'),
-            'c': ('c11-atomic-scalar-v1',),
+            'c': ('c11-atomic-scalar-v1', 'c-conditional-initializer-v1', 'c-pg-list-iteration-v1'),
             'csharp': ('csharp-contextual-syntax-v1',),
             'java': ('java-flexible-this-constructor-v1',),
+            'typescript': ('tsx-text-ampersand-v1',),
+            'scala': ('scala-lambda-argument-v1',),
+            'metal': ('metal-qualifiers-v1',),
             'cpp': ('v8-cpp-declaration-annotations-v1', 'v8-cpp-header-grammar-v1')}
 _NORMALIZERS = {'swift': ('swift_parser_view.py', 'swift_condition_view.py'),
-                'c': ('c_atomic_compat.py',),
+                'c': ('c_atomic_compat.py', 'c_initializer_view.py', 'c_iteration_view.py'),
                 'csharp': ('csharp_parser_view.py',),
                 'java': ('java_flexible_constructor.py',),
+                'typescript': ('tsx_text_view.py',),
+                'scala': ('scala_lambda_view.py',),
+                'metal': ('apple_sources.py',),
                 'cpp': ('v8_cpp_parser_view.py',)}
 
 
-@lru_cache(maxsize=6)
+@lru_cache(maxsize=16)
 def _normalizer(filename):
     """Load only fixed reviewed sibling resources in either provider interpreter."""
     return runpy.run_path(str(Path(__file__).with_name(filename)))['normalize']
 
 
 def parser_view(language, source, parser):
-    """Return a fully reparsed semantic-equivalent view, or retain the original failure."""
+    """Return a fully reparsed static view, or retain the original failure."""
     if language not in POLICIES:
         return None
     result = None

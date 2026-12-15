@@ -69,6 +69,22 @@ def _checked_object(root: Path, digest: str, *, create: bool):
     return path, info
 
 
+def read_snapshot_bytes(source, limit: int) -> bytes | None:
+    """Read an open snapshot file from offset zero, returning None when over budget.
+
+    The format ceiling can be hundreds of MiB. Size the buffer from the open
+    descriptor and allow one extra byte to detect growth during the read.
+    Truncation also invalidates the read, even for an otherwise valid JSON prefix.
+    """
+    size = os.fstat(source.fileno()).st_size
+    if not 0 <= size <= limit:
+        return None
+    content = source.read(size + 1)
+    if len(content) != size:
+        raise ValueError('Snapshot file changed while reading')
+    return content
+
+
 def read_object(root: Path, reference: dict) -> object:
     """
     Read one bounded object and verify exact compressed stream, length and SHA-256.
@@ -82,8 +98,8 @@ def read_object(root: Path, reference: dict) -> object:
         raise ValueError('Invalid snapshot object reference')
     path = checked_object_path(root, reference.get('hash'))
     with path.open('rb') as source:
-        encoded = source.read(MAX_COMPRESSED_BYTES + 1)
-    if len(encoded) > MAX_COMPRESSED_BYTES:
+        encoded = read_snapshot_bytes(source, MAX_COMPRESSED_BYTES)
+    if encoded is None:
         raise ValueError('Snapshot object exceeds compressed budget')
     decoder = zlib.decompressobj(wbits=31)
     try:

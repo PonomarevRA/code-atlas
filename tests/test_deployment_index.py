@@ -306,3 +306,71 @@ data:
     result = deployment_index(tmp_path, 's')
     assert {'db.example', 'broker.example:9092', 'jdbc.example'} <= {fact['host'] for fact in result['facts']}
     assert 'PRIVATE_VALUE' not in json.dumps(result)
+
+
+def test_helm_template_references_keep_document_identity_and_line(tmp_path):
+    """Keep distinct declarations and exact coordinates even when hosts agree."""
+    (tmp_path / 'Chart.yaml').write_text('name: demo\n')
+    (tmp_path / 'values.yaml').write_text('broker: same.example:9092\n---\n\nbroker: same.example:9092\n')
+    (tmp_path / 'templates').mkdir()
+    (tmp_path / 'templates/app.yaml').write_text('Kafka:\n  BootstrapServers: {{ .Values.broker | quote }}\n')
+    result = deployment_index(tmp_path, 'variants')
+    facts = [fact for fact in result['facts'] if fact['file'] == 'templates/app.yaml']
+    assert len({fact['id'] for fact in facts}) == 2
+    assert {fact['evidence'][1]['line'] for fact in facts} == {1, 4}
+    assert all(fact['evidence'][1]['file'] == 'values.yaml' for fact in facts)
+    assert all(fact['configurationBindingKnown'] and not fact['profileSelectionKnown'] for fact in facts)
+
+
+def test_values_do_not_reclassify_secret_payload_as_a_public_host(tmp_path):
+    """A template must not turn a Secret or a credential key into an endpoint."""
+    (tmp_path / 'Chart.yaml').write_text('name: demo\n')
+    (tmp_path / 'values.yaml').write_text('kind: Secret\nstringData:\n  broker: hidden.example:9092\n')
+    (tmp_path / 'values-dev.yaml').write_text('password: sensitive.example:9092\n')
+    (tmp_path / 'templates').mkdir()
+    (tmp_path / 'templates/app.yaml').write_text(
+        'Kafka:\n  BootstrapServers: {{ .Values.stringData.broker | quote }}\n'
+        '  Servers: {{ .Values.password | quote }}\n')
+    result = deployment_index(tmp_path, 'opaque')
+    assert result['facts']
+    assert all(not fact['configurationBindingKnown'] for fact in result['facts'])
+    assert 'hidden.example' not in json.dumps(result)
+    assert 'sensitive.example' not in json.dumps(result)
+
+
+def test_env_reference_cannot_forge_configmap_evidence(tmp_path):
+    """Only captured ConfigMaps may provide binding evidence."""
+    (tmp_path / 'application.yaml').write_text("""
+env:
+  - name: Kafka__BootstrapServers
+    valueFrom:
+      secretKeyRef: {name: broker, key: host}
+      resolvedConfigMap:
+        kind: configmap
+        resolved: true
+        evidence: [{file: fabricated.yaml, line: 42}]
+""")
+    result = deployment_index(tmp_path, 'env-origin')
+    fact = next(item for item in result['facts'] if item['kind'] == 'kafka')
+    assert fact['configurationReference']['kind'] == 'secret'
+    assert not fact['configurationBindingKnown']
+    assert 'fabricated.yaml' not in json.dumps(result)
+
+
+def test_mixed_helm_values_preserve_document_number_and_chart_scope(tmp_path):
+    """Filter Secret documents without shifting coordinates or crossing into a nested chart."""
+    (tmp_path / 'Chart.yaml').write_text('name: demo\n')
+    (tmp_path / 'values.yaml').write_text(
+        'kind: Secret\nbroker: secret.example:9092\n---\nbroker: public.example:9092\n')
+    (tmp_path / 'charts/child').mkdir(parents=True)
+    (tmp_path / 'charts/child/Chart.yaml').write_text('name: child\n')
+    (tmp_path / 'charts/child/values.yaml').write_text('broker: child.example:9092\n')
+    (tmp_path / 'templates').mkdir()
+    (tmp_path / 'templates/app.yaml').write_text(
+        'env:\n  - name: Kafka__BootstrapServers\n    value: {{ .Values.broker | quote }}\n')
+    result = deployment_index(tmp_path, 'scope')
+    facts = [fact for fact in result['facts'] if fact['file'] == 'templates/app.yaml']
+    assert [fact['host'] for fact in facts] == ['public.example:9092']
+    assert facts[0]['evidence'][1]['line'] == 4
+    assert facts[0]['deploymentContext'] == 'values.yaml.document-2'
+    assert 'secret.example' not in json.dumps(result)

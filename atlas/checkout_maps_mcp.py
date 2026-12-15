@@ -24,7 +24,7 @@ CHECKOUT_TOOLS = [
     'open_worktree_overlay', 'refresh_worktree_overlay', 'search_worktree_overlay',
     'finish_checkout_map', 'search_checkout_nodes', 'search_checkout_file', 'describe_checkout_node',
     'get_checkout_code_health', 'get_checkout_code_health_record', 'plan_checkout_code_changes',
-    'compare_checkout_code_health', 'read_checkout_architecture',
+    'compare_checkout_code_health', 'read_checkout_architecture', 'read_checkout_module_blocks',
 ]
 Session = Annotated[str, Field(pattern=r'^[a-f0-9]{32}$')]
 Identity = Annotated[str, Field(min_length=1, max_length=128)]
@@ -281,6 +281,12 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None, 
         Search one exact repository-relative file even while a map builds.
 
         C (.c) and shell (.sh) find function definitions without running code.
+        Enabled Erlang, Lua and HCL mods expose bounded file facts in languageRuntimeContext.
+        Search module names, exports, callbacks, records, Lua functions and require sites,
+        or Terraform block addresses. A require site does not prove module resolution.
+        Metal (.metal) finds shader functions. Objective-C (.m, .mm and identified .h)
+        finds selectors, host functions and header prototypes. Check literalMatches.lines
+        for pipeline names in strings. This is static syntax, not GPU execution evidence.
         Nonempty JS/TS queries include simple variable declarations. HTML finds IDs, classes, data-msg/data-i18n
         keys and local scripts/styles. CSS finds class and ID selectors. For these web files up
         to 1 MiB, a nonempty query also returns literalMatches.lines (1-based, including strings
@@ -346,6 +352,25 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None, 
         if limit != 12:
             body['limit'] = limit
         return await call('POST', sessionId, '/describe', body)
+
+    @server.tool(annotations=read)
+    async def read_checkout_module_blocks(
+        sessionId: Session, snapshotId: Identity,
+        depth: Annotated[int, Field(strict=True, ge=1, le=32)] = 2,
+        grouping: Literal['functional', 'folder'] = 'functional',
+        blockId: Annotated[str, Field(min_length=1, max_length=4096)] | None = None,
+        collection: Literal['blocks', 'imports', 'interfaces'] = 'blocks',
+        offset: Annotated[int, Field(strict=True, ge=0, le=1000000)] = 0,
+        limit: Annotated[int, Field(strict=True, ge=1, le=20)] = 20,
+    ) -> dict:
+        """Inspect the checkout's folder boundaries before moving code.
+
+        List blocks, then select blockId at the same depth for incoming/outgoing
+        imports and advisory file/function groups. Page imports or interfaces
+        for evidence; partial coverage is not proof of independence.
+        """
+        return await call('POST', sessionId, '/module-blocks', {'snapshotId': snapshotId,
+            'depth': depth, 'blockId': blockId, 'grouping': grouping, 'collection': collection, 'offset': offset, 'limit': limit})
 
     @server.tool(annotations=read)
     async def read_checkout_architecture(sessionId: Session, snapshotId: Identity,

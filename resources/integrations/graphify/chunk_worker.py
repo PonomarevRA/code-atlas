@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import stat
 import sys
 import time
 
@@ -242,6 +243,14 @@ def _progress_writer():
     return publish
 
 
+def _regular_source(path):
+    """Admit only ordinary files at discovery, without following aliases or opening pipes."""
+    try:
+        return stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        return False
+
+
 def _file_hash(path):
     """
     Hash a complete source through one reusable 64 KiB buffer.
@@ -258,6 +267,15 @@ def _file_hash(path):
         while count := source.readinto(buffer):
             digest.update(view[:count])
     return digest.hexdigest()
+
+
+def _source_unchanged(root, record):
+    """Check the planned path before reading it again, including replaced parent directories."""
+    path = root / record['file']
+    try:
+        return _regular_source(path) and path.resolve(strict=True) == path and _file_hash(path) == record['sha256']
+    except (OSError, RuntimeError):
+        return False
 
 
 def plan_chunks(paths, root, *, max_files=DEFAULT_MAX_FILES, target_bytes=DEFAULT_TARGET_BYTES):
@@ -278,7 +296,7 @@ def plan_chunks(paths, root, *, max_files=DEFAULT_MAX_FILES, target_bytes=DEFAUL
         path = Path(value)
         resolved = path.resolve()
         relative = resolved.relative_to(root).as_posix()
-        if path.is_symlink() or not path.is_file():
+        if not _regular_source(path) or resolved != path.absolute():
             raise ValueError('Chunk source must be a regular file: ' + relative)
         source_size = path.stat().st_size
         if batch and (len(batch) >= max_files or size + source_size > target_bytes):
@@ -378,8 +396,21 @@ def run_chunked(project, output, *, max_files=DEFAULT_MAX_FILES, target_bytes=DE
         raise RuntimeError('Chunk protocol requires graphifyy ' + SUPPORTED_PROVIDER
                            + '; selected provider is ' + installed)
     import graphify.extract as provider
+    import graphify.detect as detector
     import graphify.cache as cache_module
+    original_regular_file = detector._is_regular_file
     original = provider.extract
+    original_dispatch = provider._get_extractor
+    apple_dispatch = _support('apple_sources.py')['objc_extractor'](provider, original_dispatch)
+    extract_ejs = _support('ejs_sources.py')['extract_ejs']
+    extract_java_template = _support('java_template.py')['extract_java_template']
+
+    def dispatch(path):
+        """Route template inputs separately from executable application sources."""
+        if path.suffix.lower() == '.java' and 'archetype-resources' in path.relative_to(project).parts:
+            return extract_java_template
+        return extract_ejs if path.suffix.lower() == '.ejs' else apple_dispatch(path)
+
     original_file_extract = provider._safe_extract_with_xaml_root
     original_cache_load = provider.load_cached
     issue_policy = _support('analysis_issues.py')
@@ -436,10 +467,11 @@ def run_chunked(project, output, *, max_files=DEFAULT_MAX_FILES, target_bytes=DE
         if not result.get('parse_errors') or result.get('error'):
             return result
         languages = {'.swift': ('swift', '_SWIFT_CONFIG'), '.c': ('c', '_C_CONFIG'),
+                     '.tsx': ('typescript', '_TSX_CONFIG'), '.scala': ('scala', '_SCALA_CONFIG'),
                      '.cs': ('csharp', '_CSHARP_CONFIG'), '.java': ('java', '_JAVA_CONFIG'),
                      '.cc': ('cpp', '_CPP_CONFIG'), '.cpp': ('cpp', '_CPP_CONFIG'),
                      '.cxx': ('cpp', '_CPP_CONFIG'), '.h': ('cpp', '_CPP_CONFIG'),
-                     '.hpp': ('cpp', '_CPP_CONFIG')}
+                     '.hpp': ('cpp', '_CPP_CONFIG'), '.metal': ('metal', '_CPP_CONFIG')}
         selection = languages.get(path.suffix.lower())
         if selection is None:
             return result
@@ -464,6 +496,9 @@ def run_chunked(project, output, *, max_files=DEFAULT_MAX_FILES, target_bytes=DE
         recovered = provider._extract_generic(path, config, source_override=normalized['source'])
         if recovered.get('error') or recovered.get('parse_errors') or not recovered.get('nodes'):
             return result
+        if language == 'typescript':
+            provider._extract_js_rationale(path, recovered)
+            provider._rescue_js_dynamic_imports(path, recovered)
         alias = normalized.get('identifierAlias')
         if alias and alias in str(path).lower():
             return result
@@ -625,12 +660,15 @@ def run_chunked(project, output, *, max_files=DEFAULT_MAX_FILES, target_bytes=DE
         # Zero program facts is a valid diagnostic-only partial result when all
         # failures are source-local. Runtime/root/resolver integrity failures
         # still raise independently; a count of local failures cannot prove one.
-        for path in paths:
-            relative = Path(path).resolve().relative_to(root).as_posix()
-            if _file_hash(Path(path)) != identities[relative]['sha256']:
-                raise RuntimeError('Source changed during chunk analysis: ' + relative)
+        for record in records:
+            if not _source_unchanged(root, record):
+                raise RuntimeError('Source changed during chunk analysis: ' + record['file'])
         return result
 
+    # Graphify follows file links even with directory traversal disabled. Apply
+    # Atlas admission before the CLI reads or caches any aliases of real sources.
+    detector._is_regular_file = _regular_source
+    provider._get_extractor = dispatch
     provider.extract = extract_batches
     provider._safe_extract_with_xaml_root = count_file_extract
     provider.load_cached = load_valid_cached
@@ -647,7 +685,9 @@ def run_chunked(project, output, *, max_files=DEFAULT_MAX_FILES, target_bytes=DE
             if error.code not in (None, 0):
                 raise
     finally:
+        detector._is_regular_file = original_regular_file
         provider.extract = original
+        provider._get_extractor = original_dispatch
         provider._safe_extract_with_xaml_root = original_file_extract
         provider.load_cached = original_cache_load
         sys.argv = previous
@@ -658,7 +698,7 @@ def run_chunked(project, output, *, max_files=DEFAULT_MAX_FILES, target_bytes=DE
     if configuration_reader(project)['fingerprint'] != configuration['fingerprint']:
         raise RuntimeError('Resolver configuration changed during chunk analysis')
     for record in source_records:
-        if _file_hash(project / record['file']) != record['sha256']:
+        if not _source_unchanged(project, record):
             raise RuntimeError('Source changed before chunk publication: ' + record['file'])
     if persistent is not None:
         if isinstance(persistent, dict):
@@ -680,6 +720,10 @@ def run_chunked(project, output, *, max_files=DEFAULT_MAX_FILES, target_bytes=DE
         issue['sourceKind'] = 'analysis-diagnostic'
     excluded = [item for item in ordered_issues if item.get('excludedData')]
     failed_count = len(ordered_issues) - len(excluded)
+    # UI issues are capped at 256. Retain compact inventory positions so later
+    # declaration recovery does not depend on alphabetical file order.
+    report['parseErrorIndices'] = [i for i, record in enumerate(source_records)
+                                   if issues.get(record['file'], {}).get('code') == 'PARSE_ERROR']
     report['analysisDiagnostics'] = {'version': 1, 'policyVersion': issue_policy['POLICY_VERSION'],
         'analysisStatus': 'partial' if issues else 'complete', 'errorCount': len(issues),
         'sourceFileCount': report['fileCount'], 'processedFileCount': report['fileCount'] - len(issues),

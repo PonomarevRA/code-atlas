@@ -3,11 +3,13 @@
 from functools import partial
 from typing import Annotated
 
-from fastapi import FastAPI, Path, Query
+from fastapi import FastAPI, Path, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .api_models import NodeSearchInput
+from .module_blocks import ModuleBlocksInput, read_blocks
+from .module_request import run_module_request
 from .checkout_file_search import search_checkout_file
 from .checkout_health_page import compact_checkout_health, compact_checkout_plan, checkout_record_page
 from .checkout_comparison_page import CheckoutComparison, comparison_page
@@ -318,6 +320,17 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
                 result = {key: value for key, value in result.items() if key != 'nodes'}
                 result['responseMode'] = 'summary'
             return _bounded(session_id, result, on_overflow=compact_checkout_health)
+
+    @app.post('/api/checkout-sessions/{session_id}/module-blocks')
+    async def module_blocks(session_id: SessionId, body: ModuleBlocksInput, request: Request):
+        """Keep the private lease until the worker has released the pinned graph."""
+        def read(cancelled):
+            """Use the host CPU budget but only the session's private store."""
+            with sessions.access(session_id) as entry:
+                page = read_blocks(entry.store, entry.project_id, body, cancelled, app.state.module_analysis.slots)
+                return _bounded(session_id, page)
+
+        return await run_module_request(request, read)
 
     @app.post('/api/checkout-sessions/{session_id}/architecture')
     def architecture(session_id: SessionId, body: ArchitectureOverviewInput):

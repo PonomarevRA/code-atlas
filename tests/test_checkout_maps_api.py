@@ -312,6 +312,7 @@ def tool_arguments():
             'describe_checkout_node': {'sessionId': sid, 'snapshotId': 's', 'nodeId': 'n'},
             'get_checkout_brief': {'sessionId': sid, 'snapshotId': 's'},
             'get_checkout_test_coverage': {'sessionId': sid, 'snapshotId': 's'},
+            'read_checkout_module_blocks': {'sessionId': sid, 'snapshotId': 's'},
             'read_checkout_architecture': {'sessionId': sid, 'snapshotId': 's'},
             'get_checkout_code_health': {'sessionId': sid, 'snapshotId': 's'},
             'get_checkout_code_health_record': {'sessionId': sid, 'recordId': identity},

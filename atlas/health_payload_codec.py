@@ -2,6 +2,8 @@
 
 import json
 
+from .json_copy import copy_json
+
 VERSION = 'health-payload-v1'
 MARKER = '_healthPayloadCodec'
 FIELDS = ('organization', 'componentCoverage')
@@ -90,13 +92,18 @@ def decode_health_payloads(payload: dict, *, read_only=False) -> dict:
     tables = codec.get('tables')
     if not isinstance(tables, dict) or set(tables) != set(FIELDS):
         raise ValueError('Invalid health payload tables')
-    sizes, encoded_rows = {}, {}
+    sizes, prepared_rows = {}, {}
     for field in FIELDS:
         rows = tables[field]
         if not isinstance(rows, list) or any(not isinstance(row, dict) or '$healthPayload' in row for row in rows):
             raise ValueError('Invalid health payload table')
-        encoded_rows[field] = [json.dumps(row, ensure_ascii=False, separators=(',', ':')) for row in rows]
-        sizes[field] = [len(row.encode('utf-8')) for row in encoded_rows[field]]
+        sizes[field] = []
+        prepared_rows[field] = []
+        for row in rows:
+            encoded = json.dumps(row, ensure_ascii=False, separators=(',', ':'))
+            sizes[field].append(len(encoded.encode('utf-8')))
+            if not read_only:
+                prepared_rows[field].append(encoded)
     references, expanded = [], 0
     for node in _nodes(payload):
         if not isinstance(node, dict):
@@ -117,8 +124,16 @@ def decode_health_payloads(payload: dict, *, read_only=False) -> dict:
                 raise ValueError('Health payload expansion exceeds snapshot budget')
             references.append((health, field, index))
     for health, field, index in references:
-        # Native JSON reconstruction keeps the same owned dictionary/list
-        # isolation as deepcopy, without a Python-level visit for every leaf.
-        health[field] = tables[field][index] if read_only else json.loads(encoded_rows[field][index])
+        if read_only:
+            health[field] = tables[field][index]
+            continue
+        # Decode each referenced row once. Later nodes own their containers,
+        # but reuse the first decoded row's immutable strings.
+        row = prepared_rows[field][index]
+        if isinstance(row, str):
+            health[field] = json.loads(row)
+            prepared_rows[field][index] = health[field]
+        else:
+            health[field] = copy_json(row)
     payload.pop(MARKER)
     return payload

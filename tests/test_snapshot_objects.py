@@ -60,6 +60,92 @@ def test_roundtrip_preserves_order_parallel_edges_metadata_and_input(tmp_path):
     assert 'nodes' not in document(path)
 
 
+def test_repeated_project_facts_share_strings_but_own_nested_containers(tmp_path):
+    """Repeated facts reuse immutable data while peer edits and order remain isolated."""
+    path = path_for(tmp_path)
+    original = graph()
+    fact = {'description': 'A project description repeated across nodes. ' * 100,
+            'items': [{'value': 'original'}]}
+    original['nodes'][0]['codeProjectFacts'] = fact
+    original['nodes'][1]['codeProjectFacts'] = deepcopy(fact)
+    for node in original['nodes'][:2]:
+        node['health'] = {'measuredAt': {'parts': [1, 2, 3]}}
+    write_snapshot(path, original)
+    restored = read_snapshot(path)
+    first = restored['nodes'][0]['codeProjectFacts']
+    second = restored['nodes'][1]['codeProjectFacts']
+    assert first['description'] is second['description']
+    first['items'][0]['value'] = 'changed'
+    assert second['items'][0]['value'] == 'original'
+    restored['nodes'][0]['health']['measuredAt']['parts'].append(4)
+    assert restored['nodes'][1]['health']['measuredAt']['parts'] == [1, 2, 3]
+    assert read_snapshot(path) == original
+
+
+@pytest.mark.parametrize('size_delta', [-1, 1])
+def test_length_change_on_open_descriptor_rejects_snapshot_and_object(tmp_path, monkeypatch, size_delta):
+    """Growth and truncation between fstat and read must not pass as a complete read."""
+    from types import SimpleNamespace
+    from atlas import snapshot_object_store
+    from atlas.snapshot_objects import _read_document
+
+    path = path_for(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text('{"nodes":[],"edges":[],"metadata":{}}')
+    reference = write_object(object_root(path), {'value': 'small'})
+    fstat = snapshot_object_store.os.fstat
+    descriptor = SimpleNamespace(fstat=lambda fd: SimpleNamespace(st_size=fstat(fd).st_size + size_delta))
+    monkeypatch.setattr(snapshot_object_store, 'os', descriptor)
+    with pytest.raises(ValueError, match='changed while reading'):
+        _read_document(path)
+    with pytest.raises(ValueError, match='changed while reading'):
+        read_object(object_root(path), reference)
+
+
+def test_snapshot_read_buffer_tracks_file_size(tmp_path, monkeypatch):
+    """Check actual read requests without relying on process-wide memory measurements."""
+    import io
+    import os
+
+    path = path_for(tmp_path)
+    write_snapshot(path, graph())
+    original_open = Path.open
+    requests = []
+
+    class MeasuredReader(io.BufferedReader):
+        """Record both the descriptor size and the caller's requested capacity."""
+
+        def read(self, size=-1):
+            """Compare the requested capacity with the actual opened file."""
+            requests.append((os.fstat(self.fileno()).st_size, size))
+            return super().read(size)
+
+    def measured_open(file, mode='r', *args, **kwargs):
+        """Observe only binary reads of our fixture after publication."""
+        if mode == 'rb' and file.is_relative_to(tmp_path):
+            return MeasuredReader(io.FileIO(file, mode))
+        return original_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', measured_open)
+    assert read_snapshot(path) == graph()
+    snapshot_source_stamp(path)
+    assert requests
+    for length, size in requests:
+        assert 0 < size <= length + 1
+
+
+def test_open_snapshot_size_limit_inclusive_and_checked_before_read(tmp_path):
+    """At the limit accept a complete file. Above the limit leave the descriptor untouched."""
+    from atlas.snapshot_object_store import read_snapshot_bytes
+
+    path = tmp_path / 'document'
+    path.write_bytes(b'123')
+    with path.open('rb') as stream:
+        assert read_snapshot_bytes(stream, 2) is None
+        assert stream.tell() == 0
+        assert read_snapshot_bytes(stream, 3) == b'123'
+
+
 def test_new_snapshot_reuses_unchanged_file_chunks(tmp_path):
     """
     A one-file edit writes new local objects without replacing retained snapshot bytes.

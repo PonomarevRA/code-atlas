@@ -9,6 +9,9 @@ from pathlib import Path
 from tree_sitter import Language, Parser
 
 from .code_health_source import language_for
+from . import checkout_mod_search
+from .checkout_apple import APPLE, check_dialect, objc_declaration
+from .parser_compat import compatible_tree
 from .checkout_web_search import WEB_TYPES, literal_lines, web_declarations
 from .build_progress import progress_for
 from .language_analysis.runtime import AnalysisCache, compact, language_name
@@ -23,7 +26,7 @@ from .store import StoreError
 
 MAX_AST_NODES = 20_000
 MAX_DECLARATION_CHARS = 240
-VERSION = 'checkout-file-declarations-v3'
+VERSION = 'checkout-file-declarations-v5'
 _FILE_ALIASES = {'.pyi': '.py', '.cts': '.ts', '.mts': '.ts'}
 # These parsers locate function definitions only. They do not enable code-health
 # analysis, run preprocessors or source the shell file.
@@ -92,8 +95,10 @@ def _declaration(node, source, language) -> tuple[str, str, str]:
     Returns:
         Name, declaration kind and parameter expression; empty strings for other nodes.
     """
-    if language.name == 'c' and node.type == 'function_definition':
+    if language.name in {'c', 'objc', 'metal'} and node.type == 'function_definition':
         return _c_function(node, source)
+    if language.name == 'objc':
+        return objc_declaration(node, source, language, _c_function)
     if not isinstance(source, bytes):
         from .large_source_search import declaration_parts
         if node.type in language.classes:
@@ -197,6 +202,10 @@ def _search_declarations(tree, source, language, query: str, limit: int) -> dict
     kinds = ['type', 'callable', 'constructor']
     if language.name in {'c', 'bash'}:
         kinds = ['callable']
+    if language.name in {'objc', 'metal'}:
+        kinds = ['type', 'callable']
+        if 'declaration' in language.methods:
+            kinds.append('prototype')
     if term and language.name in {'javascript', 'typescript'}:
         kinds.append('variable')
     return {'declarations': matches, 'total': total,
@@ -264,16 +273,19 @@ def search_checkout_file(entry, path: str, query: str, limit: int) -> dict:
         relative = _file_path(root, path)
         # Additional suffixes use the exact same grammar only for file-local analysis.
         suffix = relative.suffix.lower()
-        language = _FUNCTION_GRAMMARS.get(suffix) or language_for('file' + _FILE_ALIASES.get(suffix, suffix))
+        language = APPLE.get(suffix) or _FUNCTION_GRAMMARS.get(suffix) or language_for('file' + _FILE_ALIASES.get(suffix, suffix))
         web_type = WEB_TYPES.get(suffix)
-        if language is None and not web_type:
+        mod_source = suffix in checkout_mod_search.SUFFIXES
+        if language is None and not web_type and not mod_source:
             raise SourceError('No declaration grammar is available for this source type.', 415)
         try:
             content = _read_regular_file(root, relative)
         except SourceError as error:
-            if error.status != 413 or web_type:
+            if error.status != 413 or web_type or mod_source:
                 raise
             return _large_search(entry, root, relative, path, language, query, limit, build_before)
+        if suffix in {'.m', '.h'}:
+            check_dialect(content[:65536])
         read_at = datetime.now(timezone.utc).isoformat()
         if b'\0' in content:
             raise SourceError('Source must be UTF-8 text.', 415)
@@ -282,12 +294,17 @@ def search_checkout_file(entry, path: str, query: str, limit: int) -> dict:
         raise StoreError(str(error), error.status) from error
     except UnicodeDecodeError as error:
         raise StoreError('Source must be UTF-8 text.', 415) from error
-    if web_type:
+    if mod_source:
+        result = checkout_mod_search.search_mod_source(entry.store.mods, path, content, query, limit)
+        if result is None:
+            raise StoreError('No active language analysis mod for this file.', 415)
+        digest = sha256(content).hexdigest()
+    elif web_type:
         result = web_declarations(text, web_type, query, limit)
         digest = sha256(content).hexdigest()
     else:
         result, digest = _code_search(entry, path, language, content, text, query, limit)
-    if query and (web_type or language.name in {'javascript', 'typescript'}):
+    if query and not mod_source and (web_type or suffix in APPLE or language.name in {'javascript', 'typescript'}):
         result['literalMatches'] = literal_lines(text, query, limit)
     try:
         unchanged = _read_regular_file(root, relative) == content
@@ -300,10 +317,12 @@ def search_checkout_file(entry, path: str, query: str, limit: int) -> dict:
     if _generation(build) != _generation(build_before):
         raise StoreError('Checkout map build changed during file search. Retry.', 409)
     _next_search(entry, build, result, path, query, limit)
-    revision = json.dumps([VERSION, entry.session_id, _generation(build), path, digest],
-                          separators=(',', ':')).encode()
+    identity = [VERSION, entry.session_id, _generation(build), path, digest]
+    if mod_source:
+        identity.append(result['coverage']['modFingerprint'])
+    revision = json.dumps(identity, separators=(',', ':')).encode()
     return {'scope': 'file', 'sourceKind': 'working-tree', 'projectId': entry.project_id,
-            'file': path, 'language': web_type or language.name, 'sourceHash': digest, 'sourceReadAt': read_at,
+            'file': path, 'language': result.get('language') or web_type or language.name, 'sourceHash': digest, 'sourceReadAt': read_at,
             'previewRevision': sha256(revision).hexdigest(), 'build': build, **result}
 
 
@@ -315,8 +334,13 @@ def _code_search(entry, path, language, content, text, query, limit):
         parser = Parser(Language(getattr(module, language.language_function)()))
     except (ImportError, AttributeError, ValueError) as error:
         raise StoreError('Declaration grammar is unavailable.', 503) from error
-    tree = parser.parse(source)
+    if language.name in {'c', 'metal'}:
+        tree, adaptation = compatible_tree(language.name, source, parser)
+    else:
+        tree, adaptation = parser.parse(source), None
     result = _search_declarations(tree, source, language, query, limit)
+    if adaptation:
+        result['coverage']['parserView'] = adaptation['policy']
     if language_name(path):
         cache = getattr(entry.store, 'language_cache', None) or AnalysisCache()
         facts, digest, _ = cache.analyze(path, content, tree=tree if source == content else None)
@@ -354,6 +378,8 @@ def _large_search(entry, root, relative, path, language, query, limit, before):
         raise StoreError('Declaration grammar is unavailable.', 503) from error
     try:
         with large_source(root, relative) as (source, digest):
+            if relative.suffix.lower() in {'.h', '.m'}:
+                check_dialect(source.read(0, (0, 0)))
             source.max_bytes = MAX_LARGE_SOURCE_BYTES
             result = _search_declarations(parser.parse(source.read), source, language, query, limit)
             input_memory = 'Windows source reads use bounded whole-file buffers.' if source.mode == 'bounded-windows-buffer' else 'Input is block-backed.'

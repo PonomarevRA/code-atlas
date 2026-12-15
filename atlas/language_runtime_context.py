@@ -47,6 +47,14 @@ def language_runtime_context_for_node(graph: dict, node: dict) -> dict | None:
     if not captures:
         return None
     language = _file_language(node, PurePosixPath(filename))
+    file_capture = captures.get(language, {})
+    if 'files' in file_capture:
+        facts = file_capture['files'].get(filename)
+        if not facts:
+            return None
+        return {**facts, 'file': filename, 'language': language, 'evaluated': False,
+                'strategy': file_capture['strategy'], 'sourceKind': 'snapshot-captured-source',
+                'modId': file_capture['modId'], 'modFingerprint': file_capture['modFingerprint']}
     project = _captured_file_scope(node, metadata.get('projectDiscovery') or {})
     scoped_node = node
     if project and not node.get('codeProjectFacts'):

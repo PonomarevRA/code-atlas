@@ -9,7 +9,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import snapshot_pages
-from .snapshot_object_store import MAX_OBJECT_BYTES, canonical_bytes, object_revisions, read_object, write_object
+from .json_copy import copy_json
+from .snapshot_object_store import (
+    MAX_OBJECT_BYTES, canonical_bytes, object_revisions, read_object, read_snapshot_bytes, write_object,
+)
 
 VERSION = 'atlas-snapshot-objects-v1'
 MARKER = '_snapshotManifest'
@@ -230,8 +233,8 @@ def _read_document(path: Path) -> object:
     if path.is_symlink():
         raise ValueError('Snapshot must not be redirected')
     with path.open('rb') as source:
-        content = source.read(MAX_EXPANDED_BYTES + 1)
-    if len(content) > MAX_EXPANDED_BYTES:
+        content = read_snapshot_bytes(source, MAX_EXPANDED_BYTES)
+    if content is None:
         raise ValueError('Snapshot document exceeds budget')
     value = json.loads(content)
     if isinstance(value, dict) and MARKER in value and len(content) > MAX_MANIFEST_BYTES:
@@ -334,14 +337,14 @@ def read_snapshot(path: Path, *, projection=None, project_page=None) -> dict:
     if (not isinstance(header, dict) or 'nodes' in header or 'edges' in header
             or not isinstance(facts, dict) or not isinstance(times, list)):
         raise ValueError('Invalid snapshot header or fact table')
-    fact_bytes = {}
+    fact_sizes = {}
     for key, value in facts.items():
         encoded = canonical_bytes(value)
         if not isinstance(key, str) or sha256(encoded).hexdigest() != key:
             raise ValueError('Invalid snapshot fact content key')
-        fact_bytes[key] = encoded
+        fact_sizes[key] = len(encoded)
     expanded = sum(reference['bytes'] for reference in references)
-    time_bytes = [canonical_bytes(value) for value in times]
+    time_sizes = [len(canonical_bytes(value)) for value in times]
     logical_base = _json_size(header) + len(b'"nodes":') + len(b'"edges":') + 4 + (2 if header else 1)
     logical_limit = min(MAX_EXPANDED_BYTES, manifest['logicalBytes'])
     if logical_base > logical_limit:
@@ -361,20 +364,20 @@ def read_snapshot(path: Path, *, projection=None, project_page=None) -> dict:
             index = extras['projectFact']
             if not isinstance(index, str) or index not in facts:
                 raise ValueError('Invalid snapshot fact reference')
-            expanded += len(fact_bytes[index])
+            expanded += fact_sizes[index]
             if expanded > MAX_EXPANDED_BYTES:
                 raise ValueError('Snapshot fact expansion exceeds budget')
             # Fact values are response-owned: one mutation must not affect a peer.
-            node['codeProjectFacts'] = facts[index] if projection is not None else json.loads(fact_bytes[index])
+            node['codeProjectFacts'] = facts[index] if projection is not None else copy_json(facts[index])
         if 'healthMeasuredAt' in extras:
             index = extras['healthMeasuredAt']
             if (type(index) is not int or not 0 <= index < len(times)
                     or not isinstance(node.get('health'), dict) or 'measuredAt' in node['health']):
                 raise ValueError('Invalid snapshot health timestamp')
-            expanded += len(time_bytes[index])
+            expanded += time_sizes[index]
             if expanded > MAX_EXPANDED_BYTES:
                 raise ValueError('Snapshot timestamp expansion exceeds budget')
-            node['health'] = {**node['health'], 'measuredAt': json.loads(time_bytes[index])}
+            node['health'] = {**node['health'], 'measuredAt': copy_json(times[index])}
         node_bytes += _json_size(node) + (1 if nodes else 0)
         if logical_base + node_bytes > logical_limit:
             raise ValueError('Snapshot node expansion exceeds budget')
@@ -436,8 +439,8 @@ def snapshot_source_stamp(path: Path) -> list[int]:
         if b'"_snapshotManifest"' not in prefix:
             return [stat.st_mtime_ns, stat.st_size]
         source.seek(0)
-        content = source.read(MAX_MANIFEST_BYTES + 1)
-    if len(content) > MAX_MANIFEST_BYTES:
+        content = read_snapshot_bytes(source, MAX_MANIFEST_BYTES)
+    if content is None:
         raise ValueError('Snapshot manifest exceeds budget')
     seed, logical_bytes, hashes, prefixes = _verification_plan(content)
     digest = seed.copy()

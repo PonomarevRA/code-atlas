@@ -74,7 +74,7 @@ def _bounded_stdout(command, environment, limit):
             reader.join()
 
 
-def git(repo: Path, *args: str, output_limit=None) -> bytes:
+def git(repo: Path, *args: str, output_limit=None, batch_input=None) -> bytes:
     """Run Git with replacement objects disabled; never relay its diagnostics."""
     environment = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0")
     for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
@@ -83,7 +83,7 @@ def git(repo: Path, *args: str, output_limit=None) -> bytes:
     command = ["git", "--no-replace-objects", "-c", "core.fsmonitor=false", "-C", str(repo), *args]
     try:
         if output_limit is None:
-            result = subprocess.run(command, env=environment, stdout=subprocess.PIPE,
+            result = subprocess.run(command, env=environment, input=batch_input, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, timeout=_GIT_TIMEOUT, check=False)
         else:
             result = _bounded_stdout(command, environment, output_limit)
@@ -179,3 +179,42 @@ def line_ranges(repo: Path, change: Change, before: bytes, after: bytes):
                     first = int(start)
                     ranges.append((first, first + length - 1))
     return left, right
+
+
+def tree_blobs(repo, revision, path=None):
+    """Read only validated Git paths and regular blob metadata, never checkout content."""
+    # Options must precede the revision, including recursion for a full inventory.
+    command = ("ls-tree", "--full-tree", "-zl")
+    if path:
+        args = (*command, revision, "--", path)
+    else:
+        args = (*command, "-r", revision)
+    data = git(repo, *args, output_limit=_MAX_INVENTORY_BYTES)
+    for entry in data.split(b"\0"):
+        if not entry:
+            continue
+        header, raw_path = entry.split(b"\t", 1)
+        mode, kind, oid, size = header.split()
+        regular = mode in _REGULAR and kind == b"blob"
+        yield _path(raw_path), (oid.decode("ascii"), int(size)) if regular else None
+
+
+def read_batch(repo, objects, budget):
+    """Read immutable, size-checked regular objects in one Git process with no filters."""
+    objects = tuple(objects)
+    if not objects:
+        return
+    if sum(size for _, size in objects) > budget or any(
+            not _OBJECT_ID.fullmatch(oid) or not 0 <= size <= MAX_BLOB_BYTES for oid, size in objects):
+        raise GitInputError("Invalid or oversized blob batch")
+    request = "".join(oid + "\n" for oid, _ in objects).encode("ascii")
+    data = git(repo, "cat-file", "--batch", batch_input=request)
+    cursor = 0
+    for oid, size in objects:
+        header = f"{oid} blob {size}\n".encode("ascii")
+        start = cursor + len(header)
+        end = start + size
+        if data[cursor:start] != header or data[end:end + 1] != b"\n":
+            raise GitInputError("Unexpected Git object in batch")
+        yield data[start:end]
+        cursor = end + 1

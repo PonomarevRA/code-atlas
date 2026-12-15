@@ -103,7 +103,7 @@ def test_chunk_build_keeps_java_source_and_never_resolves_delegate_alias(tmp_pat
     assert diagnostics['analysisStatus'] == 'complete'
     assert diagnostics['errorCount'] == 0
     adaptation, = metadata['parserAdaptations']['files']
-    assert adaptation['version'] == 'atlas-parser-views-v8'
+    assert adaptation['version'] == 'atlas-parser-views-v11'
     assert adaptation['path'] == 'B.java'
     assert adaptation['sourceHash'] == sha256(SOURCE).hexdigest()
     assert adaptation['parserViewHash'] == sha256(view['source']).hexdigest()

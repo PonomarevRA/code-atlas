@@ -10,6 +10,16 @@
 Для точного поиска по словам используй `search_code_patterns`. Если tools
 отсутствуют, открой главу «Паттерны проектирования» в wiki и укажи ограничение.
 
+Если доступны инструменты блоков, перед переносом запроси
+`read_checkout_module_blocks(sessionId,snapshotId)` или `read_module_blocks(projectId,snapshotId)`.
+Сравни `grouping="functional"` с `grouping="folder"`. Открой нужный `blockId`
+при неизменных `grouping`, `depth` и снимке. Проверь `incoming`, `outgoing`,
+`interfaces` и основания `recommendations`. Дочитай `collection="imports"` и
+`collection="interfaces"` по `nextOffset`. Отделяй объявленную видимость от
+наблюдаемого импорта. Группа с `::` — гипотеза. Сверь реальный путь, строки,
+общее состояние и тесты. При `coverage.partial` не считай отсутствие связи
+доказательством независимости.
+
 Проверь `summary.organization.decompositionReview` и `folders[].modularityReview`.
 Локальные группы вызовов помогают выбрать, что прочитать. Проверь общее
 состояние, вызывающие методы и тесты. Для двух MR сравни изменённые строки

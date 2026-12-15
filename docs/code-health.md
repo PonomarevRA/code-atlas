@@ -237,3 +237,20 @@ four groups and eight example files/edges per group. It does not scan the filesy
 
 See [research and limitations](research/js-python-20261208/research.md) and
 [the ten improvement rounds](research/js-python-20261208/report.md).
+
+## Reviewing call groups in a large file
+
+An optional `summary.organization.decompositionReview.bridgeCandidates` entry
+identifies two groups of methods connected through a small number of local call
+pairs. For example, two triangles joined by one call form one connected component.
+Removing the connecting edge reveals two groups worth reviewing even when
+`filesWithMultipleGroups` is zero. Inspect `callCoverage`, example lines, shared
+state and tests before suggesting a move. Partial coverage can hide additional
+links. This hint changes no H, O or T score and does not predict merge conflicts.
+
+Atlas samples up to three files with the most observed statements among files
+with 6–120 declarations and at least 80 statements. It skips bridge analysis
+above 600 distinct undirected local call pairs. Each reported group has at least
+three declarations, 12 statements and twice as many internal pairs as crossing
+pairs. A missing hint may reflect these bounds. Oversized checkout previews
+can omit examples and set `examplesTruncated`. Read the saved assessment for details.

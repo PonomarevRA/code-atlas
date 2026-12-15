@@ -8,11 +8,11 @@ function wantsCompletedMap(state, job, projectId) {
 /**
  * Принимает завершение сборки без повторного открытия уже показанного снимка.
  * Активный или ещё строящийся путь остаётся на своём snapshotId до явного перехода.
- * openProject должен проверять options.isCurrent перед публикацией загруженного графа.
+ * refreshProjects и openProject проверяют актуальность сборки до публикации каталога и графа.
  */
 export async function openCompletedMap({ state, job, projectId, refreshProjects, openProject,
   hasActivePath, status, isCurrent = () => true }) {
-  await refreshProjects();
+  await refreshProjects(isCurrent);
   if (!isCurrent()) return;
   if (!wantsCompletedMap(state, job, projectId)) {
     status('Индексация завершена. Проект доступен в списке.');
