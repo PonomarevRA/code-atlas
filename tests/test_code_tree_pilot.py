@@ -1,0 +1,346 @@
+"""Provider isolation, evidence and Atlas publication contracts for the Code Tree pilot."""
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import subprocess
+
+from fastapi.testclient import TestClient
+import pytest
+
+from atlas import code_tree_adapter as pilot
+from atlas import store
+from atlas.map_cleanup_inventory import CleanupError, _snapshot_pointers
+from atlas.server import create_app
+from test_jobs import add_project, wait_for_job
+
+
+@pytest.fixture
+def binary(monkeypatch):
+    """Use the configured native CLI and make accidental Graphify use fail the test."""
+    default = Path(__file__).resolve().parents[2] / 'code-tree/out/native/code-tree'
+    if 'ATLAS_CODE_TREE_BIN' not in os.environ and not default.exists():
+        pytest.skip('Set ATLAS_CODE_TREE_BIN to run Code Tree native integration')
+    exe = os.environ.get('ATLAS_CODE_TREE_BIN', str(default))
+    monkeypatch.setenv('ATLAS_GRAPH_PROVIDER', 'code-tree')
+    monkeypatch.setenv('ATLAS_CODE_TREE_BIN', exe)
+    monkeypatch.setenv('ATLAS_GRAPHIFY_PYTHON', '/missing-provider')
+    monkeypatch.setattr(store, 'build_graph', lambda *args: pytest.fail('Graphify extraction'))
+    return exe
+
+
+def test_default_and_bad_selector(monkeypatch):
+    """An invalid choice must fail instead of silently falling back to Graphify."""
+    monkeypatch.delenv('ATLAS_GRAPH_PROVIDER', raising=False)
+    assert pilot.selected_provider() == 'graphify'
+    monkeypatch.setenv('ATLAS_GRAPH_PROVIDER', 'other')
+    with pytest.raises(ValueError, match='ATLAS_GRAPH_PROVIDER'):
+        pilot.selected_provider()
+
+
+def test_binary_and_output_boundaries(tmp_path, monkeypatch):
+    """Never launch a project-owned command or write provider output into sources."""
+    root = tmp_path / 'repo'
+    root.mkdir()
+    monkeypatch.setenv('ATLAS_CODE_TREE_BIN', str(root / 'cli'))
+    with pytest.raises(pilot.CodeTreeError, match='outside'):
+        pilot.build_graph(root, tmp_path / 'out')
+    with pytest.raises(pilot.CodeTreeError, match='separate'):
+        pilot.build_graph(root, root / 'out')
+    assert not (root / 'out').exists()
+
+
+def test_coverage_rejects_extra_inputs():
+    """Only a validated export can become a published snapshot."""
+    meta = {'providers': {'native-go': {'files': 1, 'errors': 0}}}
+    graph = {'metadata': {'codeTree': meta}, 'nodes': [{'file': 'foreign.go'}]}
+    for files in ({}, {'own.go': 'abc'}):
+        with pytest.raises(pilot.CodeTreeError):
+            pilot._check_coverage(graph, files, {})
+
+
+def test_stream_and_evidence(binary, tmp_path):
+    """Keep original byte hashes, explicit coverage and an independently readable CTG."""
+    root, out = tmp_path / 'src', tmp_path / 'snapshot'
+    root.mkdir()
+    source = 'def once(): return 1\ndef twice(): return once() + once()\n'.encode('utf-16')
+    (root / 'пример.py').write_bytes(source)
+    (root / 'bad.py').write_bytes(b'\x00\x01')
+    (root / 'private.dat').write_bytes(b'not source')
+    graph = pilot.build_graph(root, out)
+    meta = graph['metadata']
+    assert meta['sourceFileHashes'] == {'пример.py': sha256(source).hexdigest()}
+    diagnostics = meta['analysisDiagnostics']
+    assert diagnostics['analysisStatus'] == 'partial' and diagnostics['failedFileCount'] == 1
+    assert diagnostics['issues'][0]['path'] == 'bad.py'
+    raw = Path(meta['rawGraphPath'])
+    assert raw == out / 'code-tree' / 'graph.ctg'
+    assert json.loads(subprocess.check_output([binary, 'verify', raw.parent]))['verified']
+    assert not list(out.rglob('*.json'))
+    calls = [e for e in graph['edges'] if e['relation'] == 'calls']
+    assert len(calls) == 2 and calls[0]['column'] != calls[1]['column']
+
+
+def test_native_errors_are_not_file_counts(tmp_path, binary):
+    """An aggregate parser error cannot identify the failing path or number of files."""
+    root = tmp_path / 'src'
+    root.mkdir()
+    (root / 'ok.py').write_text('def healthy(): return 1\n')
+    (root / 'bad.py').write_text('def f()\n    print(42)\n')
+    graph = pilot.build_graph(root, tmp_path / 'out')
+    diag = graph['metadata']['analysisDiagnostics']
+    assert diag['nativeErrorCount'] > 0 and diag['analysisStatus'] == 'partial'
+    assert diag['failedFileCount'] is None and diag['issues'] == []
+    assert any(node.get('name') == 'healthy' for node in graph['nodes'])
+
+
+def test_empty_and_failed_native_reader_publish_nothing(tmp_path, binary, monkeypatch):
+    """A failed extraction must leave no temporary snapshot behind."""
+    root, out = tmp_path / 'src', tmp_path / 'out'
+    root.mkdir()
+    with pytest.raises(pilot.CodeTreeError, match='no readable'):
+        pilot.build_graph(root, out)
+    (root / 'ok.py').write_text('def ok(): return 1\n')
+
+    def fail_reader(library, snapshot, **kwargs):
+        assert (snapshot / 'graph.ctg').is_file()
+        raise ValueError('native verification failed')
+
+    monkeypatch.setattr(pilot, 'read_graph', fail_reader)
+    with pytest.raises(ValueError, match='native verification failed'):
+        pilot.build_graph(root, out)
+    assert not list(out.iterdir())
+
+
+def test_pilot_http_and_failed_rebuild(tmp_path, binary, monkeypatch):
+    """Use Atlas lookup, pin revisions and preserve the old graph after a provider failure."""
+    root, state = tmp_path / 'src', tmp_path / 'state'
+    root.mkdir()
+    (root / 'calc.py').write_text('def leaf(): return 1\ndef caller(): return leaf()\n')
+    with TestClient(create_app(data_dir=state), base_url='http://127.0.0.1:8765') as client:
+        assert client.get('/api/health').json()['graphProvider'] == 'code-tree'
+        assert client.get('/api/integrations/graphify').json()['mode'] == 'disabled'
+        pid, job = add_project(client, root)
+        assert job['status'] == 'completed', job
+        base = f'/api/projects/{pid}'
+        graph = client.get(base + '/graph').json()
+        assert graph['metadata']['provider'] == 'Code Tree'
+        node = next(n for n in graph['nodes'] if n.get('name') == 'caller')
+        for action, params in [('query', {'question': 'leaf'}), ('describe', {'nodeId': node['id']})]:
+            response = client.post(base + '/' + action, json=dict(params, snapshotId=job['id']))
+            assert response.status_code == 200 and 'leaf' in response.json()['text']
+            assert client.post(base + '/' + action, json=dict(params, snapshotId='old')).status_code == 409
+        row = json.loads((state / 'projects.json').read_text())[pid]
+        _snapshot_pointers(state, pid, row, [])
+        raw = Path(row['_rawGraph'])
+        with pytest.raises(CleanupError):
+            _snapshot_pointers(state, pid, dict(row, _rawGraph=str(raw.parent.parent / 'graph.ctg')), [])
+        monkeypatch.setenv('ATLAS_CODE_TREE_BIN', str(root / 'untrusted'))
+        failed = client.post(base + '/rebuild', json={}).json()['job']
+        assert wait_for_job(client, failed['id'])['status'] == 'failed'
+        assert client.get(base + '/graph').json()['metadata']['snapshotId'] == job['id']
+
+    # Reopen the catalog and exercise the complete, read-only cleanup preview.
+    from atlas.data_store import DataMapStore
+    from atlas.map_cleanup import MapCleanup
+
+    reopened = store.ProjectStore(state)
+    data = DataMapStore(state, maintenance=reopened.maintenance)
+    cleanup = MapCleanup(reopened, data, reopened.maintenance)
+    try:
+        selection = [{'kind': 'code', 'id': pid}]
+        assert cleanup.preview(selection)['planId']
+        (raw.parent / 'notes.txt').write_text('not an owned artifact')
+        with pytest.raises(CleanupError):
+            cleanup.preview(selection)
+    finally:
+        cleanup.close()
+        data.close()
+        reopened.close()
+
+
+def test_detect_language(tmp_path, binary, monkeypatch):
+    """Classify an isolated fragment and verify the corresponding graph after ingestion."""
+    root = tmp_path / 'src'
+    root.mkdir()
+    (root / 'orders.py').write_text('def read():\n    return "SELECT id FROM purchases"\n')
+    with TestClient(create_app(data_dir=tmp_path / 'state'), base_url='http://127.0.0.1:8765') as client:
+        pid, job = add_project(client, root)
+        assert job['status'] == 'completed', job
+        base = f'/api/projects/{pid}'
+        endpoint = base + '/detect-language'
+        result = client.post(endpoint, json={'fragment': 'SELECT id FROM purchases'})
+        assert result.status_code == 200, result.text
+        assert result.json()['language'] == 'sql' and 0 < result.json()['score'] <= 100
+        assert 'purchases' not in result.text
+        fragment = {'fragment': '{{ name }}'}
+        assert client.post(endpoint, json=fragment).json()['language'] == 'unknown'
+        assert client.post(endpoint, json=dict(fragment, context='Jinja2')).json()['language'] == 'jinja'
+        assert client.post(endpoint, json={'fragment': '🐈' * 4097}).status_code == 413
+        for bad in [{'fragment': 'private\0'}, {'fragment': 12},
+                    dict(fragment, context='x(...)'), dict(fragment, extra=True)]:
+            response = client.post(endpoint, json=bad)
+            assert response.status_code == 422 and 'private' not in response.text
+        assert client.post('/api/projects/absent/detect-language', json=fragment).status_code == 404
+        monkeypatch.setenv('ATLAS_CODE_TREE_BIN', str(root / 'untrusted'))
+        response = client.post(endpoint, json={'fragment': 'private'})
+        assert response.status_code == 503 and 'private' not in response.text
+        graph = client.get(base + '/graph').json()
+        assert graph['metadata']['snapshotId'] == job['id']
+        assert any(n['kind'] == 'embedded:sql:table' and n['name'] == 'purchases' for n in graph['nodes'])
+
+
+def test_detector_pilot_only(tmp_path, monkeypatch):
+    """The default Graphify deployment does not register a Code Tree endpoint."""
+    monkeypatch.delenv('ATLAS_GRAPH_PROVIDER', raising=False)
+    app = create_app(data_dir=tmp_path / 'state')
+    assert not any(getattr(route, 'path', '').endswith('/detect-language') for route in app.routes)
+
+
+def _program(graph):
+    """Compare declarations and actual directed sites, ignoring snapshot bookkeeping."""
+    return graph['nodes'], graph['edges']
+
+
+def test_incremental_edits_and_cache_identity(tmp_path, binary):
+    """Exercise add, rename, retarget, delete and replay without writing the old revision."""
+    root = tmp_path / 'root'
+    root.mkdir()
+    (root / 'leaf.py').write_text('def leaf(): return 1\ndef other(): return 2\n')
+    (root / 'entry.py').write_text('from leaf import leaf\ndef call(): return leaf()\n')
+    (root / 'extra.py').write_text('def temporary(): return 1\n')
+    previous = pilot.build_graph(root, tmp_path / 'first')
+    old = Path(previous['metadata']['rawGraphPath'])
+    original = {p.name: p.read_bytes() for p in old.parent.iterdir()}
+    same = pilot.build_graph(root, tmp_path / 'same', previous_raw=old)
+    assert _program(same) == _program(previous)
+    integration = same['metadata']['integration']
+    assert integration['reader'] == 'c-api' and integration['mode'] == 'update'
+    assert integration['transfer'] == dict(put=0, deleted=0, unchanged=3, sourceBytes=0, settingsChanged=False)
+    (root / 'entry.py').write_text('from leaf import other\ndef call(): return other()\n')
+    (root / 'extra.py').rename(root / 'renamed.py')
+    delta = pilot.build_graph(root, tmp_path / 'delta', previous_raw=old)
+    cold = pilot.build_graph(root, tmp_path / 'cold')
+    assert _program(delta) == _program(cold)
+    sent = delta['metadata']['integration']['transfer']
+    assert (sent['put'], sent['deleted'], sent['unchanged']) == (2, 1, 1)
+    assert {p.name: p.read_bytes() for p in old.parent.iterdir()} == original
+    (old.parent / 'atlas.cth').write_bytes(b'damaged')
+    fallback = pilot.build_graph(root, tmp_path / 'fallback', previous_raw=old)
+    assert fallback['metadata']['integration']['mode'] == 'stream'
+    assert _program(fallback) == _program(cold)
+
+
+def test_configuration_change_matches_cold(tmp_path, binary):
+    """Even alphabetically earlier files must see new settings or their removal."""
+    root = tmp_path / 'root'
+    root.mkdir()
+    (root / 'a.ts').write_text('export function run() { return 1; }')
+    config = root / 'tsconfig.test.json'
+    graph = pilot.build_graph(root, tmp_path / 'base')
+    for i, text in enumerate(('{"compilerOptions":{"baseUrl":"src"}}', '{}', None)):
+        if text is None:
+            config.unlink()
+        else:
+            config.write_text(text)
+        graph = pilot.build_graph(root, tmp_path / f'update{i}', previous_raw=graph['metadata']['rawGraphPath'])
+        integration = graph['metadata']['integration']
+        assert integration['mode'] == 'update' and integration['transfer']['settingsChanged']
+        assert integration['transfer']['put'] == (1 if text is None else 2)
+        assert _program(graph) == _program(pilot.build_graph(root, tmp_path / f'cold{i}'))
+
+
+def test_reopen_and_incremental_publication(tmp_path, binary):
+    """Reopen a pilot catalog and resolve the previous generation from the project registry."""
+    root, state = tmp_path / 'src', tmp_path / 'state'
+    root.mkdir()
+    (root / 'a.py').write_text('def one(): return 1\n')
+    (root / 'b.py').write_text('def two(): return 2\n')
+    with TestClient(create_app(data_dir=state), base_url='http://127.0.0.1:8765') as client:
+        pid, job = add_project(client, root)
+        assert job['status'] == 'completed'
+    (root / 'a.py').write_text('def three(): return 3\n')
+    with TestClient(create_app(data_dir=state), base_url='http://127.0.0.1:8765') as client:
+        base = f'/api/projects/{pid}'
+        job = client.post(base + '/rebuild', json={}).json()['job']
+        assert wait_for_job(client, job['id'])['status'] == 'completed'
+        graph = client.get(base + '/graph').json()
+        integration = graph['metadata']['integration']
+        assert integration['mode'] == 'update'
+        assert integration['transfer']['put'] == 1
+        assert integration['transfer']['unchanged'] == 1
+        names = {n.get('name') for n in graph['nodes']}
+        assert 'one' not in names and {'two', 'three'} <= names
+
+
+def test_git_rename_before_staging(tmp_path, binary):
+    """A tracked file can be deleted on disk before its removal from the index."""
+    root = tmp_path / 'repo'
+    root.mkdir()
+    subprocess.run(['git', 'init', '-q', str(root)], check=True)
+    (root / 'keep.py').write_text('def keep(): pass\n')
+    (root / 'before.py').write_text('def renamed(): pass\n')
+    subprocess.run(['git', '-C', str(root), 'add', '.'], check=True)
+    graph = pilot.build_graph(root, tmp_path / 'first')
+    (root / 'before.py').rename(root / 'after.py')
+    updated = pilot.build_graph(root, tmp_path / 'second', previous_raw=graph['metadata']['rawGraphPath'])
+    meta = updated['metadata']
+    assert meta['analysisDiagnostics']['analysisStatus'] == 'complete'
+    assert set(meta['sourceFileHashes']) == {'keep.py', 'after.py'}
+    assert meta['integration']['transfer']['put'] == meta['integration']['transfer']['deleted'] == 1
+
+
+def test_restore_other_indexes_with_preserved_times(tmp_path, binary):
+    """A different valid graph with identical file sizes cannot be paired with old hashes."""
+    root = tmp_path / 'src'
+    root.mkdir()
+    source = root / 'sample.py'
+    source.write_text('def bar():\n    return 1\n')
+    before = pilot.build_graph(root, tmp_path / 'first')
+    source.write_text('def biz():\n    return 1\n')
+    other = pilot.build_graph(root, tmp_path / 'other')
+    source.write_text('def bar():\n    return 1\n')
+    old = Path(before['metadata']['rawGraphPath'])
+    for sidecar in Path(other['metadata']['rawGraphPath']).parent.iterdir():
+        if sidecar.name == 'atlas.cth':
+            continue
+        target = old.parent / sidecar.name
+        info = target.stat()
+        target.write_bytes(sidecar.read_bytes())
+        os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+    recovered = pilot.build_graph(root, tmp_path / 'recovered', previous_raw=old)
+    assert recovered['metadata']['integration']['mode'] == 'stream'
+    assert _program(recovered) == _program(before)
+
+
+def test_project_alias_moves_both_import_and_call(tmp_path, binary):
+    """An unchanged caller must follow its new module even when two exports are identical."""
+    root = tmp_path / 'src'
+    for package in ('left', 'right'):
+        folder = root / package
+        folder.mkdir(parents=True)
+        (folder / 'leaf.ts').write_text('export function leaf() { return 1; }\n')
+    (root / 'caller.ts').write_text("import { leaf } from '@pkg/leaf';\nexport function caller() { return leaf(); }\n")
+    previous = None
+    for package in ('left', 'right'):
+        options = {'baseUrl': '.', 'paths': {'@pkg/*': [package + '/*']}}
+        (root / 'tsconfig.json').write_text(json.dumps({'compilerOptions': options}))
+        graph = pilot.build_graph(root, tmp_path / package, previous_raw=previous)
+        targets = {n['id']: n['file'] for n in graph['nodes']}
+        resolved = [(e['relation'], targets[e['target']]) for e in graph['edges']
+                    if e['relation'] in ('calls', 'imports') and targets[e['source']] == 'caller.ts']
+        assert sorted(resolved) == [('calls', package + '/leaf.ts'), ('imports', package + '/leaf.ts')]
+        previous = graph['metadata']['rawGraphPath']
+    assert graph['metadata']['integration']['mode'] == 'update'
+    assert _program(graph) == _program(pilot.build_graph(root, tmp_path / 'cold'))
+
+
+def test_configured_library_must_be_external(tmp_path, binary, monkeypatch):
+    """Never load a library provided by the target even if the CLI itself is trusted."""
+    root = tmp_path / 'repo'
+    root.mkdir()
+    library = root / 'custom.so'
+    library.write_bytes(b'untrusted')
+    monkeypatch.setenv('ATLAS_CODE_TREE_LIB', str(library))
+    with pytest.raises(ValueError, match='outside'):
+        pilot.build_graph(root, tmp_path / 'out')

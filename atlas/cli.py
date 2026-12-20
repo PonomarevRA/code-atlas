@@ -144,6 +144,8 @@ def export_mcp(data_dir: Path, project_id: str):
     from .store import ProjectStore
     store = ProjectStore(data_dir)
     try:
+        if store.graph_provider == 'code-tree':
+            raise SystemExit('Code Tree uses Atlas MCP. Use --agent-mcp-config --project-id instead.')
         graph_path = store.published_mcp_graph(project_id)
         from .integrations.graphify.runtime import command as provider_command
         with store.graphify_runtime.activate():

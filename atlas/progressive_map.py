@@ -13,9 +13,8 @@ from .graphistry_provider import GraphistryError
 from .grouping import GROUPING_VERSION, enrich_graph
 from .grouping_providers import DEFAULT_ALGORITHM
 from .snapshot_objects import read_snapshot, snapshot_source_stamp
-from .map_storage import checked_path
+from .map_storage import PREVIEW_INDEX as _FILENAME, checked_path
 
-_FILENAME = 'atlas-map-preview-v4.sqlite'
 PROJECT_INVENTORY_VERSION = 'snapshot-project-files-v1'
 # Tiny legacy maps finish synchronously so a first read also verifies disk publication.
 _BACKGROUND_ROWS = 10_000

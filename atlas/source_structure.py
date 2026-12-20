@@ -64,12 +64,16 @@ def _references(ast, source, owner, model, fields, field_names, *, method=False)
         pending.extend(reversed(child.named_children))
 
 
-def enrich_source_structure(graph: dict, model, ambiguous_ids: set) -> dict:
-    """Добавляет bounded факты к копии графа, переиспользуя AST dispatch-pass; не переписывает исходные связи."""
-    nodes = deepcopy(graph.get("nodes", []))
-    by_id = {node["id"]: node for node in nodes}
+def enrich_source_structure(graph: dict, model, ambiguous_ids: set, *, consume=False) -> dict:
+    """Дополняет факты C# из готового AST. При consume вызывающий передаёт узлы во владение сборке."""
+    # Keep a separate list because the declaration budget uses the original length.
+    rows = graph.get("nodes", [])
+    nodes = list(rows) if consume else deepcopy(rows)
+    by_id = {node["id"]: node for node in nodes} if model.types or model.methods else {}
     additions = []
-    seen = {(edge.get("source"), edge.get("target"), edge.get("relation")) for edge in graph.get("edges", [])}
+    seen = set()
+    if model.types or model.methods:
+        seen = {(edge.get("source"), edge.get("target"), edge.get("relation")) for edge in graph.get("edges", [])}
     fields, declarations = {}, []
     limited = False
     data_chars = total_entries = 0

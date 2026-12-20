@@ -2,8 +2,9 @@
 
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import logging
+import os
 from pathlib import Path
 from itertools import zip_longest
 from typing import NamedTuple
@@ -11,6 +12,7 @@ from time import monotonic
 
 from .. import early_declarations
 from ..source_viewer import MAX_SOURCE_BYTES, SourceError, _read_regular_file
+from . import ag_preview
 from .runtime import language_name
 
 _LOG = logging.getLogger(__name__)
@@ -81,8 +83,9 @@ class Preview:
         self.skipped = Counter()
         self.hits = 0
         self.published = False
+        self.isolated = ag_preview.SETTING in os.environ
 
-    def _records(self, root, cache, progress=None):
+    def _records(self, root, cache, progress=None, reader=None):
         """Stream declarations into SQLite without accumulating trees or a second node list."""
         deadline = monotonic() + _MAX_SECONDS
         size = count = 0
@@ -101,7 +104,7 @@ class Preview:
                 self.skipped['size' if error.status == 413 else 'unreadable'] += 1
                 continue
             size += len(content)
-            facts, digest, origin = cache.analyze(path, content)
+            facts, digest, origin = cache.analyze(path, content, reader=reader)
             self.hits += int(origin != 'parsed')
             diagnostics = facts['diagnostics']
             fixtures = sum(row.get('role') == 'fixture' for row in facts['tests'])
@@ -145,9 +148,14 @@ class Preview:
     def publish(self, root, output, cache, progress=None):
         """Optional parsing must not fail the main graph when a grammar cannot load."""
         try:
-            self.published = early_declarations.publish_languages(output, self._records(root, cache, progress))
+            session = ag_preview.isolated_reader(root, _MAX_SECONDS) if self.isolated else nullcontext()
+            with session as reader:
+                records = self._records(root, cache, progress, reader)
+                self.published = early_declarations.publish_languages(output, records)
         except Exception as error:
             _LOG.warning('Language preview unavailable (%s)', type(error).__name__)
+        if self.isolated and not self.published:
+            self.skipped['agContainerUnavailable'] += 1
         if progress is not None:
             # Replace a small snapshot atomically. Status readers never traverse the live cache.
             progress.language_preview = self.readiness()
@@ -183,6 +191,7 @@ class Preview:
             issues['previewUnavailable'] += 1
         metadata['languageAnalysis'] = {
             'status': 'partial' if issues else 'complete', 'scope': 'file', 'runtimeVerified': False,
+            'previewBackend': 'ag-container' if self.isolated else 'host',
             'selectedFiles': len(self.selected), 'matchedFiles': sum(engines.values()),
             'engines': dict(engines), 'cacheHits': self.hits, 'declarations': declarations,
             'testDeclarations': tests, 'fixtureDeclarations': fixtures, 'diagnosticCount': findings,

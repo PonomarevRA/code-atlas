@@ -26,11 +26,18 @@ VERSION = 'source-members-v1'
 
 
 class MemberCapture:
-    """Владеет бюджетами и копией узлов; парсеры не исполняют код/плагины анализируемого проекта."""
-    def __init__(self, graph):
-        """Copies the snapshot and indexes raw candidates without modifying the upstream graph."""
-        self.nodes = deepcopy(graph.get('nodes', []))
-        self.edges = list(graph.get('edges', []))
+    """Хранит бюджеты, индексы и редактируемые узлы одного прохода."""
+    def __init__(self, graph, *, consume=False):
+        """
+        Индексирует узлы graph, сохраняя входные данные при consume=False.
+
+        Существующие рёбра только читаются. При передаче владения можно
+        дописывать новые элементы прямо в исходные списки.
+        """
+        nodes = graph.get('nodes', [])
+        edges = graph.get('edges', [])
+        self.nodes = nodes if consume else deepcopy(nodes)
+        self.edges = edges if consume else list(edges)
         self.by_id = {n['id']: n for n in self.nodes}
         self.by_file = defaultdict(list)
         self.by_name = defaultdict(list)
@@ -252,18 +259,20 @@ class MemberCapture:
         return {'node':node, 'owner':owner, 'ast':function}
 
 
-def enrich_member_graph(graph, root, *, chunk_max_files=32):
+def enrich_member_graph(graph, root, *, chunk_max_files=32, consume=False):
     """
-    Дополняет зарегистрированные файлы пакетами с единым каталогом и бюджетом.
+    Возвращает граф с полями и методами зарегистрированных файлов под root.
 
-    chunk_max_files задаёт размер пакета целых файлов. Каталог владельцев,
-    накопленные факты и общие ограничения живут весь проход, поэтому смена
-    размера пакета не меняет идентичности и полноту снимка.
+    При consume=True вызывающая сторона передаёт исключительное владение graph.
+    По умолчанию входные данные сохраняются. chunk_max_files задаёт размер
+    пакета целых файлов. Каталог владельцев, накопленные факты и общие
+    ограничения действуют весь проход, поэтому смена размера пакета
+    не меняет идентификаторы и полноту снимка.
     """
     from .enrichment_chunks import file_batches
-    capture = MemberCapture(graph)
+    capture = MemberCapture(graph, consume=consume)
     parsers_missing = set()
-    metadata = graph.get('metadata') or {}
+    metadata = graph.get('metadata', {})
     retry_headers = {record['path'] for record in (metadata.get('analysisDiagnostics') or {}).get('issues', [])
                      if record.get('code') == 'PARSE_ERROR' and Path(record['path']).suffix.lower() == '.h'}
     retry_headers.update(record['path'] for record in (metadata.get('parserAdaptations') or {}).get('files', [])
@@ -299,12 +308,14 @@ def enrich_member_graph(graph, root, *, chunk_max_files=32):
                 capture.warn(f'Member grammar unavailable: {language.name}')
             except (SourceError,OSError,UnicodeError) as error:
                 capture.warn(f'Member source unavailable: {filename}: {type(error).__name__}')
-    metadata = {**graph.get('metadata',{}),'memberGraph': {'version':VERSION,'sourceKind':'snapshot-captured-source',
+    if not consume:
+        metadata = dict(metadata)
+    metadata['memberGraph'] = {'version':VERSION,'sourceKind':'snapshot-captured-source',
         'languages':sorted(capture.languages),'files':capture.files,'bytes':capture.bytes,'astNodes':capture.ast_nodes,
         'fields':capture.fields,'methods':capture.methods,'addedNodes':capture.added_nodes,'addedEdges':capture.added_edges,
         'sourceFingerprint':capture.digest.hexdigest(),'truncated':capture.truncated,'warnings':capture.warnings,
         'parserAdaptations':capture.parser_adaptations,
         'executionScope':'file-chunks','chunkCount':chunk_count,'chunkMaxFiles':chunk_max_files,
         'limits':{'maxFiles':MAX_FILES,'maxBytes':MAX_BYTES,'maxNodes':MAX_NODES,'maxEdges':MAX_EDGES,'maxAstNodes':MAX_AST_NODES,'maxDataChars':MAX_DATA_CHARS,'maxEntries':MAX_TOTAL_ENTRIES},
-        'warning':'Lexical members only. Private members are included. Unknown receivers, inherited/dynamic binding and runtime values are not inferred.'}}
+        'warning':'Lexical members only. Private members are included. Unknown receivers, inherited/dynamic binding and runtime values are not inferred.'}
     return {**graph,'nodes':capture.nodes,'edges':capture.edges,'metadata':metadata}

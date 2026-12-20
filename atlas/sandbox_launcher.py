@@ -149,7 +149,7 @@ def native_command(private, mcp):
 
 
 def run(root, mcp, backend, require_isolation):
-    """Preflight before any parsing. Never retry a failed analysis with weaker permissions."""
+    """Probe separately only for interactive consent. The worker always verifies its own isolation."""
     base = Path(tempfile.gettempdir()).resolve()
     if base.is_relative_to(root) or not root.is_dir():
         raise ValueError('Choose a project directory separate from temporary storage')
@@ -178,9 +178,12 @@ def run(root, mcp, backend, require_isolation):
                 args, env = command(docker, staged, name, mcp), None
             else:
                 raise ValueError('No native sandbox on this platform')
-            probe = args[:-1] if mcp else args
-            subprocess.run([*probe, '--check'], cwd=private, env=env, timeout=20,
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
+            # A separate probe distinguishes startup errors from parser failures only
+            # when offering one-time consent. Strict sessions cannot downgrade.
+            if not require_isolation:
+                probe = args[:-1] if mcp else args
+                subprocess.run([*probe, '--check'], cwd=private, env=env, timeout=20,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print(f'Atlas: {backend} preflight failed ({type(error).__name__}).', file=sys.stderr)
             if require_isolation or not confirm_unconfined(root):

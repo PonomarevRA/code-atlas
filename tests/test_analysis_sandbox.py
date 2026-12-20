@@ -246,3 +246,22 @@ def test_real_sandbox(tmp_path, backend):
             await tool('finish_checkout_map', {'sessionId': sid})
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('mcp', [True, False])
+def test_strict_worker_starts_once_and_fails_closed(tmp_path, monkeypatch, mcp):
+    """A strict worker verifies policy before reading input and never prompts on failure."""
+    (tmp_path / 'main.py').write_text('pass')
+    launched = []
+    monkeypatch.setattr(launcher, 'local_docker', lambda root: ['docker'])
+    monkeypatch.setattr(launcher, 'confirm_unconfined', lambda root: pytest.fail('unexpected prompt'))
+
+    def launch(args, **kwargs):
+        """Record the invocation and simulate a worker isolation error."""
+        launched.append(args)
+        return SimpleNamespace(returncode=1)
+
+    monkeypatch.setattr(subprocess, 'run', launch)
+    assert launcher.run(tmp_path, mcp, 'docker', True) == 1
+    assert len(launched) == 1 and '--check' not in launched[0]
+    assert ('--mcp' in launched[0]) == mcp

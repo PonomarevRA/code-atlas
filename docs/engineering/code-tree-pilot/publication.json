@@ -1,0 +1,371 @@
+{
+  "round2": {
+    "nats": {
+      "path": "nats-server/server/avl",
+      "query": "Insert",
+      "input": {
+        "sha256": "abe3598944237e6caf2bda19396408cceaabceddd6d8880cbac2343f5447bcdb",
+        "files": 3,
+        "bytes": 40520
+      },
+      "graphify": {
+        "provider": "graphify",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 0.8669,
+        "nodes": 113,
+        "edges": 388,
+        "hits": 9,
+        "firstPageEdges": 15,
+        "firstSearchMs": 16.51,
+        "storageBytes": 265604
+      },
+      "code-tree": {
+        "provider": "code-tree",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 0.6848,
+        "nodes": 96,
+        "edges": 506,
+        "hits": 9,
+        "firstPageEdges": 18,
+        "firstSearchMs": 16.99,
+        "storageBytes": 249210
+      }
+    },
+    "postgres": {
+      "path": "postgres/src/backend/utils/mmgr",
+      "query": "MemoryContextCreate",
+      "input": {
+        "sha256": "bf9574db795b944c839ac427ec01f4e46c664c36c791d49bc16b8e6139d66ec3",
+        "files": 13,
+        "bytes": 433016
+      },
+      "graphify": {
+        "provider": "graphify",
+        "status": "partial",
+        "errors": 7,
+        "seconds": 1.0609,
+        "nodes": 234,
+        "edges": 173,
+        "hits": 1,
+        "firstPageEdges": 0,
+        "firstSearchMs": 7.4,
+        "storageBytes": 291423
+      },
+      "code-tree": {
+        "provider": "code-tree",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 0.5371,
+        "nodes": 238,
+        "edges": 555,
+        "hits": 1,
+        "firstPageEdges": 6,
+        "firstSearchMs": 9.36,
+        "storageBytes": 403917
+      }
+    },
+    "efcore": {
+      "path": "efcore/src/EFCore/ChangeTracking",
+      "query": "DetectChanges",
+      "input": {
+        "sha256": "8dbdc3f5cfdae7d7d7512f90147068df80c88d7349d7d9fb7c24cb2eca06e696",
+        "files": 129,
+        "bytes": 1694865
+      },
+      "graphify": {
+        "provider": "graphify",
+        "status": "partial",
+        "errors": 2,
+        "seconds": 6.1275,
+        "nodes": 2191,
+        "edges": 6045,
+        "hits": 10,
+        "firstPageEdges": 1,
+        "firstSearchMs": 334.5,
+        "storageBytes": 6001445
+      },
+      "code-tree": {
+        "provider": "code-tree",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 4.4446,
+        "nodes": 2156,
+        "edges": 4175,
+        "hits": 10,
+        "firstPageEdges": 2,
+        "firstSearchMs": 303.63,
+        "storageBytes": 3498183
+      }
+    },
+    "kafka": {
+      "path": "kafka/clients/src/main/java/org/apache/kafka/common/metrics",
+      "query": "Sensor",
+      "input": {
+        "sha256": "f28dd4f62f108a5d5a6d1cd27ab510866c3dee8ea2ce63eb84ffe509b0282569",
+        "files": 41,
+        "bytes": 172159
+      },
+      "graphify": {
+        "provider": "graphify",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 1.71,
+        "nodes": 744,
+        "edges": 1766,
+        "hits": 10,
+        "firstPageEdges": 1,
+        "firstSearchMs": 85.64,
+        "storageBytes": 1334288
+      },
+      "code-tree": {
+        "provider": "code-tree",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 0.9844,
+        "nodes": 611,
+        "edges": 1860,
+        "hits": 10,
+        "firstPageEdges": 1,
+        "firstSearchMs": 82.94,
+        "storageBytes": 1076002
+      }
+    },
+    "vscode": {
+      "path": "vscode/src/vs/base/common",
+      "query": "binarySearch",
+      "input": {
+        "sha256": "888968598e344ae1c839202ea0c34eb74971b9a1e6136ef715b30ffa05de726c",
+        "files": 165,
+        "bytes": 1822371
+      },
+      "graphify": {
+        "provider": "graphify",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 8.4704,
+        "nodes": 7710,
+        "edges": 15731,
+        "hits": 2,
+        "firstPageEdges": 3,
+        "firstSearchMs": 776.41,
+        "storageBytes": 11295964
+      },
+      "code-tree": {
+        "provider": "code-tree",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 6.464,
+        "nodes": 8353,
+        "edges": 19220,
+        "hits": 2,
+        "firstPageEdges": 3,
+        "firstSearchMs": 637.95,
+        "storageBytes": 10800582
+      }
+    }
+  },
+  "round3": {
+    "nats": {
+      "path": "nats-server/server/avl",
+      "query": "Insert",
+      "input": {
+        "sha256": "abe3598944237e6caf2bda19396408cceaabceddd6d8880cbac2343f5447bcdb",
+        "files": 3,
+        "bytes": 40520
+      },
+      "graphify": {
+        "provider": "graphify",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 0.8439,
+        "nodes": 113,
+        "edges": 388,
+        "hits": 9,
+        "firstPageEdges": 15,
+        "firstSearchMs": 15.75,
+        "storageBytes": 265597
+      },
+      "code-tree": {
+        "provider": "code-tree",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 0.623,
+        "nodes": 96,
+        "edges": 506,
+        "hits": 9,
+        "firstPageEdges": 18,
+        "firstSearchMs": 16.71,
+        "storageBytes": 183601
+      }
+    },
+    "postgres": {
+      "path": "postgres/src/backend/utils/mmgr",
+      "query": "MemoryContextCreate",
+      "input": {
+        "sha256": "bf9574db795b944c839ac427ec01f4e46c664c36c791d49bc16b8e6139d66ec3",
+        "files": 13,
+        "bytes": 433016
+      },
+      "graphify": {
+        "provider": "graphify",
+        "status": "partial",
+        "errors": 7,
+        "seconds": 1.088,
+        "nodes": 234,
+        "edges": 173,
+        "hits": 1,
+        "firstPageEdges": 0,
+        "firstSearchMs": 8.79,
+        "storageBytes": 291417
+      },
+      "code-tree": {
+        "provider": "code-tree",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 0.5313,
+        "nodes": 238,
+        "edges": 555,
+        "hits": 1,
+        "firstPageEdges": 6,
+        "firstSearchMs": 10.06,
+        "storageBytes": 220746
+      }
+    },
+    "efcore": {
+      "path": "efcore/src/EFCore/ChangeTracking",
+      "query": "DetectChanges",
+      "input": {
+        "sha256": "8dbdc3f5cfdae7d7d7512f90147068df80c88d7349d7d9fb7c24cb2eca06e696",
+        "files": 129,
+        "bytes": 1694865
+      },
+      "graphify": {
+        "provider": "graphify",
+        "status": "partial",
+        "errors": 2,
+        "seconds": 5.9458,
+        "nodes": 2191,
+        "edges": 6045,
+        "hits": 10,
+        "firstPageEdges": 1,
+        "firstSearchMs": 326.59,
+        "storageBytes": 6001442
+      },
+      "code-tree": {
+        "provider": "code-tree",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 4.4194,
+        "nodes": 2156,
+        "edges": 4175,
+        "hits": 10,
+        "firstPageEdges": 2,
+        "firstSearchMs": 330.74,
+        "storageBytes": 2716058
+      }
+    },
+    "kafka": {
+      "path": "kafka/clients/src/main/java/org/apache/kafka/common/metrics",
+      "query": "Sensor",
+      "input": {
+        "sha256": "f28dd4f62f108a5d5a6d1cd27ab510866c3dee8ea2ce63eb84ffe509b0282569",
+        "files": 41,
+        "bytes": 172159
+      },
+      "graphify": {
+        "provider": "graphify",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 1.7061,
+        "nodes": 744,
+        "edges": 1766,
+        "hits": 10,
+        "firstPageEdges": 1,
+        "firstSearchMs": 89.89,
+        "storageBytes": 1334287
+      },
+      "code-tree": {
+        "provider": "code-tree",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 1.0078,
+        "nodes": 611,
+        "edges": 1860,
+        "hits": 10,
+        "firstPageEdges": 1,
+        "firstSearchMs": 70.44,
+        "storageBytes": 820758
+      }
+    },
+    "vscode": {
+      "path": "vscode/src/vs/base/common",
+      "query": "binarySearch",
+      "input": {
+        "sha256": "888968598e344ae1c839202ea0c34eb74971b9a1e6136ef715b30ffa05de726c",
+        "files": 165,
+        "bytes": 1822371
+      },
+      "graphify": {
+        "provider": "graphify",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 8.46,
+        "nodes": 7710,
+        "edges": 15731,
+        "hits": 2,
+        "firstPageEdges": 3,
+        "firstSearchMs": 742.87,
+        "storageBytes": 11295983
+      },
+      "code-tree": {
+        "provider": "code-tree",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 6.4468,
+        "nodes": 8353,
+        "edges": 19220,
+        "hits": 2,
+        "firstPageEdges": 3,
+        "firstSearchMs": 628.16,
+        "storageBytes": 8080488
+      }
+    }
+  },
+  "full": {
+    "nats-full": {
+      "path": "nats-server",
+      "query": "NewServerFromConfig",
+      "input": {
+        "sha256": "8c403c82363e090e6a85ec7c44052766827bf98a222e9847f6696d37845aeea2",
+        "files": 600,
+        "bytes": 16070872
+      },
+      "graphify": {
+        "provider": "graphify",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 44.7651,
+        "nodes": 16272,
+        "edges": 78598,
+        "hits": 3,
+        "firstPageEdges": 6,
+        "firstSearchMs": 2214.0,
+        "storageBytes": 49023619
+      },
+      "code-tree": {
+        "provider": "code-tree",
+        "status": "complete",
+        "errors": 0,
+        "seconds": 34.2158,
+        "nodes": 16674,
+        "edges": 90498,
+        "hits": 3,
+        "firstPageEdges": 6,
+        "firstSearchMs": 1893.89,
+        "storageBytes": 25173237
+      }
+    }
+  }
+}

@@ -263,17 +263,21 @@ def _capture_annotations(record: dict, raw: dict, nodes: list, edges: list) -> N
                       "confidence": "SOURCE", "_origin": ORIGIN})
 
 
-def enrich_test_discovery(graph: dict, root: Path, rules: dict) -> dict:
-    """Capture mod-enabled Java test declarations without executing analyzed code.
+def enrich_test_discovery(graph: dict, root: Path, rules: dict, *, consume: bool = False) -> dict:
+    """
+    Return the graph with static Java test declarations enabled by rules under root.
 
-    Only source paths already present in the captured graph are read. Existing
-    raw IDs/edges are retained. Skipped, ambiguous and over-budget facts remain
-    explicitly incomplete; this inventory is never a test run or coverage report.
+    Only paths in the captured graph are read. The default preserves the input.
+    With consume=True the caller transfers exclusive ownership of graph rows
+    and metadata. Skipped, ambiguous and over-budget facts remain incomplete.
     """
     root = Path(root).resolve()
-    nodes = [deepcopy(item) for item in graph.get("nodes", []) if item.get("_origin") != ORIGIN]
-    edges = [deepcopy(item) for item in graph.get("edges", []) if item.get("_origin") != ORIGIN]
-    result = {**graph, "nodes": nodes, "edges": edges, "metadata": deepcopy(graph.get("metadata") or {})}
+    nodes = [item if consume else deepcopy(item) for item in graph.get("nodes", []) if item.get("_origin") != ORIGIN]
+    edges = [item if consume else deepcopy(item) for item in graph.get("edges", []) if item.get("_origin") != ORIGIN]
+    previous = graph.get("metadata")
+    if previous is None:
+        previous = {}
+    result = {**graph, "nodes": nodes, "edges": edges, "metadata": previous if consume else deepcopy(previous)}
     frameworks = [item for item in rules.get("testFrameworks", []) if item.get("language") == "java"]
     metadata = {"version": VERSION, "status": "complete" if frameworks else "disabled",
                 "analysisFingerprint": rules.get("fingerprint"), "entries": [], "warnings": [],

@@ -138,7 +138,9 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     browser_sessions = BrowserSessions()
     from .analysis_contexts import AnalysisContexts
     analysis_contexts = AnalysisContexts()
-    checkout_maps = create_checkout_maps(store.data_dir, store.graphify_runtime.selected)
+    pilot = store.graph_provider == 'code-tree'
+    runtime_selector = (lambda: None) if pilot else store.graphify_runtime.selected
+    checkout_maps = create_checkout_maps(store.data_dir, runtime_selector)
     from .artifacts.api import register_artifact_routes
     from .artifacts.service import ArtifactService
     artifacts = ArtifactService(store, checkout_maps)
@@ -412,6 +414,8 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     @app.get("/api/health")
     def health():
         """Показывает установленную версию и режим исполнения."""
+        if pilot:
+            return {"status": "ok", "graphProvider": "code-tree", "graphifyVersion": None, "offline": True}
         return {"status": "ok", "graphifyVersion": store.graphify_runtime.info().get("version"), "offline": True}
 
     @app.get("/api/grouping-algorithms")
@@ -445,6 +449,20 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
         from .map_readiness import project_progress
         return project_progress(store, semantic, health_refresh, engine_enrichment, project_id)
 
+    if pilot:
+        from .api_models import FragmentInput
+        from .code_tree_adapter import CodeTreeError, detect_language
+
+        @app.post("/api/projects/{project_id}/detect-language")
+        def recognize_fragment(project_id: str, body: FragmentInput):
+            """Resolve the trusted worker against this project and keep its graph untouched."""
+            with store.lock:
+                root = Path(store._project(project_id)['path'])
+            try:
+                return detect_language(root, body.fragment, body.context)
+            except (CodeTreeError, OSError, ValueError):
+                return JSONResponse({'error': 'Распознавание Code Tree недоступно'}, status_code=503)
+
     @app.post("/api/projects/{project_id}/rebuild", status_code=202)
     def rebuild(project_id: str):
         """Запускает новую ревизию карты."""
@@ -467,6 +485,9 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
 
     async def mcp_request(project_id, snapshot_id, question=None, node_id=None):
         """Ограничивает число MCP-процессов и возвращает проверяемое происхождение ответа."""
+        if pilot:
+            from .code_tree_adapter import query_snapshot
+            return await asyncio.to_thread(query_snapshot, store, project_id, snapshot_id, question, node_id)
         graph_path = await asyncio.to_thread(store.mcp_snapshot, project_id, snapshot_id, node_id)
         try:
             async with asyncio.timeout(45):

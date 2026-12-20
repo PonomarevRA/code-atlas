@@ -1,0 +1,128 @@
+{
+  "initial": {
+    "postgres": {
+      "rss": 875331584,
+      "seconds": 20.80339862499386,
+      "status": "completed",
+      "analysis": "partial",
+      "error": null,
+      "nodes": 81428,
+      "edges": 220711,
+      "disk": 76602670
+    },
+    "kafka": {
+      "rss": 2790801408,
+      "seconds": 91.2251728749834,
+      "status": "completed",
+      "analysis": "partial",
+      "error": null,
+      "nodes": 137471,
+      "edges": 861632,
+      "disk": 248896719
+    },
+    "vscode": {
+      "rss": 5777604608,
+      "seconds": 241.45510775002185,
+      "status": "completed",
+      "analysis": "partial",
+      "error": null,
+      "nodes": 529514,
+      "edges": 1482628,
+      "disk": 549523162
+    }
+  },
+  "pilot": {
+    "postgres": {
+      "input": {
+        "sha256": "95f2fd1b3ee788b6c07800a50fadaeb457b047b7b6163c6335e7f0a7e7a755b8",
+        "files": 7776,
+        "bytes": 148294775
+      },
+      "seconds": 17.7066,
+      "pythonPeakBytes": 777371648,
+      "status": "partial",
+      "errors": 96,
+      "nodes": 81428,
+      "edges": 220711,
+      "projectStorageBytes": 76602503,
+      "context": {
+        "coldMs": 2709.46,
+        "warmMedianMs": 69.96,
+        "scanMs": 104.74,
+        "equal": true,
+        "mappedBytes": 4182804,
+        "paged": false,
+        "edges": 2
+      }
+    },
+    "kafka": {
+      "input": {
+        "sha256": "60659948f3cbc844e9102c50984de565ed9a8b9cd27a86093b37c70e05126b81",
+        "files": 7711,
+        "bytes": 91040736
+      },
+      "seconds": 71.9631,
+      "pythonPeakBytes": 1906868224,
+      "status": "partial",
+      "errors": 13,
+      "nodes": 137471,
+      "edges": 861633,
+      "projectStorageBytes": 248896732,
+      "context": {
+        "coldMs": 3853.76,
+        "warmMedianMs": 114.0,
+        "scanMs": 5933.59,
+        "equal": true,
+        "mappedBytes": 15435784,
+        "paged": true,
+        "edges": 9
+      }
+    },
+    "vscode": {
+      "input": {
+        "sha256": "22e8ad46e433b989d88761ca3abadac2187ae087d25c39cb0c5998e24dee1cae",
+        "files": 21672,
+        "bytes": 381310316
+      },
+      "seconds": 159.7236,
+      "pythonPeakBytes": 3888988160,
+      "status": "partial",
+      "errors": 85,
+      "nodes": 529514,
+      "edges": 1482628,
+      "projectStorageBytes": 549523003,
+      "context": {
+        "coldMs": 8880.4,
+        "warmMedianMs": 149.88,
+        "scanMs": 13502.64,
+        "equal": true,
+        "mappedBytes": 30076220,
+        "paged": true,
+        "edges": 2
+      }
+    },
+    "dotnet-runtime": {
+      "input": {
+        "sha256": "2e06442858b1ff7154f541166a4fd8956c7122db45b310fcf124e01b8f11c639",
+        "files": 58061,
+        "bytes": 694467901
+      },
+      "seconds": 215.9124,
+      "pythonPeakBytes": 5611798528,
+      "status": "partial",
+      "errors": 363,
+      "nodes": 794691,
+      "edges": 1828960,
+      "projectStorageBytes": 768361656,
+      "context": {
+        "coldMs": 11795.14,
+        "warmMedianMs": 201.76,
+        "scanMs": 16288.28,
+        "equal": true,
+        "mappedBytes": 38799656,
+        "paged": true,
+        "edges": 4
+      }
+    }
+  }
+}

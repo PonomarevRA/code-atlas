@@ -1,0 +1,313 @@
+{
+  "kafka": {
+    "input": {
+      "sha256": "60659948f3cbc844e9102c50984de565ed9a8b9cd27a86093b37c70e05126b81",
+      "files": 7711,
+      "bytes": 91040736
+    },
+    "edit": "clients/src/main/java/org/apache/kafka/common/utils/Timer.java",
+    "runs": {
+      "cold": {
+        "seconds": 7.0828,
+        "transfer": {
+          "put": 7051,
+          "deleted": 0,
+          "unchanged": 0,
+          "sourceBytes": 86045304,
+          "settingsChanged": false
+        },
+        "nodes": 133186,
+        "edges": 836365,
+        "status": "partial",
+        "nativeErrors": 13,
+        "inputErrors": 0,
+        "inventoryFiles": 7623,
+        "truncated": false,
+        "java": {
+          "candidateSites": 22,
+          "checkedFiles": 4,
+          "recoveredCalls": 1,
+          "truncated": false
+        },
+        "graphDigest": "452d24f9913940fa9b40a725c95dc10a3c19937a8d58cdf92b688487d54c7699",
+        "rawGraphBytes": 11986191,
+        "outputBytes": 83036758
+      },
+      "noop": {
+        "seconds": 3.9607,
+        "transfer": {
+          "put": 0,
+          "deleted": 0,
+          "unchanged": 7051,
+          "sourceBytes": 0,
+          "settingsChanged": false
+        },
+        "nodes": 133186,
+        "edges": 836365,
+        "status": "partial",
+        "nativeErrors": 13,
+        "inputErrors": 0,
+        "inventoryFiles": 7623,
+        "truncated": false,
+        "java": {
+          "candidateSites": 22,
+          "checkedFiles": 4,
+          "recoveredCalls": 1,
+          "truncated": false
+        },
+        "graphDigest": "452d24f9913940fa9b40a725c95dc10a3c19937a8d58cdf92b688487d54c7699",
+        "rawGraphBytes": 11986191,
+        "outputBytes": 83036758
+      },
+      "edit": {
+        "seconds": 4.0212,
+        "transfer": {
+          "put": 1,
+          "deleted": 0,
+          "unchanged": 7050,
+          "sourceBytes": 8298,
+          "settingsChanged": false
+        },
+        "nodes": 133186,
+        "edges": 836365,
+        "status": "partial",
+        "nativeErrors": 13,
+        "inputErrors": 0,
+        "inventoryFiles": 7623,
+        "truncated": false,
+        "java": {
+          "candidateSites": 22,
+          "checkedFiles": 4,
+          "recoveredCalls": 1,
+          "truncated": false
+        },
+        "graphDigest": "452d24f9913940fa9b40a725c95dc10a3c19937a8d58cdf92b688487d54c7699",
+        "rawGraphBytes": 11986191,
+        "outputBytes": 83036758
+      }
+    },
+    "identicalGraphs": true
+  },
+  "postgres": {
+    "input": {
+      "sha256": "95f2fd1b3ee788b6c07800a50fadaeb457b047b7b6163c6335e7f0a7e7a755b8",
+      "files": 7776,
+      "bytes": 148294775
+    },
+    "edit": "src/backend/utils/mmgr/mcxt.c",
+    "runs": {
+      "cold": {
+        "seconds": 2.5145,
+        "transfer": {
+          "put": 3625,
+          "deleted": 0,
+          "unchanged": 0,
+          "sourceBytes": 60683226,
+          "settingsChanged": false
+        },
+        "nodes": 81386,
+        "edges": 220563,
+        "status": "partial",
+        "nativeErrors": 88,
+        "inputErrors": 8,
+        "inventoryFiles": 7049,
+        "truncated": false,
+        "java": null,
+        "graphDigest": "1128c2f5d9b47adc3b71bb839b485b2c4f1cbc83fa9be365b5ef1ff79f984a83",
+        "rawGraphBytes": 2938118,
+        "outputBytes": 15629231
+      },
+      "noop": {
+        "seconds": 1.1369,
+        "transfer": {
+          "put": 0,
+          "deleted": 0,
+          "unchanged": 3625,
+          "sourceBytes": 0,
+          "settingsChanged": false
+        },
+        "nodes": 81386,
+        "edges": 220563,
+        "status": "partial",
+        "nativeErrors": 88,
+        "inputErrors": 8,
+        "inventoryFiles": 7049,
+        "truncated": false,
+        "java": null,
+        "graphDigest": "1128c2f5d9b47adc3b71bb839b485b2c4f1cbc83fa9be365b5ef1ff79f984a83",
+        "rawGraphBytes": 2938118,
+        "outputBytes": 15629231
+      },
+      "edit": {
+        "seconds": 1.1466,
+        "transfer": {
+          "put": 1,
+          "deleted": 0,
+          "unchanged": 3624,
+          "sourceBytes": 57958,
+          "settingsChanged": false
+        },
+        "nodes": 81386,
+        "edges": 220563,
+        "status": "partial",
+        "nativeErrors": 88,
+        "inputErrors": 8,
+        "inventoryFiles": 7049,
+        "truncated": false,
+        "java": null,
+        "graphDigest": "1128c2f5d9b47adc3b71bb839b485b2c4f1cbc83fa9be365b5ef1ff79f984a83",
+        "rawGraphBytes": 2938118,
+        "outputBytes": 15629231
+      }
+    },
+    "identicalGraphs": true
+  },
+  "vscode": {
+    "input": {
+      "sha256": "22e8ad46e433b989d88761ca3abadac2187ae087d25c39cb0c5998e24dee1cae",
+      "files": 21672,
+      "bytes": 381310316
+    },
+    "edit": "src/vs/base/common/arrays.ts",
+    "runs": {
+      "cold": {
+        "seconds": 17.4773,
+        "transfer": {
+          "put": 18718,
+          "deleted": 0,
+          "unchanged": 0,
+          "sourceBytes": 281430216,
+          "settingsChanged": false
+        },
+        "nodes": 518763,
+        "edges": 1461035,
+        "status": "partial",
+        "nativeErrors": 84,
+        "inputErrors": 1,
+        "inventoryFiles": 21645,
+        "truncated": false,
+        "java": null,
+        "graphDigest": "caca8faf26d8407d0f9e47920dcbbed8cff1a5cab4a0ea55abdb5d549de45d6d",
+        "rawGraphBytes": 22044505,
+        "outputBytes": 129901481
+      },
+      "noop": {
+        "seconds": 9.4079,
+        "transfer": {
+          "put": 0,
+          "deleted": 0,
+          "unchanged": 18718,
+          "sourceBytes": 0,
+          "settingsChanged": false
+        },
+        "nodes": 518763,
+        "edges": 1461035,
+        "status": "partial",
+        "nativeErrors": 84,
+        "inputErrors": 1,
+        "inventoryFiles": 21645,
+        "truncated": false,
+        "java": null,
+        "graphDigest": "caca8faf26d8407d0f9e47920dcbbed8cff1a5cab4a0ea55abdb5d549de45d6d",
+        "rawGraphBytes": 22044505,
+        "outputBytes": 129901481
+      },
+      "edit": {
+        "seconds": 9.0377,
+        "transfer": {
+          "put": 1,
+          "deleted": 0,
+          "unchanged": 18717,
+          "sourceBytes": 28558,
+          "settingsChanged": false
+        },
+        "nodes": 518763,
+        "edges": 1461035,
+        "status": "partial",
+        "nativeErrors": 84,
+        "inputErrors": 1,
+        "inventoryFiles": 21645,
+        "truncated": false,
+        "java": null,
+        "graphDigest": "caca8faf26d8407d0f9e47920dcbbed8cff1a5cab4a0ea55abdb5d549de45d6d",
+        "rawGraphBytes": 22044505,
+        "outputBytes": 129901481
+      }
+    },
+    "identicalGraphs": true
+  },
+  "dotnet-runtime": {
+    "input": {
+      "sha256": "2e06442858b1ff7154f541166a4fd8956c7122db45b310fcf124e01b8f11c639",
+      "files": 58061,
+      "bytes": 694467901
+    },
+    "edit": "src/libraries/System.Private.CoreLib/src/System/String.cs",
+    "runs": {
+      "cold": {
+        "seconds": 31.2638,
+        "transfer": {
+          "put": 52166,
+          "deleted": 0,
+          "unchanged": 0,
+          "sourceBytes": 619165382,
+          "settingsChanged": false
+        },
+        "nodes": 771043,
+        "edges": 1786501,
+        "status": "partial",
+        "nativeErrors": 353,
+        "inputErrors": 10,
+        "inventoryFiles": 57848,
+        "truncated": false,
+        "java": null,
+        "graphDigest": "25a72640a88e6cacfe695fd0bd16e11ab8769d86d6841eb393e7a51a8fd8b518",
+        "rawGraphBytes": 30612628,
+        "outputBytes": 174520473
+      },
+      "noop": {
+        "seconds": 17.8877,
+        "transfer": {
+          "put": 0,
+          "deleted": 0,
+          "unchanged": 52166,
+          "sourceBytes": 0,
+          "settingsChanged": false
+        },
+        "nodes": 771043,
+        "edges": 1786501,
+        "status": "partial",
+        "nativeErrors": 353,
+        "inputErrors": 10,
+        "inventoryFiles": 57848,
+        "truncated": false,
+        "java": null,
+        "graphDigest": "25a72640a88e6cacfe695fd0bd16e11ab8769d86d6841eb393e7a51a8fd8b518",
+        "rawGraphBytes": 30612628,
+        "outputBytes": 174520473
+      },
+      "edit": {
+        "seconds": 18.3269,
+        "transfer": {
+          "put": 1,
+          "deleted": 0,
+          "unchanged": 52165,
+          "sourceBytes": 28735,
+          "settingsChanged": false
+        },
+        "nodes": 771043,
+        "edges": 1786501,
+        "status": "partial",
+        "nativeErrors": 353,
+        "inputErrors": 10,
+        "inventoryFiles": 57848,
+        "truncated": false,
+        "java": null,
+        "graphDigest": "25a72640a88e6cacfe695fd0bd16e11ab8769d86d6841eb393e7a51a8fd8b518",
+        "rawGraphBytes": 30612628,
+        "outputBytes": 174520473
+      }
+    },
+    "identicalGraphs": true
+  }
+}

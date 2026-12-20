@@ -269,9 +269,10 @@ def _ambiguous_area(filename: PurePosixPath, blocked_directories: set[str], rule
     return None
 
 
-def capture_project_scopes(graph: dict, root: Path, rules: dict) -> dict:
-    """Return copied nodes with pinned project facts; raw identities, source paths and edges survive."""
-    nodes = [deepcopy(node) for node in graph.get('nodes', [])]
+def capture_project_scopes(graph: dict, root: Path, rules: dict, *, consume=False) -> dict:
+    """Pin project facts on copied nodes or reuse rows owned by a fresh build."""
+    rows = graph.get('nodes', [])
+    nodes = rows if consume else [deepcopy(node) for node in rows]
     by_file = defaultdict(list)
     for node in nodes:
         node.pop('codeProjectFacts', None)

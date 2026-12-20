@@ -171,11 +171,16 @@ def _creation_bindings(creation, factory, model):
     return bindings
 
 
-def enrich_delegate_dispatch(graph, project_root):
-    """Дополняет копию снимка кандидатами callbacks; неизвестные выражения остаются неразрешёнными."""
+def enrich_delegate_dispatch(graph, project_root, *, consume=False):
+    """
+    Дополняет граф кандидатами вызовов делегатов по исходникам из project_root.
+
+    По умолчанию возвращает копию. При consume=True вызывающая сторона
+    передаёт исключительное владение graph, включая рёбра и метаданные.
+    """
     model = SourceModel(project_root, graph)
     model.callback_shadows = _shadowed_delegate_names(model)
-    result = deepcopy(graph)
+    result = graph if consume else deepcopy(graph)
     edges = result["edges"]
     seen = {(edge["source"], edge["target"], edge.get("relation")) for edge in edges}
     count = 0

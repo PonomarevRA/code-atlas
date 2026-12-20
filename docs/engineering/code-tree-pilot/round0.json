@@ -1,0 +1,240 @@
+{
+  "nats": {
+    "input": {
+      "sha256": "8c403c82363e090e6a85ec7c44052766827bf98a222e9847f6696d37845aeea2",
+      "files": 600,
+      "bytes": 16070872
+    },
+    "graphify": {
+      "provider": "Graphify",
+      "version": "0.9.85",
+      "normalizedGraphBytes": 21052147,
+      "nodes": 12812,
+      "edges": 65730,
+      "sourceFiles": 274,
+      "anchoredFiles": 265,
+      "anchors": 12056,
+      "anchoredCallPairs": 35093,
+      "relations": {
+        "contains": 7967,
+        "imports_from": 6977,
+        "references": 11381,
+        "method": 3916,
+        "calls": 35096,
+        "embeds": 338,
+        "defines": 55
+      },
+      "status": "complete",
+      "errors": 0,
+      "failedFiles": 0,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "seconds": 12.6137,
+      "rawGraphBytes": 26074643,
+      "providerOutputBytes": 85869976,
+      "sampledPeakTreeRss": 297877504,
+      "samples": 348,
+      "missedSamples": 0,
+      "nativeErrors": null,
+      "unresolved": null,
+      "controls": [
+        true,
+        true,
+        false,
+        true,
+        true
+      ]
+    }
+  },
+  "postgres": {
+    "input": {
+      "sha256": "489a9c7a816bab03f98319c643246094f208c6ac754bd5a478b248f30cef1838",
+      "files": 403,
+      "bytes": 16911455
+    },
+    "graphify": {
+      "provider": "Graphify",
+      "version": "0.9.85",
+      "normalizedGraphBytes": 5441115,
+      "nodes": 7516,
+      "edges": 12002,
+      "sourceFiles": 235,
+      "anchoredFiles": 229,
+      "anchors": 6290,
+      "anchoredCallPairs": 2481,
+      "relations": {
+        "imports": 1236,
+        "contains": 2982,
+        "references": 5303,
+        "calls": 2481
+      },
+      "status": "partial",
+      "errors": 100,
+      "failedFiles": 100,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "seconds": 5.0282,
+      "rawGraphBytes": 4604103,
+      "providerOutputBytes": 12173170,
+      "sampledPeakTreeRss": 136757248,
+      "samples": 140,
+      "missedSamples": 0,
+      "nativeErrors": null,
+      "unresolved": null,
+      "controls": [
+        false
+      ]
+    }
+  },
+  "efcore": {
+    "input": {
+      "sha256": "edd66041e7888395da60badf885b6cc9e27635110af93fdac706566ccb8b47f2",
+      "files": 1122,
+      "bytes": 13306646
+    },
+    "graphify": {
+      "provider": "Graphify",
+      "version": "0.9.85",
+      "normalizedGraphBytes": 20929269,
+      "nodes": 11688,
+      "edges": 35631,
+      "sourceFiles": 1113,
+      "anchoredFiles": 1096,
+      "anchors": 10069,
+      "anchoredCallPairs": 7302,
+      "relations": {
+        "contains": 2387,
+        "case_of": 179,
+        "inherits": 734,
+        "imports": 759,
+        "implements": 529,
+        "references": 14711,
+        "defines": 2236,
+        "method": 6333,
+        "calls": 7302,
+        "dispatches_to": 461
+      },
+      "status": "partial",
+      "errors": 14,
+      "failedFiles": 14,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "seconds": 8.824,
+      "rawGraphBytes": 24565200,
+      "providerOutputBytes": 57278889,
+      "sampledPeakTreeRss": 240746496,
+      "samples": 247,
+      "missedSamples": 0,
+      "nativeErrors": null,
+      "unresolved": null,
+      "controls": [
+        false,
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "kafka": {
+    "input": {
+      "sha256": "957e9c9688feb59ecf4753ef1c334a55f414025072727fe2d1be499d7d46bb75",
+      "files": 848,
+      "bytes": 4039301
+    },
+    "graphify": {
+      "provider": "Graphify",
+      "version": "0.9.85",
+      "normalizedGraphBytes": 11501957,
+      "nodes": 10280,
+      "edges": 27134,
+      "sourceFiles": 848,
+      "anchoredFiles": 847,
+      "anchors": 7519,
+      "anchoredCallPairs": 4683,
+      "relations": {
+        "imports": 6854,
+        "contains": 1148,
+        "references": 7344,
+        "case_of": 485,
+        "method": 5854,
+        "calls": 4683,
+        "inherits": 566,
+        "implements": 200
+      },
+      "status": "complete",
+      "errors": 0,
+      "failedFiles": 0,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "seconds": 6.4336,
+      "rawGraphBytes": 13650819,
+      "providerOutputBytes": 29089364,
+      "sampledPeakTreeRss": 220315648,
+      "samples": 183,
+      "missedSamples": 0,
+      "nativeErrors": null,
+      "unresolved": null,
+      "controls": [
+        true,
+        true,
+        true,
+        true
+      ]
+    }
+  },
+  "vscode": {
+    "input": {
+      "sha256": "482a2dfbfbab2384c837d9e7bd22143122666cd80cec53ef06c232d502e587da",
+      "files": 604,
+      "bytes": 15816015
+    },
+    "graphify": {
+      "seconds": 8.3051,
+      "rawGraphBytes": 12303873,
+      "providerOutputBytes": 12591739,
+      "provider": "Graphify",
+      "version": "0.9.85",
+      "normalizedGraphBytes": 10478520,
+      "nodes": 11362,
+      "edges": 27318,
+      "sourceFiles": 532,
+      "anchoredFiles": 468,
+      "anchors": 10778,
+      "anchoredCallPairs": 7093,
+      "relations": {
+        "imports_from": 2499,
+        "imports": 3800,
+        "contains": 4439,
+        "method": 4985,
+        "calls": 7415,
+        "case_of": 1169,
+        "indirect_call": 151,
+        "rationale_for": 29,
+        "dynamic_import": 16,
+        "references": 2018,
+        "re_exports": 197,
+        "cites": 17,
+        "defines": 2,
+        "implements": 239,
+        "inherits": 342
+      },
+      "status": "complete",
+      "errors": 0,
+      "failedFiles": 0,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "sampledPeakTreeRss": 373817344,
+      "samples": 232,
+      "missedSamples": 0,
+      "nativeErrors": null,
+      "unresolved": null,
+      "controls": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    }
+  }
+}

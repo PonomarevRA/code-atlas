@@ -25,6 +25,21 @@ class NodeInput(BaseModel):
     snapshotId: str = Field(min_length=1, max_length=128)
 
 
+class FragmentInput(BaseModel):
+    """Decoded text stays on stdin. Only an optional API identifier can enter argv."""
+    fragment: str = Field(max_length=16384, strict=True)
+    context: str = Field(default='', max_length=128, pattern=r'^[A-Za-z0-9_.$:-]*$')
+
+    model_config = {'extra': 'forbid'}
+
+    @model_validator(mode='after')
+    def check_fragment(self):
+        """Apply the native byte limit before starting a worker."""
+        if '\x00' in self.fragment or len(self.fragment.encode('utf-8')) > 16384:
+            raise ValueError('Invalid fragment')
+        return self
+
+
 class QueryInput(BaseModel):
     """Поисковый запрос к графу, а не команда и не LLM-промпт."""
     question: str = Field(min_length=1, max_length=2000)

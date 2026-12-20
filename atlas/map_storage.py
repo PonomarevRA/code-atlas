@@ -3,6 +3,8 @@
 from pathlib import Path
 import re
 
+PREVIEW_INDEX = 'atlas-map-preview-v4.sqlite'
+
 
 def identifier(value: str, *, snapshot: bool = False) -> str:
     """Accept one portable ID component, with stricter UUID syntax for snapshots/views."""

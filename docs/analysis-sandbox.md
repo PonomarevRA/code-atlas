@@ -62,6 +62,51 @@ docker build -f packaging/sandbox/Dockerfile -t code-atlas-sandbox:local .
 .venv/bin/python -I scripts/atlas_sandbox.py /path/to/project --backend docker --require-isolation
 ```
 
+## Пилот ag-container для раннего индекса Linux
+
+Обычная карта Atlas строится без Docker. Анализаторы читают исходники, не запуская
+сборочные сценарии исследуемого проекта. Отдельный импорт бинарных артефактов использует
+Seatbelt на macOS и bubblewrap на Linux. Команда `atlas_sandbox.py` изолирует полный
+сеанс отдельно от этих механизмов. При `--require-isolation` она запускает рабочий
+процесс один раз. Он проверяет ограничения до чтения проекта и при отказе завершает
+работу без диалога. В интерактивном режиме предварительная проверка сохранена.
+
+`ATLAS_AG_PREVIEW_HOME` переключает **только раннее индексирование** Python, JavaScript,
+TypeScript, Java и Go при построении обычной карты. Оно включает поиск объявлений,
+статические замечания, тесты и фикстуры. Graphify, Roslyn, последующие запросы по файлу,
+хранение карты и сервер MCP остаются в штатном режиме. Не используйте эту настройку как
+замену изоляции всей карты для недоверенного проекта.
+
+Проверено на Linux ARM64 с glibc, Python 3.13 и установленными зависимостями Atlas.
+Нужны доверенная исходная установка Atlas, `/usr/bin/ldd`, бинарный файл ag-container
+для архитектуры хоста, непривилегированная учётная запись без дополнительных групп
+и доступные пользовательские и сетевые пространства имён. Подготовьте новый приватный
+каталог вне репозиториев. Используйте интерпретатор сервиса. Команды выполняются из
+корня доверенной установки Atlas.
+
+```sh
+.venv/bin/python -I scripts/prepare_ag_preview.py /opt/ag-container/ag-container "$HOME/atlas-preview-v1"
+ATLAS_TEST_AG_HOME="$HOME/atlas-preview-v1" .venv/bin/python -m pytest -q tests/test_ag_preview.py
+ATLAS_AG_PREVIEW_HOME="$HOME/atlas-preview-v1" .venv/bin/python -m atlas.cli --no-open
+```
+
+Подготовка копирует локальный интерпретатор, библиотеки и парсеры в отдельный корень.
+В Linux для этого этапа не нужен Docker. На macOS оставьте Seatbelt. Для теста
+Linux-режима на Mac потребуется отдельная Linux-среда.
+
+При первом промахе кэша Atlas открывает один процесс на проход. Через stdin передаются
+относительный путь и байты каждого файла. Каталог проекта не монтируется. Предел
+адресного пространства процесса — 384 МиБ, общий бюджет прохода — 6 секунд.
+Повторные чтения используют отдельные записи кэша по пути и хэшу содержимого.
+В метаданных новой карты проверьте `languageAnalysis.previewBackend`,
+`earlySearch`, `matchedFiles` и `limitations`. При ошибке запуска ранний индекс
+отмечается как недоступный (`agContainerUnavailable`). Atlas не повторяет этот
+проход на хосте. Независимый основной анализ продолжает работать.
+
+После обновления Atlas, Python или грамматик подготовьте новый каталог и перезапустите
+сервис с новым значением переменной. Для возврата к стандартному режиму уберите
+переменную и перезапустите сервис. Сохранённые карты не меняются автоматически.
+
 ## English
 
 Run the commands above from a trusted Atlas source installation. The regular app
@@ -77,3 +122,15 @@ prompt support stop the launch. Parser failures never trigger a downgrade.
 Use `--mcp` for stdio, call `ensure_checkout_map(checkout="/source", ownerKey="sandbox")`
 and check `sandboxBackend`. Coverage is limited to a filtered disposable copy.
 Source files and MCP replies may contain secrets. Restart to pick up changes.
+
+### Optional Linux declaration preview
+
+A source installation can run the early Python, JS/TS, Java and Go pass in a single
+read-only ag-container worker. Use the preparation and test commands above with a
+trusted Linux binary, glibc, the Atlas interpreter and a dedicated unprivileged account
+with user and network namespaces available. Set `ATLAS_AG_PREVIEW_HOME` only for the
+Atlas process. Check `languageAnalysis.previewBackend`, `earlySearch` and `limitations`
+on a new build. If startup fails, this pass is unavailable without a host retry.
+Graph extraction, MCP and other analyzers still use their normal permissions.
+For whole-project isolation keep using the separate sandbox launcher. On macOS
+keep the native Seatbelt backend. Unset the variable and restart to disable the pilot.

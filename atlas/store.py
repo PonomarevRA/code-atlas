@@ -12,6 +12,8 @@ from threading import Lock, RLock
 from uuid import uuid4
 
 from .graphify_adapter import build_graph
+from . import code_tree_adapter
+from .code_tree_compact import CompactContext
 from .build_progress import BuildProgress, inventory_outline, track_build
 from .map_readiness import build_readiness
 from . import early_declarations, roslyn_build
@@ -93,13 +95,15 @@ class ProjectStore:
         from .usage_metrics import UsageMetrics
         self.usage = UsageMetrics()
         self.mods = ModStore(self.data_dir, usage=self.usage)
+        self.graph_provider = code_tree_adapter.selected_provider()
         self.graphify_runtime = GraphifyRuntime(self.data_dir)
-        self.executor = guard_executor(ThreadPoolExecutor(max_workers=1, thread_name_prefix="graphify"), self.maintenance)
+        self.executor = guard_executor(ThreadPoolExecutor(max_workers=1, thread_name_prefix=self.graph_provider), self.maintenance)
         self.projects = self._load_projects()
         self.preview_refresh = PreviewRefresh(self.maintenance)
         # Один разобранный опубликованный снимок на проект. Ключ включает stamp файла,
         # чтобы перезапись той же ревизии не отдавала старый разбор.
         self._published_graph: OrderedDict[str, tuple[str, list[int], dict]] = OrderedDict()
+        self._code_tree_context = CompactContext()
         self.language_cache = AnalysisCache()
         self._search_pages = SearchPages()
         self._search_facts_key = None
@@ -235,17 +239,22 @@ class ProjectStore:
             provenance = capture(project_path) if capture else None
             output = snapshot_directory(self.data_dir, project['id'], job_id)
             snapshot_started = datetime.now(timezone.utc).isoformat()
-            inventory = project_file_inventory(project_path)
+            inventory = (project_file_inventory(project_path, large=True) if self.graph_provider == 'code-tree'
+                         else project_file_inventory(project_path))
             outline = inventory_outline(inventory)
             with self.lock:
                 self._progress.outline = outline
                 self._progress.stage = 'extraction'
             analysis_rules = active_analysis_rules(self.mods, inventory=inventory)
             with (track_build(self._progress), preview(project_path, output, inventory, analysis_rules, self.language_cache,
-                          progress=self._progress) as local,
-                  temporary_extraction_cache(output), self.graphify_runtime.activate(),
-                  roslyn_build.activate(project_path, output, self.mods, self.data_dir, inventory, analysis_rules)):
-                graph = build_graph(project_path, output)
+                          progress=self._progress) as local):
+                if self.graph_provider == 'code-tree':
+                    graph = code_tree_adapter.build_graph(project_path, output, inventory=inventory,
+                                                          previous_raw=project.get('_rawGraph'))
+                else:
+                    with (temporary_extraction_cache(output), self.graphify_runtime.activate(),
+                          roslyn_build.activate(project_path, output, self.mods, self.data_dir, inventory, analysis_rules)):
+                        graph = build_graph(project_path, output)
             with self.lock:
                 self._progress.stage = 'enrichment'
             if local is not None:
@@ -253,8 +262,10 @@ class ProjectStore:
             from .usage_metrics import observe
             for mod in analysis_rules.get('mods', []):
                 observe(self.usage, 'rule_pass', mod['id'])
+            # Only the unpublished native projection grants exclusive ownership of its rows.
+            ownership = {'consume': True} if self.graph_provider == 'code-tree' else {}
             graph = enrich_snapshot(graph, project_path, analysis_rules=analysis_rules, file_inventory=inventory,
-                                    progress=self._progress)
+                                    progress=self._progress, **ownership)
             graph = enrich_graph(graph)
             if capture:
                 if capture(project_path) != provenance:
@@ -1208,6 +1219,7 @@ class ProjectStore:
         """Выбирает ограниченные факты узла из одной ревизии без копии всей карты.
 
         Читатели копируют только возвращаемые факты и не меняют внутренний снимок.
+        Для Code Tree один индекс номеров строк ускоряет повторное чтение соседей.
         Блокировка закрепляет ревизию на время выборки; HTTP-слой дополнительно
         проверяет публикацию новой карты после получения результата.
         """
@@ -1215,12 +1227,30 @@ class ProjectStore:
             snapshot_path = self._snapshot_path(project_id, "_graph")
             if snapshot_path.parent.name != snapshot_id:
                 raise StoreError("Карта обновилась. Загрузите её перед чтением узла.", 409)
-            graph = self._published_snapshot(project_id, snapshot_path)
+            graph = self._context_graph(project_id, snapshot_path, node_id, neighbors=direction is not None)
             if direction is None:
                 return read_graph_node(graph, node_id)
             if cursor is not None:
                 return read_graph_neighbors(graph, node_id, direction, limit, cursor)
             return read_graph_neighbors(graph, node_id, direction, limit)
+
+    def _context_graph(self, project_id, path, node_id, *, neighbors):
+        """Select context rows under the registry lock without retaining oversized graphs."""
+        raw_path = self._project(project_id).get('_rawGraph')
+        if project_id not in self._published_graph and str(raw_path).endswith('.ctg'):
+            try:
+                page = self._code_tree_context.paged(
+                    path, node_id, neighbors=neighbors, stamp=self._search_stamp,
+                    budget=MAX_PUBLISHED_SOURCE_BYTES)
+            except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+                raise StoreError('Не удалось прочитать карту. Перестройте проект.', 409) from error
+            if page is not None:
+                return page
+        graph = self._published_snapshot(project_id, path)
+        if graph['metadata'].get('provider') != 'Code Tree':
+            return graph
+        return self._code_tree_context.select(
+            path, self._published_graph.get(project_id), graph, node_id, neighbors=neighbors)
 
     @map_operation
     def source_node_snapshot(self, project_id: str, node_id: str, snapshot_id: str) -> tuple[Path, dict]:
@@ -1320,3 +1350,5 @@ class ProjectStore:
         self.executor.shutdown(wait=True, cancel_futures=True)
         self.preview_refresh.close()
         self._search_pages.interactive.clear()
+        with self.lock:
+            self._code_tree_context.clear()

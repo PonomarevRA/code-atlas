@@ -13,6 +13,8 @@ Atlas helps you understand an unfamiliar project: locate an operation's entrypoi
 For unfamiliar code, use the [isolated launcher](docs/analysis-sandbox.md#english).
 macOS can run it without Docker. Regular application maps run with your user permissions.
 
+The [Code Tree pilot](docs/engineering/code-tree-pilot.md) sends changed files incrementally and reads graphs through the C API. Run it with a separate catalog or build the desktop app with the native library.
+
 ## What you can do
 
 | Task | Atlas capability |

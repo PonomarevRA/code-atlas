@@ -1,0 +1,895 @@
+{
+  "nats": {
+    "input": {
+      "sha256": "8c403c82363e090e6a85ec7c44052766827bf98a222e9847f6696d37845aeea2",
+      "files": 600,
+      "bytes": 16070872
+    },
+    "coverage": {
+      "parsedFiles": 258,
+      "filesWithPairs": 139
+    },
+    "sourceSites": 9300,
+    "directedPairs": 5874,
+    "providers": {
+      "graphify": {
+        "exact": 5874
+      },
+      "code-tree": {
+        "exact": 5852,
+        "absentWithAnchorGap": 18,
+        "absentWithBothAnchors": 4
+      }
+    },
+    "exactOrUniqueName": {
+      "both": 5852,
+      "onlyGraphify": 22
+    },
+    "examples": {
+      "onlyGraphify": [
+        {
+          "pair": [
+            [
+              "server/filestore.go",
+              10802,
+              "PurgeEx"
+            ],
+            [
+              "server/filestore.go",
+              10790,
+              "compareFn"
+            ]
+          ],
+          "siteLines": [
+            10829
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "server/filestore_test.go",
+              824,
+              "TestFileStoreEncryptedPurgeRecoveryAfterKeyRename"
+            ],
+            [
+              "server/filestore_test.go",
+              75,
+              "prf"
+            ]
+          ],
+          "siteLines": [
+            834,
+            876
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "server/filestore_test.go",
+              1834,
+              "TestFileStoreMeta"
+            ],
+            [
+              "server/filestore_test.go",
+              75,
+              "prf"
+            ]
+          ],
+          "siteLines": [
+            1962
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "server/filestore_test.go",
+              15976,
+              "TestFileStoreCompactRewritesFileWithSwap"
+            ],
+            [
+              "server/filestore_test.go",
+              75,
+              "prf"
+            ]
+          ],
+          "siteLines": [
+            15978
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "server/filestore_test.go",
+              16230,
+              "TestFileStoreIndexCacheBufEraseMsgMismatch"
+            ],
+            [
+              "server/filestore_test.go",
+              75,
+              "prf"
+            ]
+          ],
+          "siteLines": [
+            16232
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "server/jwt.go",
+              105,
+              "allowedKeyAlgsFromList"
+            ],
+            [
+              "server/jwt.go",
+              62,
+              "lookupSupportedAlgorithm"
+            ]
+          ],
+          "siteLines": [
+            114
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithBothAnchors"
+        },
+        {
+          "pair": [
+            [
+              "server/opts.go",
+              4957,
+              "parseAllowedConnectionTypes"
+            ],
+            [
+              "server/opts.go",
+              5701,
+              "parseStringArray"
+            ]
+          ],
+          "siteLines": [
+            4958
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithBothAnchors"
+        },
+        {
+          "pair": [
+            [
+              "server/pse/pse_darwin.go",
+              39,
+              "init"
+            ],
+            [
+              "server/pse/pse_darwin.go",
+              76,
+              "periodic"
+            ]
+          ],
+          "siteLines": [
+            41
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithBothAnchors"
+        },
+        {
+          "pair": [
+            [
+              "server/pse/pse_linux.go",
+              42,
+              "init"
+            ],
+            [
+              "server/pse/pse_linux.go",
+              51,
+              "periodic"
+            ]
+          ],
+          "siteLines": [
+            47
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithBothAnchors"
+        }
+      ]
+    }
+  },
+  "efcore": {
+    "input": {
+      "sha256": "edd66041e7888395da60badf885b6cc9e27635110af93fdac706566ccb8b47f2",
+      "files": 1122,
+      "bytes": 13306646
+    },
+    "coverage": {
+      "parsedFiles": 1089,
+      "filesWithPairs": 17,
+      "parseErrors": 22
+    },
+    "sourceSites": 52,
+    "directedPairs": 46,
+    "providers": {
+      "graphify": {
+        "exact": 30,
+        "nameOnly": 16
+      },
+      "code-tree": {
+        "exact": 37,
+        "absentWithBothAnchors": 2,
+        "absentWithAnchorGap": 7
+      }
+    },
+    "exactOrUniqueName": {
+      "both": 37,
+      "onlyGraphify": 9
+    },
+    "examples": {
+      "onlyGraphify": [
+        {
+          "pair": [
+            [
+              "ChangeTracking/Internal/KeyValueFactoryFactory.cs",
+              103,
+              "CreateCompositeFactory"
+            ],
+            [
+              "ChangeTracking/Internal/KeyValueFactoryFactory.cs",
+              120,
+              "SetFactories"
+            ]
+          ],
+          "siteLines": [
+            111
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithBothAnchors"
+        },
+        {
+          "pair": [
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              90,
+              "MatchMemberAccessChainList"
+            ],
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              290,
+              "MatchComplexMemberAccess"
+            ]
+          ],
+          "siteLines": [
+            107
+          ],
+          "graphify": "nameOnly",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              188,
+              "MatchMemberAccessChain"
+            ],
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              290,
+              "MatchComplexMemberAccess"
+            ]
+          ],
+          "siteLines": [
+            195
+          ],
+          "graphify": "nameOnly",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              249,
+              "MatchComplexMemberAccessList"
+            ],
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              290,
+              "MatchComplexMemberAccess"
+            ]
+          ],
+          "siteLines": [
+            268
+          ],
+          "graphify": "nameOnly",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              249,
+              "MatchComplexMemberAccessList"
+            ],
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              495,
+              "RemoveConvert"
+            ]
+          ],
+          "siteLines": [
+            257
+          ],
+          "graphify": "nameOnly",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              290,
+              "MatchComplexMemberAccess"
+            ],
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              321,
+              "VisitMemberAccess"
+            ]
+          ],
+          "siteLines": [
+            297
+          ],
+          "graphify": "nameOnly",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "Infrastructure/Uniquifier.cs",
+              203,
+              "Truncate"
+            ],
+            [
+              "Infrastructure/Uniquifier.cs",
+              225,
+              "TruncateImpl"
+            ]
+          ],
+          "siteLines": [
+            212
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithBothAnchors"
+        },
+        {
+          "pair": [
+            [
+              "Metadata/Conventions/NavigationAttributeConventionBase.cs",
+              187,
+              "GetNavigationsWithAttribute"
+            ],
+            [
+              "Metadata/Conventions/NavigationAttributeConventionBase.cs",
+              211,
+              "Sort"
+            ]
+          ],
+          "siteLines": [
+            206
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "Query/LiftableConstantExpressionHelpers.cs",
+              102,
+              "BuildMemberAccessForEntityOrComplexType"
+            ],
+            [
+              "Query/LiftableConstantExpressionHelpers.cs",
+              273,
+              "FindPathForEntityOrComplexType"
+            ]
+          ],
+          "siteLines": [
+            106
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithAnchorGap"
+        }
+      ],
+      "both": [
+        {
+          "pair": [
+            [
+              "Extensions/EntityFrameworkQueryableExtensions.cs",
+              3702,
+              "ExecuteMergeAsync"
+            ],
+            [
+              "Extensions/EntityFrameworkQueryableExtensions.cs",
+              3870,
+              "PrepareMergeSource"
+            ]
+          ],
+          "siteLines": [
+            3716
+          ],
+          "graphify": "nameOnly",
+          "code-tree": "exact"
+        },
+        {
+          "pair": [
+            [
+              "Extensions/EntityFrameworkQueryableExtensions.cs",
+              3801,
+              "ExecuteMergeReturningAsync"
+            ],
+            [
+              "Extensions/EntityFrameworkQueryableExtensions.cs",
+              3870,
+              "PrepareMergeSource"
+            ]
+          ],
+          "siteLines": [
+            3817
+          ],
+          "graphify": "nameOnly",
+          "code-tree": "exact"
+        },
+        {
+          "pair": [
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              90,
+              "MatchMemberAccessChainList"
+            ],
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              495,
+              "RemoveConvert"
+            ]
+          ],
+          "siteLines": [
+            99
+          ],
+          "graphify": "nameOnly",
+          "code-tree": "exact"
+        },
+        {
+          "pair": [
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              137,
+              "MatchMemberAccessList"
+            ],
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              495,
+              "RemoveConvert"
+            ]
+          ],
+          "siteLines": [
+            149
+          ],
+          "graphify": "nameOnly",
+          "code-tree": "exact"
+        },
+        {
+          "pair": [
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              321,
+              "VisitMemberAccess"
+            ],
+            [
+              "Extensions/Internal/ExpressionExtensions.cs",
+              495,
+              "RemoveConvert"
+            ]
+          ],
+          "siteLines": [
+            331,
+            338
+          ],
+          "graphify": "nameOnly",
+          "code-tree": "exact"
+        }
+      ]
+    }
+  },
+  "vscode": {
+    "input": {
+      "sha256": "482a2dfbfbab2384c837d9e7bd22143122666cd80cec53ef06c232d502e587da",
+      "files": 604,
+      "bytes": 15816015
+    },
+    "coverage": {
+      "parsedFiles": 522,
+      "filesWithPairs": 126
+    },
+    "sourceSites": 847,
+    "directedPairs": 684,
+    "providers": {
+      "graphify": {
+        "exact": 659,
+        "absentWithAnchorGap": 22,
+        "absentWithBothAnchors": 3
+      },
+      "code-tree": {
+        "exact": 663,
+        "absentWithAnchorGap": 21
+      }
+    },
+    "exactOrUniqueName": {
+      "both": 638,
+      "onlyCodeTree": 25,
+      "onlyGraphify": 21
+    },
+    "examples": {
+      "onlyCodeTree": [
+        {
+          "pair": [
+            [
+              "browser/dom.ts",
+              1603,
+              "$"
+            ],
+            [
+              "browser/dom.ts",
+              1555,
+              "_$"
+            ]
+          ],
+          "siteLines": [
+            1604
+          ],
+          "graphify": "absentWithAnchorGap",
+          "code-tree": "exact"
+        },
+        {
+          "pair": [
+            [
+              "browser/formattedTextRenderer.ts",
+              27,
+              "renderFormattedText"
+            ],
+            [
+              "browser/formattedTextRenderer.ts",
+              81,
+              "_renderFormattedText"
+            ]
+          ],
+          "siteLines": [
+            30
+          ],
+          "graphify": "absentWithAnchorGap",
+          "code-tree": "exact"
+        },
+        {
+          "pair": [
+            [
+              "browser/ui/list/listWidget.ts",
+              181,
+              "_set"
+            ],
+            [
+              "browser/ui/list/listWidget.ts",
+              1231,
+              "disjunction"
+            ]
+          ],
+          "siteLines": [
+            188
+          ],
+          "graphify": "absentWithAnchorGap",
+          "code-tree": "exact"
+        },
+        {
+          "pair": [
+            [
+              "browser/ui/tree/compressedObjectTreeModel.ts",
+              97,
+              "decompress"
+            ],
+            [
+              "browser/ui/tree/compressedObjectTreeModel.ts",
+              69,
+              "_decompress"
+            ]
+          ],
+          "siteLines": [
+            98
+          ],
+          "graphify": "absentWithAnchorGap",
+          "code-tree": "exact"
+        },
+        {
+          "pair": [
+            [
+              "common/filters.ts",
+              110,
+              "matchesSubString"
+            ],
+            [
+              "common/filters.ts",
+              118,
+              "_matchesSubString"
+            ]
+          ],
+          "siteLines": [
+            115
+          ],
+          "graphify": "absentWithAnchorGap",
+          "code-tree": "exact"
+        },
+        {
+          "pair": [
+            [
+              "common/filters.ts",
+              534,
+              "matchesFuzzy2"
+            ],
+            [
+              "common/filters.ts",
+              732,
+              "fuzzyScore"
+            ]
+          ],
+          "siteLines": [
+            535
+          ],
+          "graphify": "absentWithBothAnchors",
+          "code-tree": "exact"
+        },
+        {
+          "pair": [
+            [
+              "common/filters.ts",
+              539,
+              "anyScore"
+            ],
+            [
+              "common/filters.ts",
+              732,
+              "fuzzyScore"
+            ]
+          ],
+          "siteLines": [
+            542
+          ],
+          "graphify": "absentWithBothAnchors",
+          "code-tree": "exact"
+        },
+        {
+          "pair": [
+            [
+              "common/filters.ts",
+              978,
+              "fuzzyScoreWithPermutations"
+            ],
+            [
+              "common/filters.ts",
+              732,
+              "fuzzyScore"
+            ]
+          ],
+          "siteLines": [
+            979,
+            997
+          ],
+          "graphify": "absentWithBothAnchors",
+          "code-tree": "exact"
+        }
+      ],
+      "onlyGraphify": [
+        {
+          "pair": [
+            [
+              "browser/ui/grid/grid.ts",
+              388,
+              "addView"
+            ],
+            [
+              "browser/ui/grid/grid.ts",
+              137,
+              "getDirectionOrientation"
+            ]
+          ],
+          "siteLines": [
+            393
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "browser/ui/grid/grid.ts",
+              388,
+              "addView"
+            ],
+            [
+              "browser/ui/grid/grid.ts",
+              141,
+              "getRelativeLocation"
+            ]
+          ],
+          "siteLines": [
+            400
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "browser/ui/grid/grid.ts",
+              480,
+              "moveView"
+            ],
+            [
+              "browser/ui/grid/grid.ts",
+              141,
+              "getRelativeLocation"
+            ]
+          ],
+          "siteLines": [
+            485
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "browser/ui/grid/grid.ts",
+              505,
+              "moveViewTo"
+            ],
+            [
+              "browser/ui/grid/grid.ts",
+              133,
+              "getLocationOrientation"
+            ]
+          ],
+          "siteLines": [
+            514
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithAnchorGap"
+        },
+        {
+          "pair": [
+            [
+              "browser/ui/grid/grid.ts",
+              678,
+              "getNeighborViews"
+            ],
+            [
+              "browser/ui/grid/grid.ts",
+              24,
+              "oppositeDirection"
+            ]
+          ],
+          "siteLines": [
+            700
+          ],
+          "graphify": "exact",
+          "code-tree": "absentWithAnchorGap"
+        }
+      ]
+    }
+  },
+  "kafka": {
+    "input": {
+      "sha256": "957e9c9688feb59ecf4753ef1c334a55f414025072727fe2d1be499d7d46bb75",
+      "files": 848,
+      "bytes": 4039301
+    },
+    "coverage": {
+      "parsedFiles": 848,
+      "filesWithPairs": 33
+    },
+    "sourceSites": 124,
+    "directedPairs": 102,
+    "providers": {
+      "graphify": {
+        "exact": 98,
+        "nameOnly": 4
+      },
+      "code-tree": {
+        "exact": 102
+      }
+    },
+    "exactOrUniqueName": {
+      "both": 102
+    },
+    "examples": {
+      "both": [
+        {
+          "pair": [
+            [
+              "feature/BaseVersionRange.java",
+              90,
+              "toString"
+            ],
+            [
+              "feature/BaseVersionRange.java",
+              103,
+              "mapToString"
+            ]
+          ],
+          "siteLines": [
+            94
+          ],
+          "graphify": "nameOnly",
+          "code-tree": "exact"
+        },
+        {
+          "pair": [
+            [
+              "network/ChannelBuilders.java",
+              111,
+              "create"
+            ],
+            [
+              "network/ChannelBuilders.java",
+              199,
+              "channelBuilderConfigs"
+            ]
+          ],
+          "siteLines": [
+            124
+          ],
+          "graphify": "nameOnly",
+          "code-tree": "exact"
+        },
+        {
+          "pair": [
+            [
+              "security/JaasContext.java",
+              91,
+              "load"
+            ],
+            [
+              "security/JaasContext.java",
+              109,
+              "throwIfLoginModuleIsNotAllowed"
+            ]
+          ],
+          "siteLines": [
+            101
+          ],
+          "graphify": "nameOnly",
+          "code-tree": "exact"
+        },
+        {
+          "pair": [
+            [
+              "security/JaasContext.java",
+              141,
+              "defaultContext"
+            ],
+            [
+              "security/JaasContext.java",
+              109,
+              "throwIfLoginModuleIsNotAllowed"
+            ]
+          ],
+          "siteLines": [
+            177
+          ],
+          "graphify": "nameOnly",
+          "code-tree": "exact"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,661 @@
+{
+  "before": {
+    "csharp": {
+      "folder": "efcore/src/EFCore",
+      "input": {
+        "sha256": "c25481011d2dfdfe7ccd5d59b7a5becd9623c2983ce9bdd6f7f9299fca82e855",
+        "files": 1,
+        "bytes": 114937
+      },
+      "controls": [
+        {
+          "caller": [
+            "DbContext.cs",
+            604,
+            "SaveChanges"
+          ],
+          "site_line": 605,
+          "target": [
+            "DbContext.cs",
+            642,
+            "SaveChanges"
+          ],
+          "excluded_line": 604
+        }
+      ],
+      "graphify": {
+        "anchoredCallPairs": 52,
+        "relations": {
+          "imports": 5,
+          "contains": 2,
+          "implements": 4,
+          "references": 97,
+          "defines": 18,
+          "method": 43,
+          "calls": 52
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": false,
+            "excludedPresent": true,
+            "expectedCall": false,
+            "excludedCall": true
+          }
+        ],
+        "version": "0.9.85"
+      },
+      "code-tree": {
+        "anchoredCallPairs": 66,
+        "relations": {
+          "calls": 66,
+          "defines": 1,
+          "method": 68
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": true,
+            "excludedCall": false
+          }
+        ],
+        "version": "0.1.0"
+      }
+    },
+    "java": {
+      "folder": "kafka/clients/src/main/java/org/apache/kafka/common",
+      "input": {
+        "sha256": "577c3395307d3750e8cdc068a43b5a16bc9c895d21a345f8fbebd89f1f9733c9",
+        "files": 2,
+        "bytes": 77296
+      },
+      "controls": [
+        {
+          "caller": [
+            "utils/Timer.java",
+            142,
+            "update"
+          ],
+          "site_line": 143,
+          "target": [
+            "utils/Timer.java",
+            155,
+            "update"
+          ],
+          "excluded_line": 142
+        },
+        {
+          "caller": [
+            "utils/Utils.java",
+            169,
+            "utf8"
+          ],
+          "site_line": 173,
+          "target": [
+            "utils/Utils.java",
+            133,
+            "utf8"
+          ],
+          "excluded_line": 156
+        }
+      ],
+      "graphify": {
+        "anchoredCallPairs": 31,
+        "relations": {
+          "contains": 7,
+          "references": 56,
+          "method": 100,
+          "calls": 31,
+          "imports": 75
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": false,
+            "excludedPresent": true,
+            "expectedCall": false,
+            "excludedCall": true
+          },
+          {
+            "callerPresent": false,
+            "targetPresent": true,
+            "excludedPresent": false,
+            "expectedCall": false,
+            "excludedCall": false
+          }
+        ],
+        "version": "0.9.85"
+      },
+      "code-tree": {
+        "anchoredCallPairs": 37,
+        "relations": {
+          "calls": 37,
+          "writes_field": 9,
+          "reads_field": 25,
+          "contains": 29,
+          "method": 115,
+          "defines": 5
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": true,
+            "excludedCall": false
+          },
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": false,
+            "excludedCall": false
+          }
+        ],
+        "version": "0.1.0"
+      }
+    },
+    "typescript": {
+      "folder": "vscode/src/vs/base",
+      "input": {
+        "sha256": "50fc41367040b89f7273ac72edc328c0aed460f417b4c18ae31e5e1e54bae810",
+        "files": 2,
+        "bytes": 122769
+      },
+      "controls": [
+        {
+          "caller": [
+            "common/strings.ts",
+            632,
+            "nextGraphemeLength"
+          ],
+          "site_line": 638,
+          "target": [
+            "common/strings.ts",
+            615,
+            "eol"
+          ],
+          "excluded_line": 670
+        },
+        {
+          "caller": [
+            "common/strings.ts",
+            694,
+            "charCount"
+          ],
+          "site_line": 697,
+          "target": [
+            "common/strings.ts",
+            670,
+            "eol"
+          ],
+          "excluded_line": 615
+        }
+      ],
+      "graphify": {
+        "anchoredCallPairs": 90,
+        "relations": {
+          "imports_from": 8,
+          "contains": 152,
+          "method": 48,
+          "calls": 90,
+          "case_of": 19
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": false,
+            "excludedCall": true
+          },
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": true,
+            "excludedCall": false
+          }
+        ],
+        "version": "0.9.85"
+      },
+      "code-tree": {
+        "anchoredCallPairs": 79,
+        "relations": {
+          "calls": 92,
+          "writes_field": 8,
+          "reads_field": 23,
+          "contains": 106,
+          "defines": 135,
+          "method": 48
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": true,
+            "excludedCall": false
+          },
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": true,
+            "excludedCall": false
+          }
+        ],
+        "version": "0.1.0"
+      }
+    },
+    "go": {
+      "folder": "nats-server",
+      "input": {
+        "sha256": "7eb26b00dc74ceb32fd40c6ec97cfa08a1277c93d48e3059df8a618988097b58",
+        "files": 2,
+        "bytes": 392487
+      },
+      "controls": [
+        {
+          "caller": [
+            "server/server.go",
+            743,
+            "NewServerFromConfig"
+          ],
+          "site_line": 745,
+          "target": [
+            "server/opts.go",
+            1119,
+            "ProcessConfigFile"
+          ],
+          "excluded_line": 1013
+        }
+      ],
+      "graphify": {
+        "anchoredCallPairs": 457,
+        "relations": {
+          "imports_from": 57,
+          "contains": 154,
+          "references": 333,
+          "method": 188,
+          "calls": 460,
+          "embeds": 4
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": false,
+            "excludedCall": false
+          }
+        ],
+        "version": "0.9.85"
+      },
+      "code-tree": {
+        "anchoredCallPairs": 411,
+        "relations": {
+          "calls": 589,
+          "contains": 65,
+          "defines": 296
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": true,
+            "excludedCall": false
+          }
+        ],
+        "version": "0.1.0"
+      }
+    }
+  },
+  "after": {
+    "csharp": {
+      "folder": "efcore/src/EFCore",
+      "input": {
+        "sha256": "c25481011d2dfdfe7ccd5d59b7a5becd9623c2983ce9bdd6f7f9299fca82e855",
+        "files": 1,
+        "bytes": 114937
+      },
+      "controls": [
+        {
+          "caller": [
+            "DbContext.cs",
+            604,
+            "SaveChanges"
+          ],
+          "site_line": 605,
+          "target": [
+            "DbContext.cs",
+            642,
+            "SaveChanges"
+          ],
+          "excluded_line": 604
+        }
+      ],
+      "graphify": {
+        "anchoredCallPairs": 52,
+        "relations": {
+          "imports": 5,
+          "contains": 2,
+          "implements": 4,
+          "references": 97,
+          "defines": 18,
+          "method": 43,
+          "calls": 52
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": false,
+            "excludedPresent": true,
+            "expectedCall": false,
+            "excludedCall": true
+          }
+        ],
+        "version": "0.9.85"
+      },
+      "code-tree": {
+        "anchoredCallPairs": 66,
+        "relations": {
+          "calls": 66,
+          "defines": 1,
+          "method": 68
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": true,
+            "excludedCall": false
+          }
+        ],
+        "version": "0.1.0"
+      }
+    },
+    "java": {
+      "folder": "kafka/clients/src/main/java/org/apache/kafka/common",
+      "input": {
+        "sha256": "577c3395307d3750e8cdc068a43b5a16bc9c895d21a345f8fbebd89f1f9733c9",
+        "files": 2,
+        "bytes": 77296
+      },
+      "controls": [
+        {
+          "caller": [
+            "utils/Timer.java",
+            142,
+            "update"
+          ],
+          "site_line": 143,
+          "target": [
+            "utils/Timer.java",
+            155,
+            "update"
+          ],
+          "excluded_line": 142
+        },
+        {
+          "caller": [
+            "utils/Utils.java",
+            169,
+            "utf8"
+          ],
+          "site_line": 173,
+          "target": [
+            "utils/Utils.java",
+            133,
+            "utf8"
+          ],
+          "excluded_line": 156
+        }
+      ],
+      "graphify": {
+        "anchoredCallPairs": 31,
+        "relations": {
+          "contains": 7,
+          "references": 56,
+          "method": 100,
+          "calls": 31,
+          "imports": 75
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": false,
+            "excludedPresent": true,
+            "expectedCall": false,
+            "excludedCall": true
+          },
+          {
+            "callerPresent": false,
+            "targetPresent": true,
+            "excludedPresent": false,
+            "expectedCall": false,
+            "excludedCall": false
+          }
+        ],
+        "version": "0.9.85"
+      },
+      "code-tree": {
+        "anchoredCallPairs": 38,
+        "relations": {
+          "calls": 38,
+          "writes_field": 9,
+          "reads_field": 25,
+          "contains": 29,
+          "method": 115,
+          "defines": 5
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": true,
+            "excludedCall": false
+          },
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": true,
+            "excludedCall": false
+          }
+        ],
+        "version": "0.1.0",
+        "javaOverloads": {
+          "candidateSites": 1,
+          "checkedFiles": 1,
+          "recoveredCalls": 1,
+          "truncated": false
+        }
+      }
+    },
+    "typescript": {
+      "folder": "vscode/src/vs/base",
+      "input": {
+        "sha256": "50fc41367040b89f7273ac72edc328c0aed460f417b4c18ae31e5e1e54bae810",
+        "files": 2,
+        "bytes": 122769
+      },
+      "controls": [
+        {
+          "caller": [
+            "common/strings.ts",
+            632,
+            "nextGraphemeLength"
+          ],
+          "site_line": 638,
+          "target": [
+            "common/strings.ts",
+            615,
+            "eol"
+          ],
+          "excluded_line": 670
+        },
+        {
+          "caller": [
+            "common/strings.ts",
+            694,
+            "charCount"
+          ],
+          "site_line": 697,
+          "target": [
+            "common/strings.ts",
+            670,
+            "eol"
+          ],
+          "excluded_line": 615
+        }
+      ],
+      "graphify": {
+        "anchoredCallPairs": 90,
+        "relations": {
+          "imports_from": 8,
+          "contains": 152,
+          "method": 48,
+          "calls": 90,
+          "case_of": 19
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": false,
+            "excludedCall": true
+          },
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": true,
+            "excludedCall": false
+          }
+        ],
+        "version": "0.9.85"
+      },
+      "code-tree": {
+        "anchoredCallPairs": 79,
+        "relations": {
+          "calls": 92,
+          "writes_field": 8,
+          "reads_field": 23,
+          "contains": 106,
+          "defines": 135,
+          "method": 48
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": true,
+            "excludedCall": false
+          },
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": true,
+            "excludedCall": false
+          }
+        ],
+        "version": "0.1.0"
+      }
+    },
+    "go": {
+      "folder": "nats-server",
+      "input": {
+        "sha256": "7eb26b00dc74ceb32fd40c6ec97cfa08a1277c93d48e3059df8a618988097b58",
+        "files": 2,
+        "bytes": 392487
+      },
+      "controls": [
+        {
+          "caller": [
+            "server/server.go",
+            743,
+            "NewServerFromConfig"
+          ],
+          "site_line": 745,
+          "target": [
+            "server/opts.go",
+            1119,
+            "ProcessConfigFile"
+          ],
+          "excluded_line": 1013
+        }
+      ],
+      "graphify": {
+        "anchoredCallPairs": 457,
+        "relations": {
+          "imports_from": 57,
+          "contains": 154,
+          "references": 333,
+          "method": 188,
+          "calls": 460,
+          "embeds": 4
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": false,
+            "excludedCall": false
+          }
+        ],
+        "version": "0.9.85"
+      },
+      "code-tree": {
+        "anchoredCallPairs": 411,
+        "relations": {
+          "calls": 589,
+          "contains": 65,
+          "defines": 296
+        },
+        "results": [
+          {
+            "callerPresent": true,
+            "targetPresent": true,
+            "excludedPresent": true,
+            "expectedCall": true,
+            "excludedCall": false
+          }
+        ],
+        "version": "0.1.0"
+      }
+    }
+  },
+  "fullKafka": {
+    "java": {
+      "candidateSites": 22,
+      "checkedFiles": 4,
+      "recoveredCalls": 1,
+      "truncated": false
+    },
+    "edges": [
+      [
+        "clients/src/main/java/org/apache/kafka/common/utils/Utils.java",
+        169,
+        "L173",
+        20,
+        {
+          "kind": "java-static-return-type",
+          "runtimeSelectionKnown": false,
+          "innerTarget": "ct:f9bd4279407063272f838058",
+          "argumentType": "byte[]"
+        },
+        133
+      ]
+    ]
+  }
+}

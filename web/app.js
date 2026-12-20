@@ -1743,7 +1743,7 @@ async function watchJob(job) {
   try {
     state.job = job;
     controls();
-    status('Graphify строит карту. Можно исследовать сохранённые проекты.');
+    status('Atlas строит карту. Можно исследовать сохранённые проекты.');
     await monitorJob(job, {
       read: id => api(`/jobs/${encodeURIComponent(id)}`),
       isCurrent: id => state.job?.id === id && revision === jobLoadingRevision,
@@ -1767,7 +1767,7 @@ async function watchJob(job) {
             if (revision !== jobLoadingRevision) return;
             status(`Индекс построен, но список не обновлён: ${error.message}`, true);
           }
-        } else status('Graphify строит карту…');
+        } else status('Atlas строит карту…');
         controls();
       },
     });
@@ -1972,7 +1972,7 @@ bindArchitectureExport({button: $('architecture-export'), status: $('architectur
   format: () => $('architecture-export-format').value, getModel: () => systemView.exportModel()});
 $('zoom-out').addEventListener('click', () => view.zoom(.8));
 $('describe').addEventListener('click', () => {
-  $('answer').replaceChildren(el('p', 'Описание кода открывается кнопкой «Описание» у выбранного узла. Запрос Graphify MCP с этой панели не отправляется. Если ответ агентского MCP обрезан, смотрите тот же узел здесь.', 'small muted'));
+  $('answer').replaceChildren(el('p', 'Описание кода открывается кнопкой «Описание» у выбранного узла. Запрос MCP с этой панели не отправляется. Если ответ агентского MCP обрезан, смотрите тот же узел здесь.', 'small muted'));
 });
 $('query-form').addEventListener('submit', event => { event.preventDefault(); const question = $('question').value.trim(); if (question) requestAnswer('query', { question }); });
 
@@ -2049,7 +2049,9 @@ async function initialize() {
   view.setShowLabels($('show-labels').checked);
   try {
     const health = await api('/health');
-    $('health').textContent = health.offline ? `Локальный режим · Graphify ${health.graphifyVersion || ''}` : 'Локальный сервер';
+    const provider = health.graphProvider === 'code-tree' ? 'Code Tree · пилот' : `Graphify ${health.graphifyVersion || ''}`;
+    $('graph-provider').textContent = provider;
+    $('health').textContent = health.offline ? `Локальный режим · ${provider}` : 'Локальный сервер';
     const algorithms = await api('/grouping-algorithms');
     const modsOff = new URLSearchParams(location.search).get('mods') === 'off';
     state.algorithms = algorithms.algorithms.filter(item => !modsOff || !item.id.startsWith('mod.'));

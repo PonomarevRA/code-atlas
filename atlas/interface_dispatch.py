@@ -214,14 +214,24 @@ def _signature_text(signature):
     return (signature[0] + f"`{signature[1]}(" + ",".join((modifier + " " if modifier else "") + value for modifier, value in signature[2]) + ")")[:700]
 
 
-def enrich_interface_dispatch(graph: dict, project_root, *, dotnet_projects=None) -> dict:
+def enrich_interface_dispatch(graph: dict, project_root, *, dotnet_projects=None, consume=False) -> dict:
     """Возвращает новый граф с existing raw IDs; captured AST — кандидаты, не доказательство DI."""
     model = SourceModel(project_root, graph)
-    nodes = {node["id"]: node for node in graph.get("nodes", [])}
+    nodes, existing, seen_dispatch = {}, set(), set()
     additions = []
-    existing = {(edge.get("source"), edge.get("target"), edge.get("relation"), edge.get("source_location")) for edge in graph.get("edges", [])}
-    seen_dispatch = {(edge.get("source"), edge.get("target")) for edge in graph.get("edges", []) if edge.get("relation") == "dispatches_to"}
-    ambiguous_ids = {identifier for identifier in {definition["id"] for definition in model.types if definition["id"]} if len({(definition["qualifiedName"], len(definition["typeParameters"])) for definition in model.types if definition["id"] == identifier}) > 1}
+    if model.types or model.methods:
+        nodes = {node["id"]: node for node in graph.get("nodes", [])}
+        for edge in graph.get("edges", []):
+            relation = edge.get("relation")
+            if relation == "calls":
+                existing.add((edge.get("source"), edge.get("target"), relation, edge.get("source_location")))
+            elif relation == "dispatches_to":
+                seen_dispatch.add((edge.get("source"), edge.get("target")))
+    signatures = defaultdict(set)
+    for definition in model.types:
+        if definition["id"]:
+            signatures[definition["id"]].add((definition["qualifiedName"], len(definition["typeParameters"])))
+    ambiguous_ids = {key for key, values in signatures.items() if len(values) > 1}
     di_pairs = defaultdict(set) if dotnet_projects else None
     if di_pairs is not None:
         from .dotnet_di import captured_file_matcher, enrich_dotnet_di
@@ -286,7 +296,9 @@ def enrich_interface_dispatch(graph: dict, project_root, *, dotnet_projects=None
     additions = additions[:MAX_DERIVED_EDGES]
     metadata = {**graph.get("metadata", {}), "interfaceDispatch": {"version": MODULE_VERSION, "sourceKind": "working-tree-ast", "capturedAt": datetime.now(timezone.utc).isoformat(), "sourceFingerprint": model.fingerprint, "files": len(model.files), "bytes": model.bytes, "astNodes": model.ast_nodes, "derivedCalls": sum(edge["relation"] == "calls" for edge in additions), "derivedDispatch": sum(edge["relation"] == "dispatches_to" for edge in additions), "ambiguousTypeIds": len(ambiguous_ids), "truncated": truncated, "warnings": ((["Достигнут бюджет AST/derived edges, исходник содержит ошибки или часть файлов недоступна."] if truncated else []) + (["Merged raw IDs разных generic types не разрешены по догадке."] if ambiguous_ids else []) + model.warnings)[:10], "limits": {"maxFiles": MAX_FILES, "maxBytes": MAX_BYTES, "maxAstNodes": MAX_AST_NODES, "maxDerivedEdges": MAX_DERIVED_EDGES}}}
     result = {**graph, "nodes": list(graph.get("nodes", [])), "edges": [*graph.get("edges", []), *additions], "metadata": metadata}
-    result = enrich_source_structure(result, model, ambiguous_ids)
+    # Release dispatch-only lookups before building the source structure indexes.
+    del existing, nodes, seen_dispatch, signatures
+    result = enrich_source_structure(result, model, ambiguous_ids, consume=consume)
     if di_pairs is not None:
         result = enrich_dotnet_di(result, model, dotnet_projects, di_pairs, matching_hash)
     return result

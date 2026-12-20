@@ -185,15 +185,25 @@ def _lexical_facts(ast, content, filename):
 class _Capture:
     """Один ограниченный capture; хранит происхождение и scope отдельно от runtime-семантики."""
 
-    def __init__(self, graph, root):
-        """Копирует только изменяемые raw nodes и metadata; старые derived nodes заменяются."""
+    def __init__(self, graph, root, *, consume=False):
+        """
+        Индексирует граф исходников под root без результатов предыдущего прохода.
+
+        При consume=True сохраняет ссылки на переданные узлы, рёбра и метаданные
+        graph. В остальных случаях копирует их перед изменением.
+        """
         self.root = Path(root).resolve()
-        self.nodes = [deepcopy(node) for node in graph.get("nodes", []) if node.get("_origin") != _ORIGIN]
-        self.edges = [deepcopy(edge) for edge in graph.get("edges", []) if edge.get("_origin") != _ORIGIN]
+        self.nodes = [node if consume else deepcopy(node)
+                      for node in graph.get("nodes", []) if node.get("_origin") != _ORIGIN]
+        self.edges = [edge if consume else deepcopy(edge)
+                      for edge in graph.get("edges", []) if edge.get("_origin") != _ORIGIN]
         self.raw_ids = {node["id"] for node in self.nodes}
+        metadata = graph.get("metadata")
+        if metadata is None:
+            metadata = {}
         self.result = {
             **graph, "nodes": self.nodes, "edges": self.edges,
-            "metadata": deepcopy(graph.get("metadata") or {}),
+            "metadata": metadata if consume else deepcopy(metadata),
         }
         self.by_file = defaultdict(list)
         self.owners = defaultdict(set)
@@ -509,18 +519,19 @@ class _Capture:
         return self.result
 
 
-def enrich_attribute_graph(graph: dict, root: Path, *, chunk_max_files: int = 32) -> dict:
+def enrich_attribute_graph(graph: dict, root: Path, *, chunk_max_files: int = 32, consume: bool = False) -> dict:
     """
-    Читает целые файлы пакетами с общими владельцами и бюджетом атрибутов.
+    Возвращает граф с атрибутами из исходников под root.
 
-    chunk_max_files меняет только границы пакетов: raw IDs/calls сохраняются,
-    повторный capture заменяет только owned derived facts, а лимиты остаются
-    общими для всего снимка.
+    При consume=True вызывающая сторона передаёт исключительное владение graph.
+    По умолчанию исходный граф сохраняется. chunk_max_files меняет только
+    границы пакетов. Повторный проход заменяет прежние сведения об атрибутах,
+    сохраняя идентификаторы, вызовы и общие лимиты для всего снимка.
     """
     from .enrichment_chunks import file_batches
     from tree_sitter import Language, Parser
     import tree_sitter_c_sharp
-    capture = _Capture(graph, root)
+    capture = _Capture(graph, root, consume=consume)
     parser = Parser(Language(tree_sitter_c_sharp.language()))
     files = sorted(capture.by_file)
     if len(files) > MAX_FILES:

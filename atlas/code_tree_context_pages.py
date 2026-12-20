@@ -1,0 +1,92 @@
+"""Bounded restoration of exact Code Tree rows from verified Atlas page objects."""
+
+from bisect import bisect_right
+from itertools import accumulate
+import json
+
+from .health_payload_codec import FIELDS, MARKER, decode_health_payloads
+from .snapshot_objects import object_root, read_object, read_snapshot
+from .snapshot_pages import VERSION
+
+
+class UnsupportedLayout(Exception):
+    """The canonical store must handle this snapshot without a paged projection."""
+
+
+def is_paged(path):
+    """Cheap hint for the canonical sorted JSON writer. read_snapshot still validates the manifest."""
+    suffix = ('"version":"' + VERSION + '"}}').encode()
+    with path.open('rb') as source:
+        if not source.read(80).startswith(b'{"_snapshotManifest":'):
+            return False
+        source.seek(-len(suffix), 2)
+        return source.read() == suffix
+
+
+def _health_references(batch):
+    """Preserve the complete codec reference stream for the aggregate expansion budget."""
+    for node in batch:
+        health = node.get('health')
+        if isinstance(health, dict):
+            refs = {}
+            for field in FIELDS:
+                value = health.get(field)
+                if isinstance(value, dict) and '$healthPayload' in value:
+                    refs[field] = value
+            if refs:
+                yield {'health': refs}
+
+
+class PageDirectory:
+    """Keep page references and cumulative row counts, never the decoded graph or header."""
+
+    def __init__(self, path, topology):
+        """Validate every object and all endpoints before allowing indexed reads."""
+        self.root = object_root(path)
+        self.snapshot_id = path.parent.name
+        self.manifest = None
+
+        def consume(manifest, header, key, batch):
+            """Reduce each checked page before it is appended to the temporary projection."""
+            if self.manifest is None:
+                metadata = header.get('metadata')
+                if not isinstance(metadata, dict) or metadata.get('provider') != 'Code Tree':
+                    raise UnsupportedLayout()
+                self.manifest = manifest
+            if key == 'nodes':
+                topology.nodes(batch)
+                batch[:] = list(_health_references(batch)) if MARKER in header else []
+            else:
+                topology.edges(batch)
+                batch.clear()
+
+        graph = read_snapshot(path, project_page=consume)
+        if self.manifest is None:
+            raise UnsupportedLayout()
+        decode_health_payloads(graph, read_only=True)
+        self.ends = {}
+        for key in ('nodes', 'edges'):
+            self.ends[key] = list(accumulate(page['count'] for page in self.manifest[key]))
+
+    def rows(self, key, ordinals):
+        """Read sorted ordinals a page at a time, including short pages split by byte limits."""
+        result = []
+        previous = None
+        for row in ordinals:
+            page = bisect_right(self.ends[key], row)
+            if page != previous:
+                ref = self.manifest[key][page]
+                batch = read_object(self.root, {'hash': ref['hash'], 'bytes': ref['bytes']})
+                previous = page
+            start = self.ends[key][page - 1] if page else 0
+            result.append(batch[row - start])
+        return result
+
+    def restore(self, nodes, peers, edges):
+        """Rehydrate the validated header and unique selected nodes using the standard codec."""
+        fragments = (read_object(self.root, ref) for ref in self.manifest['parts'])
+        graph = json.loads(''.join(fragments))
+        graph['metadata']['snapshotId'] = self.snapshot_id
+        graph['nodes'] = nodes + self.rows('nodes', peers)
+        graph['edges'] = self.rows('edges', edges)
+        return decode_health_payloads(graph, read_only=True)

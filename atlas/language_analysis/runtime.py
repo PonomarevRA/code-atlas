@@ -69,10 +69,10 @@ class AnalysisCache:
         self.entries[key] = (payload, cost)
         self.size += cost
 
-    def analyze(self, path, content, *, tree=None):
+    def analyze(self, path, content, *, tree=None, reader=None):
         """Return a detached result, raw byte hash and origin. Waiters never hold the cache lock."""
         digest = sha256(content).hexdigest()
-        key = (path, digest)
+        key = (path, digest) if reader is None else (path, digest, reader.namespace)
         with self.lock:
             cached = self.entries.get(key)
             if cached:
@@ -86,7 +86,7 @@ class AnalysisCache:
         if not leader:
             return json.loads(future.result()), digest, 'shared'
         try:
-            facts = _run(path, content, tree)
+            facts = reader.analyze(path, content, digest) if reader else _run(path, content, tree)
             payload = json.dumps(facts, ensure_ascii=False, separators=(',', ':')).encode()
             if facts['status'] != 'unavailable':
                 with self.lock:

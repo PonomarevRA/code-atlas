@@ -57,6 +57,23 @@ datas.append((str(root / "resources" / "code-patterns"), "resources/code-pattern
 datas += lnav_pack_data(root, build_target)
 datas += [(str(root / "resources" / "integrations"), "resources/integrations"), (str(root / "mods"), "mods")]
 binaries = []
+runtime_hooks = []
+pilot_info = {}
+pilot_dir = os.environ.get('ATLAS_BUILD_CODE_TREE_DIR')
+if pilot_dir is not None:
+    if sys.platform not in ('darwin', 'linux') or not Path(pilot_dir).is_absolute():
+        raise RuntimeError('ATLAS_BUILD_CODE_TREE_DIR requires an absolute path on macOS or Linux')
+    # Validate the actual pair before PyInstaller relocates it into the application.
+    sys.path.insert(0, str(root))
+    from atlas.code_tree_adapter import check_installation
+    binary = Path(pilot_dir) / 'code-tree'
+    library = binary.with_name('libcodetree.dylib' if sys.platform == 'darwin' else 'libcodetree.so')
+    os.environ['ATLAS_CODE_TREE_BIN'] = str(binary)
+    os.environ['ATLAS_CODE_TREE_LIB'] = str(library)
+    info = check_installation()
+    pilot_info = {'AtlasGraphProvider': 'code-tree', 'AtlasCodeTreeVersion': info['version']}
+    binaries.extend((str(path), 'ct-pilot') for path in (binary, library))
+    runtime_hooks.append(str(root / 'packaging' / 'code_tree_runtime.py'))
 # Cython extensions contain imports invisible to bytecode analysis. Explicitly
 # retain parser modules, metadata and native dependencies for offline use.
 hiddenimports += native_manifest['hiddenImports']
@@ -73,7 +90,8 @@ for package in DOCUMENT_PACKAGES:
     hiddenimports += package_imports
 for distribution in DOCUMENT_DISTRIBUTIONS:
     datas += copy_metadata(distribution, recursive=True)
-for package in ['graphify', 'graphistry', 'igraph', 'lancedb', 'fastembed', 'onnxruntime', 'tokenizers', 'ijson', 'gherkin']:
+provider_packages = [] if pilot_info else ['graphify']
+for package in provider_packages + ['graphistry', 'igraph', 'lancedb', 'fastembed', 'onnxruntime', 'tokenizers', 'ijson', 'gherkin']:
     package_datas, package_binaries, package_imports = collect_all(package)
     datas += package_datas
     binaries += package_binaries
@@ -104,14 +122,16 @@ for module in pkgutil.iter_modules():
         datas += package_datas
         binaries += package_binaries
         hiddenimports += package_imports
-for distribution in ['graphifyy', 'tree-sitter-sql', 'mcp', 'fastapi', 'uvicorn', 'httpx', 'graphistry', 'igraph', 'pillow', 'lancedb', 'fastembed', 'onnxruntime', 'tokenizers', 'ijson', 'gherkin-official', 'pywebview']:
+provider_metadata = [] if pilot_info else ['graphifyy']
+for distribution in provider_metadata + ['tree-sitter-sql', 'mcp', 'fastapi', 'uvicorn', 'httpx', 'graphistry', 'igraph', 'pillow', 'lancedb', 'fastembed', 'onnxruntime', 'tokenizers', 'ijson', 'gherkin-official', 'pywebview']:
     datas += copy_metadata(distribution)
 hiddenimports += ['PIL.Image', 'PIL.ImageDraw', 'PIL.ImageFont', 'uvicorn.logging',
                   'uvicorn.loops.auto', 'uvicorn.protocols.http.auto', 'uvicorn.protocols.websockets.auto',
                   'uvicorn.lifespan.on', 'atlas.offline_runner', 'atlas.artifacts.worker', 'atlas.agent_mcp', 'atlas.snapshot_png_worker']
 analysis = Analysis([str(root / 'packaging' / 'entrypoint.py')], pathex=[str(native_overlay), str(root)],
                     binaries=binaries, datas=datas, hiddenimports=hiddenimports,
-                    excludes=['pytest', 'IPython', 'jupyter', 'notebook', 'tkinter', 'torch', 'transformers'], noarchive=False)
+                    runtime_hooks=runtime_hooks,
+                    excludes=(['graphify'] if pilot_info else []) + ['pytest', 'IPython', 'jupyter', 'notebook', 'tkinter', 'torch', 'transformers'], noarchive=False)
 # Never silently fall back to Python source for modules promised as native.
 compiled_modules = {entry['module'] for entry in native_manifest['extensions']}
 analysis.pure = [entry for entry in analysis.pure if entry[0] not in compiled_modules]
@@ -130,5 +150,5 @@ collection = COLLECT(*executables, analysis.binaries, analysis.datas, name='Code
 if sys.platform == 'darwin':
     bundle = BUNDLE(collection, name='Code Atlas.app', icon=str(icon) if icon.is_file() else None,
                     bundle_identifier='local.code-atlas.desktop', version='0.1.14',
-                    info_plist={'CFBundleDisplayName': 'Code Atlas', 'NSHighResolutionCapable': True,
+                    info_plist={**pilot_info, 'CFBundleDisplayName': 'Code Atlas', 'NSHighResolutionCapable': True,
                                 'NSDocumentsFolderUsageDescription': 'Code Atlas читает выбранные вами локальные репозитории для построения карт и просмотра исходников.'})

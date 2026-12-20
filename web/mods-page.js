@@ -73,7 +73,24 @@ async function refresh(){
   }
 }
 /** Display the actual selected runtime, including a failure instead of silently falling back. */
-async function runtime(){const data=await requestJson('/api/integrations/graphify');$('runtime-info').textContent=`${data.mode==='external'?'Отдельный':'Встроенный'} · Graphify ${data.version || 'недоступен'} · ${data.adapterVersion}${data.error?' · '+data.error:''}`;$('runtime-path').value=data.python || '';}
+async function runtime(){
+  const data = await requestJson('/api/integrations/graphify');
+  if (data.graphProvider === 'code-tree') {
+    const info = $('runtime-info');
+    info.textContent = 'Сборка карт выполняется через Code Tree. Настройки Graphify отключены.';
+    const section = info.closest('section');
+    section.querySelector('h2').textContent = 'Code Tree · пилот';
+    for (const item of section.querySelectorAll('label, button, p:not(#runtime-info)')) item.hidden = true;
+    for (const id of ['runtime-path', 'runtime-select', 'runtime-embedded']) {
+      $(id).dataset.invalid = 'true';
+      $(id).disabled = true;
+    }
+    return;
+  }
+  const mode = data.mode === 'external' ? 'Отдельный' : 'Встроенный';
+  $('runtime-info').textContent = `${mode} · Graphify ${data.version || 'недоступен'} · ${data.adapterVersion}${data.error ? ' · ' + data.error : ''}`;
+  $('runtime-path').value = data.python || '';
+}
 $('mods-refresh').addEventListener('click',()=>action(refresh));
 $('mods-open').addEventListener('click',()=>action(()=>post('/api/mods/open-directory')));
 $('mods-disable').addEventListener('click',()=>action(async()=>{await post('/api/mods/disable-all');notify();await refresh();}));

@@ -25,7 +25,7 @@ PIPELINE_VERSION = 'atlas-features-v10'
 
 
 def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = None, file_inventory: dict | None = None,
-                    progress=None) -> dict:
+                    progress=None, consume=False) -> dict:
     """
     Enrich a fresh graph with file-local batches and ordered project passes.
 
@@ -33,19 +33,22 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
     file batch to the same project; analysis_rules and file_inventory are the
     captured project configuration. Returns the enriched snapshot, preserving
     global dispatch/discovery order and each local pass's whole-snapshot budgets.
-    The raw vendor JSON file is never mutated.
+    With consume=True the caller gives up its fresh extraction so stages can
+    reuse mutable rows. Published graphs must use the default copy behavior.
     """
     def phase(name, completed):
         """Count ordered groups, including the final grouping pass owned by the store."""
         if progress is not None:
             progress.analysis = (name, completed, 8)
 
+    # Keep the standard call signature for existing transforms and integrations.
+    ownership = {'consume': True} if consume else {}
     phase('discovery', 0)
     rules = analysis_rules or {'projectRules': [], 'testFrameworks': [], 'mods': [], 'fingerprint': ''}
     if rules.get('markupProviders'):
         from .project_file_inventory import project_file_inventory
         graph = capture_html(graph, root, rules, file_inventory or project_file_inventory(root))
-    graph = capture_project_scopes(graph, root, rules)
+    graph = capture_project_scopes(graph, root, rules, **ownership)
     assign_code_projects(graph.get('nodes', []))
     attach_map_modules(graph, root)
     discovery = graph['metadata']['projectDiscovery']
@@ -57,16 +60,16 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
     if runtime_contexts:
         graph['metadata']['languageRuntimeContexts'] = runtime_contexts
     phase('dispatch', 1)
-    graph = enrich_interface_dispatch(graph, root, dotnet_projects=dotnet_contexts)
+    graph = enrich_interface_dispatch(graph, root, dotnet_projects=dotnet_contexts, **ownership)
     stages = [('delegate-dispatch', enrich_delegate_dispatch),
               ('members', enrich_member_graph), ('attributes', enrich_attribute_graph)]
     for index, (name, transform) in enumerate(stages, start=1):
         phase(name, index)
-        graph = transform(graph, root)
+        graph = transform(graph, root, **ownership)
     phase('tests-and-entries', 4)
     record_recovered_cpp_members(graph)
     attach_c_family_build_facts(graph, root)
-    graph = enrich_test_discovery(graph, root, rules)
+    graph = enrich_test_discovery(graph, root, rules, **ownership)
     graph = capture_python_entrypoints(graph, root, rules)
     graph = enrich_java_test_calls(graph, root, rules)
     if any(rule.get('language') == 'csharp' for rule in rules.get('testFrameworks', [])):

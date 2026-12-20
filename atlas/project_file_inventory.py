@@ -12,10 +12,11 @@ MAX_PATH_BYTES = 2 * 1024 * 1024
 SKIP_DIRECTORIES = {'.git', 'node_modules', '.venv', 'venv', 'vendor', '__pycache__', '.atlas', 'obj', 'bin'}
 
 
-def _git_files(root: Path) -> tuple[bytes, bool] | None:
+def _git_files(root: Path, byte_limit: int = MAX_PATH_BYTES, *, deleted=False) -> tuple[bytes, bool] | None:
     """Git учитывает ignore; fsmonitor/hooks отключены, вывод и время ограничены."""
     command = ['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + os.devnull,
-               '-C', str(root), 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '.']
+               '-C', str(root), 'ls-files', *(['--deleted'] if deleted else ['--cached', '--others', '--exclude-standard']),
+               '-z', '--', '.']
     try:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except OSError:
@@ -24,18 +25,18 @@ def _git_files(root: Path) -> tuple[bytes, bool] | None:
     timer.start()
     data = bytearray()
     try:
-        while len(data) <= MAX_PATH_BYTES:
-            block = process.stdout.read1(min(65536, MAX_PATH_BYTES + 1 - len(data)))
+        while len(data) <= byte_limit:
+            block = process.stdout.read1(min(65536, byte_limit + 1 - len(data)))
             if not block:
                 break
             data.extend(block)
-        limited = len(data) > MAX_PATH_BYTES
+        limited = len(data) > byte_limit
         if limited:
             process.kill()
         returncode = process.wait()
         if returncode and not limited:
             return None
-        return bytes(data[:MAX_PATH_BYTES]), limited
+        return bytes(data[:byte_limit]), limited
     finally:
         timer.cancel()
         process.stdout.close()
@@ -44,10 +45,10 @@ def _git_files(root: Path) -> tuple[bytes, bool] | None:
             process.wait()
 
 
-def _walk_files(root: Path) -> tuple[list[str], bool]:
+def _walk_files(root: Path, file_limit: int = MAX_FILES, directory_limit: int = 5000) -> tuple[list[str], bool]:
     """Fallback для папок без Git; скрытые/служебные каталоги не обходятся."""
     pending, files, directories = [PurePosixPath('.')], [], 0
-    while pending and len(files) < MAX_FILES and directories < 5000:
+    while pending and len(files) < file_limit and directories < directory_limit:
         relative = pending.pop()
         directories += 1
         prefix = relative.as_posix() + '/' if relative.parts else ''
@@ -64,20 +65,23 @@ def _walk_files(root: Path) -> tuple[list[str], bool]:
                                 pending.append(relative / entry.name)
                         elif entry.is_file(follow_symlinks=False):
                             files.append(prefix + entry.name)
-                            if len(files) >= MAX_FILES:
+                            if len(files) >= file_limit:
                                 return sorted(files), True
         except OSError:
             return sorted(files), True
     return sorted(files), bool(pending)
 
 
-def project_file_inventory(root: Path) -> dict:
+def project_file_inventory(root: Path, *, large: bool = False) -> dict:
     """Фиксирует только имена; Git ignore соблюдается в Git, fallback явно ограничен."""
     root = Path(root)
-    scanned = _git_files(root)
+    # Large inventories are opt-in. Keep the standard mod discovery budget unchanged.
+    file_limit = 150_000 if large else MAX_FILES
+    byte_limit = 32 * 1024 * 1024 if large else MAX_PATH_BYTES
+    scanned = _git_files(root, byte_limit) if large else _git_files(root)
     warnings = []
     if scanned is None:
-        names, limited = _walk_files(root)
+        names, limited = _walk_files(root, file_limit, 50_000 if large else 5000)
         mode = 'directory-fallback'
         warnings.append('Без Git: действуют исключения служебных каталогов; правила gitignore не применены.')
     else:
@@ -86,7 +90,14 @@ def project_file_inventory(root: Path) -> dict:
         if parts[-1]:
             parts.pop()  # Никогда не превращать обрезанный путь в другой файл.
             limited = True
-        names = [os.fsdecode(value) for value in parts if value]
+        # The index still lists unstaged deletions. Preserve errors for unreadable
+        # files and symlinks by removing only paths Git reports as deleted.
+        removed = set()
+        if large:
+            deleted = _git_files(root, byte_limit, deleted=True)
+            if deleted is not None and not deleted[1]:
+                removed.update(deleted[0].split(b'\0'))
+        names = [os.fsdecode(value) for value in parts if value and value not in removed]
         mode = 'git-files'
     safe = set()
     for name in names:
@@ -104,8 +115,8 @@ def project_file_inventory(root: Path) -> dict:
         if '' in parts or '.' in parts:
             name = PurePosixPath(name).as_posix()
         safe.add(name)
-    files = sorted(safe)[:MAX_FILES]
-    limited |= len(safe) > MAX_FILES
+    files = sorted(safe)[:file_limit]
+    limited |= len(safe) > file_limit
     fingerprint = sha256(('\0'.join(files) + f'\0{mode}:{limited}').encode('utf-8', errors='surrogateescape')).hexdigest()
     return {'version': 'project-files-v1', 'files': files, 'fingerprint': fingerprint,
             'mode': mode, 'truncated': limited, 'warnings': warnings}

@@ -47,6 +47,9 @@ def test_snapshot_survives_restart_and_failed_rebuild(tmp_path, source_project, 
     monkeypatch.setattr(store, "build_graph", fake_build)
     state = tmp_path / "state"
     with TestClient(create_app(state), base_url="http://127.0.0.1:8765") as client:
+        # Opening a map normally starts asynchronous semantic engine discovery.
+        # Its live availability can change between reads of identical snapshot bytes.
+        client.app.state.store.on_map_used = None
         project_id, job = add_project(client, source_project)
         assert job["status"] == "completed"
         # Health is a separate derivative job. Compare stable graph responses only
@@ -78,6 +81,7 @@ def test_snapshot_survives_restart_and_failed_rebuild(tmp_path, source_project, 
         assert client.get(f"/api/projects/{project_id}/graph").json() == first_graph
         assert client.get("/api/projects").json()["activeJob"] is None
     with TestClient(create_app(state), base_url="http://127.0.0.1:8765") as reopened:
+        reopened.app.state.store.on_map_used = None
         assert reopened.get(f"/api/projects/{project_id}/graph").json() == first_graph
         assert reopened.get("/api/projects").json()["projects"][0]["status"] == "failed"
 

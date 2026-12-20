@@ -119,10 +119,14 @@ def register_mod_routes(app: FastAPI, store):
     @app.get('/api/integrations/graphify')
     def graphify_runtime():
         """Read current vendor/runtime version without executing extraction or touching source projects."""
+        if store.graph_provider == 'code-tree':
+            return {'available': False, 'mode': 'disabled', 'graphProvider': 'code-tree'}
         return store.graphify_runtime.info()
 
     @app.post('/api/integrations/graphify/runtime')
     def select_runtime(body: RuntimeSelection):
         """Validate a separate installed Graphify runtime, then atomically update local settings."""
+        if store.graph_provider == 'code-tree':
+            raise ModError('Пилот Code Tree не использует настройки Graphify.')
         try: return store.graphify_runtime.set(body.python)
         except ValueError as error: raise ModError(str(error)) from error

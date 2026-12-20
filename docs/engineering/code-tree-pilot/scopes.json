@@ -1,0 +1,545 @@
+{
+  "nats": {
+    "input": {
+      "sha256": "8c403c82363e090e6a85ec7c44052766827bf98a222e9847f6696d37845aeea2",
+      "files": 600,
+      "bytes": 16070872
+    },
+    "graphify": {
+      "seconds": 12.9844,
+      "rawGraphBytes": 26074643,
+      "providerOutputBytes": 85869983,
+      "provider": "Graphify",
+      "version": "0.9.85",
+      "normalizedGraphBytes": 21052147,
+      "nodes": 12812,
+      "edges": 65730,
+      "sourceFiles": 274,
+      "anchoredFiles": 265,
+      "anchors": 12056,
+      "anchoredCallPairs": 35093,
+      "relations": {
+        "contains": 7967,
+        "imports_from": 6977,
+        "references": 11381,
+        "method": 3916,
+        "calls": 35096,
+        "embeds": 338,
+        "defines": 55
+      },
+      "status": "complete",
+      "nativeErrors": null,
+      "unresolved": null,
+      "errors": 0,
+      "failedFiles": 0,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "sampledPeakTreeRss": 301187072,
+      "samples": 335,
+      "missedSamples": 0,
+      "controls": [
+        true,
+        true,
+        false,
+        true,
+        true
+      ]
+    },
+    "code-tree": {
+      "seconds": 0.8546,
+      "rawGraphBytes": 1406078,
+      "providerOutputBytes": 5620425,
+      "provider": "Code Tree",
+      "version": "0.1.0",
+      "normalizedGraphBytes": 25747537,
+      "nodes": 13327,
+      "edges": 78012,
+      "sourceFiles": 303,
+      "anchoredFiles": 292,
+      "anchors": 12606,
+      "anchoredCallPairs": 34943,
+      "relations": {
+        "contains": 2219,
+        "links": 30,
+        "calls": 64958,
+        "defines": 10805
+      },
+      "status": "complete",
+      "nativeErrors": 0,
+      "unresolved": 129814,
+      "errors": 0,
+      "failedFiles": 0,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "sampledPeakTreeRss": 85966848,
+      "samples": 24,
+      "missedSamples": 0,
+      "controls": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "agreement": {
+      "files": {
+        "shared": 269,
+        "onlyGraphify": 5,
+        "onlyCodeTree": 34
+      },
+      "anchors": {
+        "shared": 10714,
+        "onlyGraphify": 1342,
+        "onlyCodeTree": 1892
+      },
+      "calls": {
+        "shared": 30055,
+        "onlyGraphify": 5038,
+        "onlyCodeTree": 4888
+      },
+      "uniqueNameCalls": {
+        "shared": 29584,
+        "onlyGraphify": 4457,
+        "onlyCodeTree": 4467
+      }
+    }
+  },
+  "postgres": {
+    "input": {
+      "sha256": "489a9c7a816bab03f98319c643246094f208c6ac754bd5a478b248f30cef1838",
+      "files": 403,
+      "bytes": 16911455
+    },
+    "graphify": {
+      "seconds": 5.0552,
+      "rawGraphBytes": 4604103,
+      "providerOutputBytes": 12173172,
+      "provider": "Graphify",
+      "version": "0.9.85",
+      "normalizedGraphBytes": 5441115,
+      "nodes": 7516,
+      "edges": 12002,
+      "sourceFiles": 235,
+      "anchoredFiles": 229,
+      "anchors": 6290,
+      "anchoredCallPairs": 2481,
+      "relations": {
+        "imports": 1236,
+        "contains": 2982,
+        "references": 5303,
+        "calls": 2481
+      },
+      "status": "partial",
+      "nativeErrors": null,
+      "unresolved": null,
+      "errors": 100,
+      "failedFiles": 100,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "sampledPeakTreeRss": 137560064,
+      "samples": 135,
+      "missedSamples": 0,
+      "controls": [
+        false
+      ]
+    },
+    "code-tree": {
+      "seconds": 0.3567,
+      "rawGraphBytes": 462153,
+      "providerOutputBytes": 2469841,
+      "provider": "Code Tree",
+      "version": "0.1.0",
+      "normalizedGraphBytes": 8394464,
+      "nodes": 6812,
+      "edges": 24080,
+      "sourceFiles": 256,
+      "anchoredFiles": 235,
+      "anchors": 6554,
+      "anchoredCallPairs": 12072,
+      "relations": {
+        "calls": 17192,
+        "contains": 198,
+        "uses": 325,
+        "includes": 7,
+        "defines": 6358
+      },
+      "status": "partial",
+      "nativeErrors": 6,
+      "unresolved": 36129,
+      "errors": 6,
+      "failedFiles": null,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "sampledPeakTreeRss": 48185344,
+      "samples": 11,
+      "missedSamples": 0,
+      "controls": [
+        true
+      ]
+    },
+    "agreement": {
+      "files": {
+        "shared": 235,
+        "onlyGraphify": 0,
+        "onlyCodeTree": 21
+      },
+      "anchors": {
+        "shared": 3098,
+        "onlyGraphify": 3192,
+        "onlyCodeTree": 3456
+      },
+      "calls": {
+        "shared": 0,
+        "onlyGraphify": 2481,
+        "onlyCodeTree": 12072
+      },
+      "uniqueNameCalls": {
+        "shared": 2470,
+        "onlyGraphify": 11,
+        "onlyCodeTree": 9595
+      }
+    }
+  },
+  "efcore": {
+    "input": {
+      "sha256": "edd66041e7888395da60badf885b6cc9e27635110af93fdac706566ccb8b47f2",
+      "files": 1122,
+      "bytes": 13306646
+    },
+    "graphify": {
+      "seconds": 9.2772,
+      "rawGraphBytes": 24565200,
+      "providerOutputBytes": 57278863,
+      "provider": "Graphify",
+      "version": "0.9.85",
+      "normalizedGraphBytes": 20929269,
+      "nodes": 11688,
+      "edges": 35631,
+      "sourceFiles": 1113,
+      "anchoredFiles": 1096,
+      "anchors": 10069,
+      "anchoredCallPairs": 7302,
+      "relations": {
+        "contains": 2387,
+        "case_of": 179,
+        "inherits": 734,
+        "imports": 759,
+        "implements": 529,
+        "references": 14711,
+        "defines": 2236,
+        "method": 6333,
+        "calls": 7302,
+        "dispatches_to": 461
+      },
+      "status": "partial",
+      "nativeErrors": null,
+      "unresolved": null,
+      "errors": 14,
+      "failedFiles": 14,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "sampledPeakTreeRss": 243056640,
+      "samples": 238,
+      "missedSamples": 0,
+      "controls": [
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "code-tree": {
+      "seconds": 0.4745,
+      "rawGraphBytes": 544895,
+      "providerOutputBytes": 3297864,
+      "provider": "Code Tree",
+      "version": "0.1.0",
+      "normalizedGraphBytes": 11878194,
+      "nodes": 13144,
+      "edges": 18761,
+      "sourceFiles": 1114,
+      "anchoredFiles": 1110,
+      "anchors": 11900,
+      "anchoredCallPairs": 5733,
+      "relations": {
+        "calls": 6731,
+        "contains": 168,
+        "defines": 1241,
+        "method": 10621
+      },
+      "status": "complete",
+      "nativeErrors": 0,
+      "unresolved": 22393,
+      "errors": 0,
+      "failedFiles": 0,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "sampledPeakTreeRss": 55001088,
+      "samples": 14,
+      "missedSamples": 0,
+      "controls": [
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "agreement": {
+      "files": {
+        "shared": 1112,
+        "onlyGraphify": 1,
+        "onlyCodeTree": 2
+      },
+      "anchors": {
+        "shared": 7026,
+        "onlyGraphify": 3043,
+        "onlyCodeTree": 4874
+      },
+      "calls": {
+        "shared": 2343,
+        "onlyGraphify": 4959,
+        "onlyCodeTree": 3390
+      },
+      "uniqueNameCalls": {
+        "shared": 1888,
+        "onlyGraphify": 5194,
+        "onlyCodeTree": 547
+      }
+    }
+  },
+  "kafka": {
+    "input": {
+      "sha256": "957e9c9688feb59ecf4753ef1c334a55f414025072727fe2d1be499d7d46bb75",
+      "files": 848,
+      "bytes": 4039301
+    },
+    "graphify": {
+      "seconds": 6.6542,
+      "rawGraphBytes": 13650819,
+      "providerOutputBytes": 29089345,
+      "provider": "Graphify",
+      "version": "0.9.85",
+      "normalizedGraphBytes": 11501957,
+      "nodes": 10280,
+      "edges": 27134,
+      "sourceFiles": 848,
+      "anchoredFiles": 847,
+      "anchors": 7519,
+      "anchoredCallPairs": 4683,
+      "relations": {
+        "imports": 6854,
+        "contains": 1148,
+        "references": 7344,
+        "case_of": 485,
+        "method": 5854,
+        "calls": 4683,
+        "inherits": 566,
+        "implements": 200
+      },
+      "status": "complete",
+      "nativeErrors": null,
+      "unresolved": null,
+      "errors": 0,
+      "failedFiles": 0,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "sampledPeakTreeRss": 221069312,
+      "samples": 172,
+      "missedSamples": 0,
+      "controls": [
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "code-tree": {
+      "seconds": 0.3343,
+      "rawGraphBytes": 501279,
+      "providerOutputBytes": 3966060,
+      "provider": "Code Tree",
+      "version": "0.1.0",
+      "normalizedGraphBytes": 11794901,
+      "nodes": 10651,
+      "edges": 27033,
+      "sourceFiles": 848,
+      "anchoredFiles": 813,
+      "anchors": 9753,
+      "anchoredCallPairs": 5647,
+      "relations": {
+        "imports": 2302,
+        "calls": 6432,
+        "writes_field": 1469,
+        "reads_field": 5749,
+        "inherits": 407,
+        "dispatches_to": 735,
+        "implements": 136,
+        "contains": 2380,
+        "defines": 2195,
+        "method": 5228
+      },
+      "status": "complete",
+      "nativeErrors": 0,
+      "unresolved": 13174,
+      "errors": 0,
+      "failedFiles": 0,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "sampledPeakTreeRss": 53346304,
+      "samples": 10,
+      "missedSamples": 0,
+      "controls": [
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "agreement": {
+      "files": {
+        "shared": 848,
+        "onlyGraphify": 0,
+        "onlyCodeTree": 0
+      },
+      "anchors": {
+        "shared": 4208,
+        "onlyGraphify": 3311,
+        "onlyCodeTree": 5545
+      },
+      "calls": {
+        "shared": 2109,
+        "onlyGraphify": 2574,
+        "onlyCodeTree": 3538
+      },
+      "uniqueNameCalls": {
+        "shared": 2036,
+        "onlyGraphify": 1460,
+        "onlyCodeTree": 327
+      }
+    }
+  },
+  "vscode": {
+    "input": {
+      "sha256": "482a2dfbfbab2384c837d9e7bd22143122666cd80cec53ef06c232d502e587da",
+      "files": 604,
+      "bytes": 15816015
+    },
+    "graphify": {
+      "seconds": 8.7426,
+      "rawGraphBytes": 12303873,
+      "providerOutputBytes": 12591740,
+      "provider": "Graphify",
+      "version": "0.9.85",
+      "normalizedGraphBytes": 10478520,
+      "nodes": 11362,
+      "edges": 27318,
+      "sourceFiles": 532,
+      "anchoredFiles": 468,
+      "anchors": 10778,
+      "anchoredCallPairs": 7093,
+      "relations": {
+        "imports_from": 2499,
+        "imports": 3800,
+        "contains": 4439,
+        "method": 4985,
+        "calls": 7415,
+        "case_of": 1169,
+        "indirect_call": 151,
+        "rationale_for": 29,
+        "dynamic_import": 16,
+        "references": 2018,
+        "re_exports": 197,
+        "cites": 17,
+        "defines": 2,
+        "implements": 239,
+        "inherits": 342
+      },
+      "status": "complete",
+      "nativeErrors": null,
+      "unresolved": null,
+      "errors": 0,
+      "failedFiles": 0,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "sampledPeakTreeRss": 373620736,
+      "samples": 220,
+      "missedSamples": 0,
+      "controls": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "code-tree": {
+      "seconds": 0.4546,
+      "rawGraphBytes": 579867,
+      "providerOutputBytes": 3243930,
+      "provider": "Code Tree",
+      "version": "0.1.0",
+      "normalizedGraphBytes": 14638820,
+      "nodes": 16207,
+      "edges": 36375,
+      "sourceFiles": 588,
+      "anchoredFiles": 473,
+      "anchors": 14847,
+      "anchoredCallPairs": 5898,
+      "relations": {
+        "calls": 7755,
+        "writes_field": 1379,
+        "reads_field": 8283,
+        "implements": 230,
+        "imports": 2163,
+        "inherits": 328,
+        "dispatches_to": 609,
+        "contains": 7581,
+        "links": 2,
+        "references": 6,
+        "uses": 1,
+        "method": 4381,
+        "defines": 3657
+      },
+      "status": "complete",
+      "nativeErrors": 0,
+      "unresolved": 9185,
+      "errors": 0,
+      "failedFiles": 0,
+      "omittedEdges": 0,
+      "implicitNodes": 0,
+      "sampledPeakTreeRss": 53542912,
+      "samples": 12,
+      "missedSamples": 0,
+      "controls": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "agreement": {
+      "files": {
+        "shared": 529,
+        "onlyGraphify": 3,
+        "onlyCodeTree": 59
+      },
+      "anchors": {
+        "shared": 7441,
+        "onlyGraphify": 3337,
+        "onlyCodeTree": 7406
+      },
+      "calls": {
+        "shared": 3724,
+        "onlyGraphify": 3369,
+        "onlyCodeTree": 2174
+      },
+      "uniqueNameCalls": {
+        "shared": 2631,
+        "onlyGraphify": 2108,
+        "onlyCodeTree": 974
+      }
+    }
+  }
+}
