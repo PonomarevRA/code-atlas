@@ -4,9 +4,10 @@
 
 ## Сборка приложения с Code Tree
 
-Воспроизводимая сборка пилота для macOS ARM64 использует [Code Tree](https://github.com/PonomarevRA/code-tree) 0.1.0. Соберите CLI и библиотеку для той же архитектуры, что и Python. В подготовленной [среде сборки Atlas](../../packaging/README.md) из корня проекта выполните
+Воспроизводимая сборка пилота для macOS ARM64 использует [Code Tree 0.1.0 с CTI010](https://github.com/PonomarevRA/code-tree/tree/07d2eeedc7f9f9352ffbe801e9bdcc82d3bbae95). Соберите CLI и библиотеку для той же архитектуры, что и Python. В подготовленной [среде сборки Atlas](../../packaging/README.md) из корня проекта выполните
 
 ```sh
+git -C ../code-tree switch --detach 07d2eeedc7f9f9352ffbe801e9bdcc82d3bbae95
 make -C ../code-tree all api
 ATLAS_BUILD_CODE_TREE_DIR="$(cd ../code-tree/out/native && pwd)" python3 packaging/build.py
 ```

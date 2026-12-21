@@ -2,7 +2,7 @@
 
 [Русский](README.md) · **English**
 
-**A local map of code and documents for developers, analysts and AI agents.**
+**Local code intelligence for developers and AI agents.** Explore call graphs, dependency maps and source code in a desktop app, browser or MCP client.
 
 Atlas helps you understand an unfamiliar project: locate an operation's entrypoint, follow calls, read source, inspect tests/data and explore dependencies. The same interface opens in a browser or an optional desktop window. Local agents such as Codex and Cursor access facts through MCP.
 
@@ -13,7 +13,16 @@ Atlas helps you understand an unfamiliar project: locate an operation's entrypoi
 For unfamiliar code, use the [isolated launcher](docs/analysis-sandbox.md#english).
 macOS can run it without Docker. Regular application maps run with your user permissions.
 
-The [Code Tree pilot](docs/engineering/code-tree-pilot.md) sends changed files incrementally and reads graphs through the C API. Run it with a separate catalog or build the desktop app with the native library.
+## Graph providers and compatibility
+
+| Profile | Atlas 0.1.14 |
+| --- | --- |
+| Standard build | Graphify extracts the source graph by default. |
+| Code Tree pilot | [Code Tree 0.1.0 with CTI010](https://github.com/PonomarevRA/code-tree/tree/07d2eeedc7f9f9352ffbe801e9bdcc82d3bbae95) and C ABI 1. The bundled pilot was verified on macOS ARM64. |
+| Language coverage | The graph provider extracts declarations and relationships. See the [Code Tree language matrix](https://github.com/PonomarevRA/code-tree/blob/main/docs/language-support.md) for current native analyzer coverage and match the index version to Atlas. |
+| Atlas enrichment | Project structure, test and framework facts, visualization and MCP queries depend on the source, provider and enabled mods. |
+
+See the [Code Tree setup guide](docs/engineering/code-tree-pilot.md) for exact build and verification steps.
 
 ## What you can do
 
