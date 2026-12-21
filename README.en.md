@@ -8,21 +8,40 @@ Atlas helps you understand an unfamiliar project: locate an operation's entrypoi
 
 ![Code Atlas symbol graph for a sample project](readme-overview.en.png)
 
-[Install](docs/install.en.md) · [Install with an agent](INSTALL_AGENT.md#english) · [Use the map](#using-atlas) · [Architecture](#how-it-works) · [Documentation](#documentation)
+[Install](docs/install.en.md) · [Install with an agent](INSTALL_AGENT.md#english) · [Language support and examples](#language-support-and-examples) · [Use the map](#using-atlas) · [Architecture](#how-it-works) · [Documentation](#documentation)
 
 For unfamiliar code, use the [isolated launcher](docs/analysis-sandbox.md#english).
 macOS can run it without Docker. Regular application maps run with your user permissions.
 
 ## Graph providers and compatibility
 
-| Profile | Atlas 0.1.14 |
+| Distribution | Default graph provider |
 | --- | --- |
-| Standard build | Graphify extracts the source graph by default. |
-| Code Tree pilot | [Code Tree 0.1.0 with CTI014](https://github.com/PonomarevRA/code-tree/tree/c4c05018d4cc9ee6881bc122d8e87cc47ca626bf) and C ABI 1. The bundled pilot was verified on macOS ARM64. |
-| Language coverage | The graph provider extracts declarations and relationships. See the [Code Tree language matrix](https://github.com/PonomarevRA/code-tree/blob/main/docs/language-support.md) for current native analyzer coverage and match the index version to Atlas. |
-| Atlas enrichment | Project structure, test and framework facts, visualization and MCP queries depend on the source, provider and enabled mods. |
+| Standalone macOS and Linux builds from this branch | [Code Tree 0.1.0 / CTI014](https://github.com/PonomarevRA/code-tree/tree/c4c05018d4cc9ee6881bc122d8e87cc47ca626bf), with the CLI and C ABI 1 library bundled. |
+| Windows standalone builds | Graphify. |
+| Python source checkout | Use the [Code Tree setup](docs/engineering/code-tree-pilot.md#запуск) to enable a locally built engine. The existing source command uses Graphify when no provider is configured. |
 
-See the [Code Tree setup guide](docs/engineering/code-tree-pilot.md) for exact build and verification steps.
+Existing maps remain readable. Updating a map publishes a snapshot from the selected provider. Atlas adds project structure, enabled language and framework facts, graph views, and MCP search. Check the coverage summary when interpreting a map.
+
+## Language support and examples
+
+| Language or format | What to inspect in Atlas | Example input and expected facts |
+| --- | --- | --- |
+| C# / .NET | Overloads, inheritance, interface implementations, possible dispatch targets and xUnit tests. Optional Roslyn enrichment reports coverage per snapshot. | [Two overloads](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/csharp-overloads/README.en.md) · `Run` calls `Format(string)` and `Format(int)`. |
+| TypeScript / JavaScript | Imports and cross-file calls. TypeScript adds interfaces, inheritance and possible dispatch targets. | [Interface call](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/typescript/README.en.md) · `Channel.send` and candidate `Email.send`. |
+| Python | Definitions, imports, cross-file calls, module initialization and declared pytest cases and fixtures. | [Module initialization](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/python-startup/README.en.md) · `app.py → settings.configure`. |
+| Java | Classes, methods, inheritance, field access and declared JUnit cases. | [Field access](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/java/README.en.md) · `increment` reads and writes `value`. |
+| Go | Packages, imports, functions and calls on known receiver types. | [Go call example](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/go/README.en.md) · the native call `parseName → token`. |
+| C / C++ | Header and call relations. C++ adds inheritance and selected virtual dispatch candidates. | [Header include](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/c/README.en.md) · [C++ method call](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/cpp/README.en.md). |
+| Rust, Kotlin, Swift, Lua / Luau, 1C BSL | Declarations and selected calls, with language-specific module relations where recognized. | [Rust call](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/rust/README.en.md) · [Luau module](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/luau/README.en.md) · [BSL call](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/bsl/README.en.md). |
+| SQL and embedded fragments | SQL objects in recognized statements and supported strings. Fragment language can be probed independently of a rebuild. | [SQL reads and writes](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/sql/README.en.md) · [SQL in Python](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/embedded-sql/README.en.md). |
+| Markdown, YAML, Helm | Use the document workspace for headings, keys, template structure and source navigation. | [Documents and logs](#documents-and-logs). |
+
+The [full Code Tree language matrix](https://github.com/PonomarevRA/code-tree/blob/main/docs/language-support.md) covers parser facts for more formats, including Objective-C/Metal, Lisp, hardware and smart contracts. Atlas enrichment and the presentation of specific facts depend on the available sources, build context and enabled mods. See the [reproducible graph gallery](https://github.com/PonomarevRA/code-tree/tree/main/docs/gallery).
+
+### Example · follow a Python call through MCP
+
+In a Code Tree checkout, add the directory `docs/gallery/python-startup/src` as an Atlas project and wait for a snapshot. In the [connected Atlas MCP client](#local-mcp-agents), call `list_projects`, then `search_nodes` with `query="configure"` and that `projectId`. Pass the returned node ID and snapshot ID to `get_neighbors` with the same project. The incoming `calls` come from the module `app.py` and the function `start`. Use `describe_node` to inspect a saved declaration and its source location.
 
 ## What you can do
 
@@ -132,11 +151,12 @@ Additional semantic engines are optional. Distinguish local discovery, compatibi
 
 ## How it works
 
-Atlas is a Python service with a local HTTP API, shared web interface and MCP access. Graphify extracts symbols/relations; Atlas providers and mods add facts and normalize them into saved snapshots. Document parsers create separate structured trees. API/UI/MCP consume these saved facts; health/search may run as background work. Current-source reads have separate provenance and may differ from the snapshot.
+Atlas is a Python service with a local HTTP API, shared web interface and MCP access. Code Tree or Graphify extracts symbols and relationships. Atlas and its mods add facts and publish saved snapshots. Document parsers create separate structured trees. API/UI/MCP consume these saved facts; health/search may run as background work. Current-source reads have separate provenance and may differ from the snapshot.
 
 | Directory | Responsibility |
 | --- | --- |
 | [`atlas/`](atlas/) | CLI, API, storage, analysis, MCP, health and search |
+| [`atlas/code_tree_adapter.py`](atlas/code_tree_adapter.py) | Native graph via C API, streamed source input and incremental index updates |
 | [`atlas/integrations/graphify/`](atlas/integrations/graphify/) | Graphify isolation and normalization |
 | [`atlas/flow_languages/`](atlas/flow_languages/) | Language adapters for method flow |
 | [`atlas/documents/`](atlas/documents/) | Document parsing/storage |
@@ -150,7 +170,7 @@ Atlas is a Python service with a local HTTP API, shared web interface and MCP ac
 
 ## Dependencies
 
-Graphify (`graphifyy`) extracts code; FastAPI/Uvicorn serve local HTTP; the MCP Python SDK exposes agent tools; Tree-sitter/Pygments parse/highlight. NetworkX, local PyGraphistry/igraph provide graph analysis without a Graphistry account or GPU. FastEmbed/LanceDB provide optional semantic indexing; LangGraph manages fact-collection stages. Document libraries include python-docx, python-pptx, pypdf/pdfplumber and openpyxl. Drain3/lnav support logs. Cython/PyInstaller support native distribution; pywebview provides the optional window.
+Code Tree powers standalone builds on macOS and Linux. Graphify (`graphifyy`) powers the Windows and legacy source profiles. FastAPI/Uvicorn serve local HTTP; the MCP Python SDK exposes agent tools; Tree-sitter/Pygments parse/highlight. NetworkX, local PyGraphistry/igraph provide graph analysis without a Graphistry account or GPU. FastEmbed/LanceDB provide optional semantic indexing; LangGraph manages fact-collection stages. Document libraries include python-docx, python-pptx, pypdf/pdfplumber and openpyxl. Drain3/lnav support logs. Cython/PyInstaller support native distribution; pywebview provides the optional window.
 
 [Direct dependencies and native components](docs/third-party.md). Exact source versions: [requirements.lock](requirements.lock); desktop/build extras: [packaging/](packaging/). The official openpyxl upstream is [Heptapod](https://foss.heptapod.net/openpyxl/openpyxl).
 

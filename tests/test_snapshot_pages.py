@@ -83,3 +83,31 @@ def test_wide_header_even_without_graph_rows(tmp_path, monkeypatch):
     path = tmp_path / 'revision' / 'atlas-graph.json'
     assert store.write_snapshot(path, payload)['version'] == pages.VERSION
     assert store.read_snapshot(path) == payload
+
+
+def test_paged_edges_can_exceed_file_owned_record_limit(tmp_path, monkeypatch):
+    """Use the independent paged limits and keep the last snapshot on overflow."""
+    monkeypatch.setattr(store, 'PAGE_THRESHOLD', 3)
+    monkeypatch.setattr(store, 'MAX_RECORD_COUNT', 2)
+    monkeypatch.setattr(pages, 'MAX_NODES', 2)
+    monkeypatch.setattr(pages, 'MAX_EDGES', 3)
+    nodes = [{'id': 'a'}, {'id': 'b'}]
+    edges = [{'source': 'a', 'target': 'b'}] * 3
+    path = tmp_path / 'revision' / 'atlas-graph.json'
+    payload = {'nodes': nodes, 'edges': edges}
+    assert store.write_snapshot(path, payload)['version'] == pages.VERSION
+    assert store.read_snapshot(path) == payload
+    with pytest.raises(ValueError, match='2/2 nodes, 4/3 edges'):
+        store.write_snapshot(path, {**payload, 'edges': [*edges, edges[0]]})
+    assert store.read_snapshot(path) == payload
+
+
+@pytest.mark.parametrize('budget', [1_024, 2_100])
+def test_few_records_use_pages_when_restored_facts_exceed_file_owned_budget(tmp_path, monkeypatch, budget):
+    """Use pages when either size calculation exceeds the file-owned reader's budget."""
+    monkeypatch.setattr(store, 'MAX_EXPANDED_BYTES', budget)
+    facts = {'description': 'ф' * 200}
+    payload = {'nodes': [{'id': str(i), 'codeProjectFacts': facts} for i in range(4)], 'edges': []}
+    path = tmp_path / 'revision' / 'atlas-graph.json'
+    assert store.write_snapshot(path, payload)['version'] == pages.VERSION
+    assert store.read_snapshot(path) == payload

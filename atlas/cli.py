@@ -43,9 +43,13 @@ def main():
     explicit_data_dir = args.data_dir is not None
     args.data_dir = (args.data_dir or default_data_dir()).expanduser().absolute()
     if args.native_document_check:
+        from .code_tree_adapter import check_installation, selected_provider
         from .native_documents_check import check_native_documents
         try:
-            print(json.dumps(check_native_documents(), ensure_ascii=False))
+            provider = selected_provider()
+            engine = check_installation() if provider == 'code-tree' else None
+            result = check_native_documents()
+            print(json.dumps({**result, 'graphProvider': provider, 'codeTree': engine}, ensure_ascii=False))
         except Exception as error:
             print(json.dumps({'status': 'FAIL', 'error': str(error)}, ensure_ascii=False))
             raise SystemExit(1) from None

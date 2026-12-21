@@ -12,7 +12,7 @@ Atlas помогает понять незнакомый проект: найт�
 ![Code Atlas — граф связей в демонстрационном проекте](readme-overview.ru.png)
 
 [Установка](docs/install.ru.md) · [Установка агентом](INSTALL_AGENT.md#русский) ·
-[Быстрый старт](#быстрый-старт) · [Как пользоваться](#как-пользоваться) ·
+[Быстрый старт](#быстрый-старт) · [Языки и примеры](#поддержка-языков-и-примеры) · [Как пользоваться](#как-пользоваться) ·
 [Устройство](#как-устроен-atlas) · [Библиотеки](#сторонние-библиотеки) ·
 [Документация](#документация)
 
@@ -21,14 +21,33 @@ Atlas помогает понять незнакомый проект: найт�
 
 ## Движки и совместимость
 
-| Профиль | Atlas 0.1.14 |
+| Сборка | Движок по умолчанию |
 | --- | --- |
-| Штатная сборка | Исходный граф по умолчанию строит Graphify. |
-| Пилот Code Tree | [Code Tree 0.1.0 с CTI014](https://github.com/PonomarevRA/code-tree/tree/c4c05018d4cc9ee6881bc122d8e87cc47ca626bf) и C ABI 1. Сборка пилота проверена на macOS ARM64. |
-| Поддержка языков | Объявления и связи извлекает выбранный движок. [Матрица языков Code Tree](https://github.com/PonomarevRA/code-tree/blob/main/docs/language-support.md) описывает текущие анализаторы. Для Atlas используйте совместимый индекс. |
-| Обогащение Atlas | Структура проекта, факты о тестах и фреймворках, визуализация и запросы MCP зависят от исходников, движка и включённых модов. |
+| Standalone для macOS и Linux из этой ветки | [Code Tree 0.1.0 / CTI014](https://github.com/PonomarevRA/code-tree/tree/c4c05018d4cc9ee6881bc122d8e87cc47ca626bf). В комплект входят CLI и библиотека с C ABI 1. |
+| Standalone для Windows | Graphify. |
+| Запуск из исходников Python | Локальный Code Tree подключается по [инструкции](docs/engineering/code-tree-pilot.md#запуск). Команда запуска без настройки движка использует Graphify. |
 
-Сборка и проверка описаны в [руководстве по Code Tree](docs/engineering/code-tree-pilot.md).
+Сохранённые карты остаются доступными. При обновлении карты Atlas публикует снимок выбранного движка и добавляет структуру проекта, факты включённых языковых и framework-модов, представления графа и поиск через MCP. Фактический охват указан в обзоре карты.
+
+## Поддержка языков и примеры
+
+| Язык или формат | Что смотрим в Atlas | Пример исходников и ожидаемые факты |
+| --- | --- | --- |
+| C# / .NET | Перегрузки, наследование, реализации интерфейсов, кандидаты диспетчеризации и тесты xUnit. Охват дополнительного анализа Roslyn указан в снимке. | [Две перегрузки](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/csharp-overloads/README.md) · `Run` вызывает `Format(string)` и `Format(int)`. |
+| TypeScript / JavaScript | Импорты и межфайловые вызовы. Для TypeScript также интерфейсы, наследование и кандидаты диспетчеризации. | [Вызов через интерфейс](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/typescript/README.md) · `Channel.send` и кандидат `Email.send`. |
+| Python | Объявления, импорты, межфайловые вызовы, инициализация модулей, объявления тестов и фикстур pytest. | [Инициализация модуля](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/python-startup/README.md) · `app.py → settings.configure`. |
+| Java | Классы, методы, наследование, обращения к полям и объявления тестов JUnit. | [Доступ к полю](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/java/README.md) · `increment` читает и записывает `value`. |
+| Go | Пакеты, импорты, функции и вызовы через известный тип получателя. | [Граф Go](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/go/README.md) · нативная связь `parseName → token`. |
+| C / C++ | Связи с заголовками и вызовы. Для C++ также наследование и отдельные кандидаты виртуального вызова. | [Заголовок C](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/c/README.md) · [вызов метода C++](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/cpp/README.md). |
+| Rust, Kotlin, Swift, Lua / Luau, 1С BSL | Объявления, отдельные вызовы и распознанные языковые связи модулей. | [Вызов Rust](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/rust/README.md) · [модуль Luau](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/luau/README.md) · [вызов BSL](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/bsl/README.md). |
+| SQL и вложенные фрагменты | SQL-объекты в поддерживаемых запросах и распознанных строках. Язык отдельного фрагмента можно проверить без пересборки. | [Чтение и запись в SQL](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/sql/README.md) · [SQL внутри Python](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/embedded-sql/README.md). |
+| Markdown, YAML, Helm | В разделе документов доступны заголовки, ключи, структура шаблонов и переходы к исходнику. | [Документы и логи](#документы-и-логи). |
+
+[Полная матрица Code Tree](https://github.com/PonomarevRA/code-tree/blob/main/docs/language-support.md) описывает факты для других форматов, включая Objective-C/Metal, Lisp, аппаратные проекты и смарт-контракты. Обогащение и представление фактов в Atlas зависят от доступных исходников, контекста сборки и включённых модов. [Галерея воспроизводимых примеров](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/README.ru.md).
+
+### Пример · найти вызов Python через MCP
+
+Добавьте в Atlas каталог `docs/gallery/python-startup/src` из репозитория Code Tree и дождитесь снимка. В [подключённом MCP-клиенте](#codex-cursor-и-mcp) вызовите `list_projects`, затем `search_nodes` с `query="configure"` и найденным `projectId`. Передайте ID узла и снимка в `get_neighbors` с тем же проектом. Во входящих связях `calls` будут модуль `app.py` и функция `start`. Вызов `describe_node` открывает сохранённое объявление и его положение в исходнике.
 
 ## Что можно делать
 
@@ -221,12 +240,12 @@ Atlas должен работать на том же компьютере, чт�
 ## Как устроен Atlas
 
 Atlas — Python-сервис с локальным HTTP API, общим веб-интерфейсом и MCP-доступом.
-Он использует Graphify как внешний движок, а собственные правила хранит отдельно.
+Code Tree или Graphify извлекает базовые факты о коде. Правила Atlas для обогащения, хранения и представлений работают поверх результата движка.
 
 ```mermaid
 flowchart LR
-    Source["Исходники"] --> Graphify["Graphify: символы и связи"]
-    Graphify --> Facts["Провайдеры и моды Atlas"]
+    Source["Исходники"] --> Provider["Code Tree / Graphify"]
+    Provider --> Facts["Провайдеры и моды Atlas"]
     Facts --> Snapshot["Сохранённый снимок кода"]
     Files["Документы и логи"] --> Readers["Локальные парсеры"]
     Readers --> Documents["Снимки и деревья документов"]
@@ -244,6 +263,7 @@ flowchart LR
 | Каталог | Ответственность |
 | --- | --- |
 | [`atlas/`](atlas/) | CLI, API, хранилище, анализ, MCP, здоровье и поиск |
+| [`atlas/code_tree_adapter.py`](atlas/code_tree_adapter.py) | Поток исходников, нативный граф через C API и обновление индекса |
 | [`atlas/integrations/graphify/`](atlas/integrations/graphify/) | Изоляция Graphify и нормализация результата |
 | [`atlas/flow_languages/`](atlas/flow_languages/) | Языковые адаптеры общего потока метода |
 | [`atlas/documents/`](atlas/documents/) | Парсеры и хранение структур документов |
@@ -257,7 +277,8 @@ flowchart LR
 
 | Компонент | Для чего используется |
 | --- | --- |
-| [Graphify](https://github.com/Graphify-Labs/graphify) | Извлечение символов и связей; пакет `graphifyy` |
+| [Code Tree](https://github.com/PonomarevRA/code-tree) | Нативный граф исходников для standalone macOS и Linux |
+| [Graphify](https://github.com/Graphify-Labs/graphify) | Движок Windows и прежнего профиля запуска из исходников, пакет `graphifyy` |
 | [FastAPI](https://github.com/fastapi/fastapi), [Uvicorn](https://github.com/Kludex/uvicorn) | Локальный API и HTTP-сервер |
 | [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) | MCP для клиентов и агентов |
 | [Tree-sitter](https://github.com/tree-sitter/py-tree-sitter), [Pygments](https://github.com/pygments/pygments) | Синтаксический разбор и подсветка исходников |

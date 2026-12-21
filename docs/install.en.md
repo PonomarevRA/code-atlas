@@ -2,7 +2,7 @@
 
 [Русский](install.ru.md) · [English](install.en.md) · [Overview](../README.en.md) · [Installation by an agent](../INSTALL_AGENT.md#english)
 
-For a self-contained desktop installer, open this repository’s **Releases** tab and choose the download for your OS and CPU. Follow the release notes and verify the accompanying SHA-256. The instructions below install from source.
+For a self-contained desktop installer, open this repository’s **Releases** tab and choose the download for your OS and CPU. Follow the release notes and verify the accompanying SHA-256. Standalone builds from the current branch bundle Code Tree on macOS and Linux. Windows builds use Graphify. The instructions below install from source.
 
 ## 1. Choose a directory and Python
 
@@ -52,6 +52,8 @@ python -m venv .venv
 If `python` selects a different Windows version, use an installed interpreter explicitly, for example `py -3.13 -m venv .venv`. Continue using the resulting `.venv\Scripts\python.exe`.
 
 Keep that terminal open. Visit **http://127.0.0.1:8765** if the browser did not open. Check **http://127.0.0.1:8765/api/health**: a ready server returns `status: "ok"`. This checks HTTP readiness, not successful analysis of a project. Stop the server with `Ctrl+C` in its terminal.
+
+The source commands above use the existing Graphify environment. To run with a locally built Code Tree pair, follow [Code Tree source setup](engineering/code-tree-pilot.md#запуск).
 
 For subsequent launches use only the last command. On macOS/Linux, `sh start.sh --open` is a convenience wrapper for the existing `.venv`; it does not install or update packages. Windows uses the Python command above. Do not run `setup-offline.sh` unless you have prepared its wheelhouse.
 

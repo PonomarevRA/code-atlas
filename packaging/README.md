@@ -14,7 +14,9 @@ python -m pip install -r requirements.lock -r packaging/requirements-build.txt
 python packaging/build.py
 ```
 
-PyInstaller onedir includes Python, Graphify, grammars, Graphistry/igraph, Pillow, web assets, skill and wiki. Build does not install packages itself. Put the licensed Noto font/license and icon variants in `packaging/assets` before building. Root CI owns signing/publishing; unsigned local macOS builds are not notarized.
+The official macOS and Linux workflow builds the pinned Code Tree CLI and C API from the same revision and passes the absolute native output directory as `ATLAS_BUILD_CODE_TREE_DIR`. For a local Code Tree build, use the [same setup](../docs/engineering/code-tree-pilot.md#сборка-приложения-с-code-tree). A manual build without that directory uses Graphify. Windows uses Graphify.
+
+PyInstaller onedir includes Python, the selected graph provider, grammars, Graphistry/igraph, Pillow, web assets, skill and wiki. Build does not install packages itself. Put the licensed Noto font/license and icon variants in `packaging/assets` before building. Root CI owns signing/publishing; unsigned local macOS builds are not notarized.
 
 Offline grammar checks parse SQL, Erlang, R and Terraform fixtures before compilation.
 Graphify uses `tree-sitter-language-pack==0.11.0` for Erlang and R. Only these
@@ -40,7 +42,7 @@ and binary SHA256 at the pre-freeze stage. Signing can change native binary byte
 `python packaging/check_native.py` runs the actual frozen executable with an empty
 PATH: all expected modules must come from native files inside the bundle, and
 real Markdown/YAML/DOCX/XLSX/PPTX/PDF/JSONL fixtures must retain their contents and
-table values. A source-only check or a successful compilation is not this gate.
+table values. The release workflow supplies the expected graph provider and checks it on each frozen executable. The Code Tree profile also validates the bundled CLI and C API.
 
 Artifacts: macOS `dist/Code Atlas.app`; other systems `dist/CodeAtlas/`. The platform installer is copied beside the artifact in `dist`. macOS also retains an onedir directory for CLI smoke tests. `build-manifest.json` records native platform, CPU, Python and data schema.
 

@@ -9,7 +9,8 @@ PAGE_ROWS = 1024
 HEADER_CHARS = 1024 * 1024
 MAX_HEADER_BYTES = 128 * 1024 * 1024
 MAX_TOTAL_BYTES = 3 * 1024 * 1024 * 1024
-MAX_ROWS = 2_000_000
+MAX_NODES = 3_000_000
+MAX_EDGES = 8_000_000
 
 
 def _projection(header):
@@ -75,7 +76,7 @@ def validate(manifest: dict):
             or not 0 < manifest['logicalBytes'] <= MAX_TOTAL_BYTES
             or not isinstance(manifest['parts'], list) or not manifest['parts']):
         raise ValueError('Invalid paged snapshot')
-    for key in ('nodes', 'edges'):
+    for key, limit in (('nodes', MAX_NODES), ('edges', MAX_EDGES)):
         if not isinstance(manifest[key], list):
             raise ValueError('Invalid snapshot pages')
         count = 0
@@ -84,7 +85,7 @@ def validate(manifest: dict):
                     or type(page['count']) is not int or not 0 < page['count'] <= PAGE_ROWS):
                 raise ValueError('Invalid snapshot page count')
             count += page['count']
-        if count > MAX_ROWS:
+        if count > limit:
             raise ValueError('Too many paged snapshot records')
     total = 0
     for ref in references(manifest):

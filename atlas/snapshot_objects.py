@@ -175,6 +175,36 @@ def _publish_manifest(path: Path, manifest: dict) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _bounded_graph_size(header: dict, payload: dict) -> int:
+    """Count compact JSON bytes up to the file-owned format's limit."""
+    size = _json_size({**header, 'nodes': [], 'edges': []})
+    for key in ('nodes', 'edges'):
+        for index, row in enumerate(payload[key]):
+            size += _json_size(row) + (1 if index else 0)
+            if size > MAX_EXPANDED_BYTES:
+                return size
+    return size
+
+
+def _write_file_owned(root: Path, header: dict, payload: dict, logical_size: int) -> dict | None:
+    """Write file-owned objects when their references and restored facts fit the reader's budget."""
+    nodes, facts, times, fact_expanded = _pack_nodes(payload['nodes'])
+    if _json_size(facts) > MAX_OBJECT_BYTES or _json_size(times) > MAX_OBJECT_BYTES:
+        return None
+    by_id = {node['id']: _owner(node) for node in payload['nodes']}
+    node_owners = [_owner(node) for node in payload['nodes']]
+    edge_owners = [by_id.get(edge.get('source'), '') for edge in payload['edges']]
+    manifest = {'version': VERSION, 'logicalBytes': logical_size,
+                'header': write_object(root, header),
+                'facts': write_object(root, facts),
+                'healthTimes': write_object(root, times),
+                'nodes': _write_collection(root, nodes, node_owners, edges=False),
+                'edges': _write_collection(root, payload['edges'], edge_owners, edges=True)}
+    if sum(reference['bytes'] for reference in _references(manifest)) + fact_expanded > MAX_EXPANDED_BYTES:
+        return None
+    return manifest
+
+
 def write_snapshot(path: Path, payload: dict) -> dict:
     """
     Write immutable compressed objects, then atomically publish their manifest.
@@ -184,26 +214,23 @@ def write_snapshot(path: Path, payload: dict) -> dict:
     the previous manifest intact; unreferenced new objects can be collected later.
     """
     if (not isinstance(payload, dict) or not isinstance(payload.get('nodes'), list)
-            or not isinstance(payload.get('edges'), list) or MARKER in payload
-            or len(payload['nodes']) > MAX_RECORD_COUNT or len(payload['edges']) > MAX_RECORD_COUNT):
+            or not isinstance(payload.get('edges'), list) or MARKER in payload):
         raise ValueError('Invalid graph for snapshot storage')
+    node_count, edge_count = len(payload['nodes']), len(payload['edges'])
+    if node_count > snapshot_pages.MAX_NODES or edge_count > snapshot_pages.MAX_EDGES:
+        raise ValueError(
+            f'Graph exceeds snapshot record limits ({node_count:,}/{snapshot_pages.MAX_NODES:,} nodes, '
+            f'{edge_count:,}/{snapshot_pages.MAX_EDGES:,} edges)'
+        )
     root = object_root(path)
     header = {key: value for key, value in payload.items() if key not in {'nodes', 'edges'}}
-    if len(payload['nodes']) + len(payload['edges']) > PAGE_THRESHOLD or _json_size(header) > MAX_OBJECT_BYTES:
+    manifest = None
+    if node_count + edge_count <= PAGE_THRESHOLD and _json_size(header) <= MAX_OBJECT_BYTES:
+        logical_size = _bounded_graph_size(header, payload)
+        if logical_size <= MAX_EXPANDED_BYTES:
+            manifest = _write_file_owned(root, header, payload, logical_size)
+    if manifest is None:
         manifest = snapshot_pages.write_pages(root, header, payload)
-        _publish_manifest(path, manifest)
-        return manifest
-    nodes, facts, times, fact_expanded = _pack_nodes(payload['nodes'])
-    by_id = {node['id']: _owner(node) for node in payload['nodes']}
-    node_owners = [_owner(node) for node in payload['nodes']]
-    edge_owners = [by_id.get(edge.get('source'), '') for edge in payload['edges']]
-    manifest = {'version': VERSION, 'logicalBytes': len(canonical_bytes(payload)),
-                'header': write_object(root, header), 'facts': write_object(root, facts),
-                'healthTimes': write_object(root, times),
-                'nodes': _write_collection(root, nodes, node_owners, edges=False),
-                'edges': _write_collection(root, payload['edges'], edge_owners, edges=True)}
-    if sum(reference['bytes'] for reference in _references(manifest)) + fact_expanded > MAX_EXPANDED_BYTES:
-        raise ValueError('Snapshot fact expansion exceeds budget')
     _publish_manifest(path, manifest)
     return manifest
 

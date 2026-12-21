@@ -1,10 +1,10 @@
-# Пилот Atlas с Code Tree 0.1.0
+# Code Tree 0.1.0 в Atlas
 
-Пилот строит карты локально без установленного Graphify. Обычный запуск Atlas по-прежнему использует Graphify. Для решения о переходе смотрите [сравнение на полных проектах](code-tree-pilot/results.md). Там разделены время извлечения, публикации и чтения, приведены контрольные вызовы и потери покрытия.
+Standalone-сборки Atlas из этой ветки для macOS и Linux включают Code Tree по умолчанию. Для Windows используется Graphify. [Сравнение на проектах](code-tree-pilot/results.md) описывает время извлечения, публикации и чтения, контрольные вызовы и границы покрытия.
 
 ## Сборка приложения с Code Tree
 
-Воспроизводимая сборка пилота для macOS ARM64 использует [Code Tree 0.1.0 с CTI014](https://github.com/PonomarevRA/code-tree/tree/c4c05018d4cc9ee6881bc122d8e87cc47ca626bf). Соберите CLI и библиотеку для той же архитектуры, что и Python. В подготовленной [среде сборки Atlas](../../packaging/README.md) из корня проекта выполните
+Сборка macOS и Linux использует [Code Tree 0.1.0 с CTI014](https://github.com/PonomarevRA/code-tree/tree/c4c05018d4cc9ee6881bc122d8e87cc47ca626bf). Соберите CLI и библиотеку для той же архитектуры, что и Python. В подготовленной [среде сборки Atlas](../../packaging/README.md) из корня проекта выполните
 
 ```sh
 git -C ../code-tree switch --detach c4c05018d4cc9ee6881bc122d8e87cc47ca626bf
@@ -12,7 +12,7 @@ make -C ../code-tree all api
 ATLAS_BUILD_CODE_TREE_DIR="$(cd ../code-tree/out/native && pwd)" python3 packaging/build.py
 ```
 
-Сборка проверяет версию CLI, формат индекса и функции C API. Приложение и его дочерние процессы используют встроенную пару из `ct-pilot`. Каталог с исходниками Code Tree после установки не требуется. В этой сборке для запросов агентов используйте Atlas MCP. Без переменной `ATLAS_BUILD_CODE_TREE_DIR` сохраняется обычная комплектация с Graphify.
+Сборка проверяет версию CLI, формат индекса и функции C API. Приложение и его дочерние процессы используют встроенную пару из `ct-pilot`. Каталог с исходниками Code Tree после установки не требуется. В этой сборке для запросов агентов используйте Atlas MCP. GitHub Actions устанавливает `ATLAS_BUILD_CODE_TREE_DIR` для macOS и Linux. Для ручной сборки с Graphify запустите `packaging/build.py` без этой переменной.
 
 Приложение по умолчанию открывает основной каталог Atlas. Перестроение существующего проекта создаёт новый снимок через Code Tree. Для испытаний на отдельном каталоге запустите приложение с `--data-dir` или воспользуйтесь скриптом ниже.
 
@@ -20,7 +20,15 @@ ATLAS_BUILD_CODE_TREE_DIR="$(cd ../code-tree/out/native && pwd)" python3 packagi
 
 ## Запуск
 
-Нужны Python 3.12, CLI Code Tree 0.1.0 с индексом CTI014 и библиотека той же сборки с ABI 1. Python и библиотека должны поддерживать одну архитектуру. Проверено на macOS ARM64.
+Для запуска из исходников на macOS или Linux подготовьте Python и соберите CLI и библиотеку как выше. Передайте путь к доверенной сборке в процесс Atlas. Python и библиотека должны поддерживать одну архитектуру.
+
+```sh
+ATLAS_GRAPH_PROVIDER=code-tree \
+  ATLAS_CODE_TREE_BIN="$(cd ../code-tree/out/native && pwd)/code-tree" \
+  .venv/bin/python -m atlas.cli --open
+```
+
+Для отдельного каталога пилота используйте следующий запуск.
 
 ```sh
 python3.12 -m venv outputs/code-tree-pilot/venv
@@ -52,7 +60,7 @@ scripts/start-code-tree-pilot.sh
 
 Поле `metadata.integration` содержит `reader`, `mode` и счётчики `transfer.put`, `deleted`, `unchanged`, `sourceBytes`, `settingsChanged`. Эти числа описывают передачу в CLI. Для оценки полной стоимости нужно учитывать также чтение диска, построение объектов Python и этапы Atlas.
 
-Пилот использует поиск символов и соседей Atlas по закреплённой ревизии для HTTP-запросов `query` и `describe`. Для агентов доступна конфигурация Atlas MCP через `--agent-mcp-config --port 8795`. Старый экспорт Graphify `--mcp-config` в пилоте выключен.
+Профиль Code Tree использует поиск символов и соседей Atlas по закреплённой ревизии для HTTP-запросов `query` и `describe`. Для агентов доступна конфигурация Atlas MCP через `--agent-mcp-config --port 8795`. Для профиля Code Tree используйте экспорт `--agent-mcp-config`.
 
 ## Распознавание вложенного языка
 
