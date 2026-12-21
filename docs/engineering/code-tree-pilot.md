@@ -4,10 +4,10 @@
 
 ## Сборка приложения с Code Tree
 
-Воспроизводимая сборка пилота для macOS ARM64 использует [Code Tree 0.1.0 с CTI010](https://github.com/PonomarevRA/code-tree/tree/07d2eeedc7f9f9352ffbe801e9bdcc82d3bbae95). Соберите CLI и библиотеку для той же архитектуры, что и Python. В подготовленной [среде сборки Atlas](../../packaging/README.md) из корня проекта выполните
+Воспроизводимая сборка пилота для macOS ARM64 использует [Code Tree 0.1.0 с CTI014](https://github.com/PonomarevRA/code-tree/tree/c4c05018d4cc9ee6881bc122d8e87cc47ca626bf). Соберите CLI и библиотеку для той же архитектуры, что и Python. В подготовленной [среде сборки Atlas](../../packaging/README.md) из корня проекта выполните
 
 ```sh
-git -C ../code-tree switch --detach 07d2eeedc7f9f9352ffbe801e9bdcc82d3bbae95
+git -C ../code-tree switch --detach c4c05018d4cc9ee6881bc122d8e87cc47ca626bf
 make -C ../code-tree all api
 ATLAS_BUILD_CODE_TREE_DIR="$(cd ../code-tree/out/native && pwd)" python3 packaging/build.py
 ```
@@ -16,9 +16,11 @@ ATLAS_BUILD_CODE_TREE_DIR="$(cd ../code-tree/out/native && pwd)" python3 packagi
 
 Приложение по умолчанию открывает основной каталог Atlas. Перестроение существующего проекта создаёт новый снимок через Code Tree. Для испытаний на отдельном каталоге запустите приложение с `--data-dir` или воспользуйтесь скриптом ниже.
 
+Эта ревизия Code Tree добавляет статические вызовы из тела Python-модуля. Atlas сохраняет прежнюю опубликованную карту и при следующем её обновлении строит новый нативный индекс, если изменился хеш CLI. Следующие правки на том же движке снова передаются инкрементально. [Пример графа Python](https://github.com/PonomarevRA/code-tree/blob/main/docs/gallery/python-startup/README.md).
+
 ## Запуск
 
-Нужны Python 3.12, CLI Code Tree 0.1.0 с индексом CTI010 и библиотека той же сборки с ABI 1. Python и библиотека должны поддерживать одну архитектуру. Проверено на macOS ARM64.
+Нужны Python 3.12, CLI Code Tree 0.1.0 с индексом CTI014 и библиотека той же сборки с ABI 1. Python и библиотека должны поддерживать одну архитектуру. Проверено на macOS ARM64.
 
 ```sh
 python3.12 -m venv outputs/code-tree-pilot/venv
@@ -54,7 +56,7 @@ scripts/start-code-tree-pilot.sh
 
 ## Распознавание вложенного языка
 
-В режиме `ATLAS_GRAPH_PROVIDER=code-tree` доступен метод `POST /api/projects/{project_id}/detect-language`. Нужен CLI с командой `detect-language` (индекс CTI010). Для распознавания отдельной строки не требуется перестройка проекта.
+В режиме `ATLAS_GRAPH_PROVIDER=code-tree` доступен метод `POST /api/projects/{project_id}/detect-language`. Нужен CLI с командой `detect-language` (индекс CTI014). Для распознавания отдельной строки не требуется перестройка проекта.
 
 ```json
 {"fragment": "SELECT id FROM orders"}

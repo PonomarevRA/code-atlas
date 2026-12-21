@@ -17,10 +17,12 @@ def project_frame(path: str) -> bool:
             or (name.startswith('tsconfig') and name.endswith('.json')))
 
 
-def _stamp(snapshot: Path, root: Path, records: bytes) -> bytes:
-    """Invalidate the cache on profile, project or sidecar replacement."""
+def _stamp(snapshot: Path, root: Path, records: bytes, engine: bytes) -> bytes:
+    """Invalidate the cache on engine, profile, project or sidecar replacement."""
     digest = sha256(b'CTI010/semantic/infer/segmented/v1\0')
     digest.update(bytes(root))
+    digest.update(b'\0engine\0')
+    digest.update(engine)
     for name in _ARTIFACTS:
         # Restoring files can preserve timestamps and sizes while changing targets.
         with checked_path(snapshot, name, directory=False).open('rb') as handle:
@@ -29,7 +31,7 @@ def _stamp(snapshot: Path, root: Path, records: bytes) -> bytes:
     return digest.digest()
 
 
-def save_manifest(snapshot: Path, root: Path, hashes: dict) -> None:
+def save_manifest(snapshot: Path, root: Path, hashes: dict, *, engine: bytes) -> None:
     """Store raw SHA-256 values and UTF-8 paths, including paths containing newlines."""
     records = bytearray()
     for path, digest in hashes.items():
@@ -39,11 +41,11 @@ def save_manifest(snapshot: Path, root: Path, hashes: dict) -> None:
         if len(records) + 32 > _MAX_MANIFEST:
             return  # A large snapshot remains readable, but cannot seed the next build.
     with (snapshot / _MANIFEST).open('xb') as handle:
-        handle.write(_stamp(snapshot, root, records))
+        handle.write(_stamp(snapshot, root, records, engine))
         handle.write(records)
 
 
-def base_snapshot(raw: str | Path | None, output: Path, root: Path) -> tuple[Path | None, dict]:
+def base_snapshot(raw: str | Path | None, output: Path, root: Path, *, engine: bytes) -> tuple[Path | None, dict]:
     """Accept only the same project's published sibling. Cache misses trigger a cold build."""
     if not raw:
         return None, {}
@@ -58,7 +60,7 @@ def base_snapshot(raw: str | Path | None, output: Path, root: Path) -> tuple[Pat
         with manifest.open('rb') as handle:
             stamp = handle.read(32)
             records = handle.read(_MAX_MANIFEST + 1)
-        if len(records) > _MAX_MANIFEST or stamp != _stamp(folder, root, records):
+        if len(records) > _MAX_MANIFEST or stamp != _stamp(folder, root, records, engine):
             return None, {}
         entries = {}
         offset = 0

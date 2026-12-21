@@ -231,6 +231,35 @@ def test_incremental_edits_and_cache_identity(tmp_path, binary):
     assert _program(fallback) == _program(cold)
 
 
+def test_code_tree_engine_change_rebuilds_an_existing_snapshot(tmp_path, binary, monkeypatch):
+    """A previous CLI fingerprint must trigger a full stream even when the index version matches."""
+    root = tmp_path / 'src'
+    root.mkdir()
+    (root / 'startup.py').write_text('def configure(): return 1\n')
+    (root / 'app.py').write_text('from startup import configure\nconfigure()\n')
+    save_manifest = pilot.save_manifest
+
+    def save_previous_engine(snapshot, project, sources, *, engine):
+        save_manifest(snapshot, project, sources, engine=sha256(b'previous Code Tree CLI').digest())
+
+    with monkeypatch.context() as previous:
+        previous.setattr(pilot, 'save_manifest', save_previous_engine)
+        old = pilot.build_graph(root, tmp_path / 'snapshots' / 'old')['metadata']
+    raw = Path(old['rawGraphPath'])
+    original = raw.read_bytes()
+
+    fresh = pilot.build_graph(root, tmp_path / 'snapshots' / 'new', previous_raw=raw)['metadata']
+    assert fresh['integration']['index'] == old['integration']['index']
+    assert fresh['integration']['mode'] == 'stream'
+    assert fresh['integration']['transfer']['put'] == 2
+    assert raw.read_bytes() == original
+
+    current = pilot.build_graph(root, tmp_path / 'snapshots' / 'same',
+                                previous_raw=fresh['rawGraphPath'])['metadata']
+    assert current['integration']['mode'] == 'update'
+    assert current['integration']['transfer']['put'] == 0
+
+
 def test_configuration_change_matches_cold(tmp_path, binary):
     """Even alphabetically earlier files must see new settings or their removal."""
     root = tmp_path / 'root'

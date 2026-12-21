@@ -207,8 +207,8 @@ def _version(binary: str, folder: Path) -> dict:
         if len(payload) > 4096:
             raise CodeTreeError('Invalid Code Tree version output')
     info = json.loads(payload)
-    if not isinstance(info, dict) or (info.get('version'), info.get('abi'), info.get('index')) != (
-            '0.1.0', 1, 'CTI010'):
+    if (not isinstance(info, dict) or (info.get('version'), info.get('abi')) != ('0.1.0', 1)
+            or info.get('index') not in ('CTI010', 'CTI014')):
         raise CodeTreeError('Unsupported Code Tree executable')
     return {'version': info['version'], 'abi': info['abi'], 'index': info.get('index')}
 
@@ -261,7 +261,10 @@ def build_graph(project_path: Path, output_parent: Path, *, inventory=None, prev
         folder = Path(temporary)
         integration = _version(binary, folder)
         library = library_path(binary, root)
-        base, previous = base_snapshot(previous_raw, output, root)
+        # Identical index versions can describe different facts after a parser update.
+        with open(binary, 'rb') as cli:
+            engine = hashlib.file_digest(cli, 'sha256').digest()
+        base, previous = base_snapshot(previous_raw, output, root, engine=engine)
         hashes, diagnostics = _extract(binary, root, folder, inventory, base, previous)
         integration.update(reader='c-api', mode='update' if base else 'stream',
                            transfer=diagnostics.pop('transfer'))
@@ -275,7 +278,7 @@ def build_graph(project_path: Path, output_parent: Path, *, inventory=None, prev
         enrich_csharp_generics(graph, root, hashes, csharp_sites)
         enrich_go_factories(graph, root, hashes, diagnostics.pop('goFactoryFiles'))
         attach_diagnostics(graph, diagnostics)
-        save_manifest(folder / 'snapshot', root, hashes)
+        save_manifest(folder / 'snapshot', root, hashes, engine=engine)
         (folder / 'snapshot').rename(target.parent)
     return graph
 

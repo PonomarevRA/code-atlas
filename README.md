@@ -24,7 +24,7 @@ Atlas помогает понять незнакомый проект: найт�
 | Профиль | Atlas 0.1.14 |
 | --- | --- |
 | Штатная сборка | Исходный граф по умолчанию строит Graphify. |
-| Пилот Code Tree | [Code Tree 0.1.0 с CTI010](https://github.com/PonomarevRA/code-tree/tree/07d2eeedc7f9f9352ffbe801e9bdcc82d3bbae95) и C ABI 1. Сборка пилота проверена на macOS ARM64. |
+| Пилот Code Tree | [Code Tree 0.1.0 с CTI014](https://github.com/PonomarevRA/code-tree/tree/c4c05018d4cc9ee6881bc122d8e87cc47ca626bf) и C ABI 1. Сборка пилота проверена на macOS ARM64. |
 | Поддержка языков | Объявления и связи извлекает выбранный движок. [Матрица языков Code Tree](https://github.com/PonomarevRA/code-tree/blob/main/docs/language-support.md) описывает текущие анализаторы. Для Atlas используйте совместимый индекс. |
 | Обогащение Atlas | Структура проекта, факты о тестах и фреймворках, визуализация и запросы MCP зависят от исходников, движка и включённых модов. |
 

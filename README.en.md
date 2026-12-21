@@ -18,7 +18,7 @@ macOS can run it without Docker. Regular application maps run with your user per
 | Profile | Atlas 0.1.14 |
 | --- | --- |
 | Standard build | Graphify extracts the source graph by default. |
-| Code Tree pilot | [Code Tree 0.1.0 with CTI010](https://github.com/PonomarevRA/code-tree/tree/07d2eeedc7f9f9352ffbe801e9bdcc82d3bbae95) and C ABI 1. The bundled pilot was verified on macOS ARM64. |
+| Code Tree pilot | [Code Tree 0.1.0 with CTI014](https://github.com/PonomarevRA/code-tree/tree/c4c05018d4cc9ee6881bc122d8e87cc47ca626bf) and C ABI 1. The bundled pilot was verified on macOS ARM64. |
 | Language coverage | The graph provider extracts declarations and relationships. See the [Code Tree language matrix](https://github.com/PonomarevRA/code-tree/blob/main/docs/language-support.md) for current native analyzer coverage and match the index version to Atlas. |
 | Atlas enrichment | Project structure, test and framework facts, visualization and MCP queries depend on the source, provider and enabled mods. |
 

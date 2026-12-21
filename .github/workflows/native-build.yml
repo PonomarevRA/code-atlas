@@ -53,6 +53,20 @@ jobs:
         with:
           node-version: '22'
       - run: python -m pip install -r requirements.lock -r packaging/requirements-build.txt
+      - name: Check out the qualified Code Tree revision for tests
+        if: runner.os != 'Windows'
+        uses: actions/checkout@v4
+        with:
+          repository: PonomarevRA/code-tree
+          ref: c4c05018d4cc9ee6881bc122d8e87cc47ca626bf
+          path: build/code-tree-source
+          persist-credentials: false
+      - name: Build Code Tree for the optional provider tests
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          make -C build/code-tree-source -j 2 all api
+          printf 'ATLAS_CODE_TREE_BIN=%s/build/code-tree-source/out/native/code-tree\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
       - name: Linux desktop system libraries
         if: runner.os == 'Linux'
         run: |
