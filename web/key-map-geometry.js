@@ -89,10 +89,11 @@ export function keyMapLandmarkCaption(name, measure, maxWidth = 134) {
   return {label, width: Math.ceil(measure(label, FILE_LANDMARK_FONT)) + 12};
 }
 
-/** Interpolate screen radius from the viewport center to its normalized edge. */
-export function keyMapPointRadius(point, area, center) {
-  const x = 2 * (point.x - area.x) / area.width - 1;
-  const y = 2 * (point.y - area.y) / area.height - 1;
-  const proximity = 1 - Math.min(1, Math.hypot(x, y));
-  return (center ? 3 : 1.7) + proximity * (center ? 4 : 3);
+/** Fade the screen radius from the viewport center to all four edges. */
+export function keyMapPointRadius(point, area, landmark = false) {
+  const x = Math.abs(2 * (point.x - area.x) / area.width - 1);
+  const y = Math.abs(2 * (point.y - area.y) / area.height - 1);
+  const distance = Math.min(1, Math.max(x, y));
+  const proximity = 1 - distance * distance * (3 - 2 * distance);
+  return (landmark ? 3 : 2) + proximity * (landmark ? 7 : 6);
 }

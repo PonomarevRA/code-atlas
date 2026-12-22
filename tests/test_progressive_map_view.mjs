@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { createMapPageReader, mapDetailPage, mapOverviewCards, mapOverviewGraph, needsFullMap } from '../web/progressive-map.js';
-import { keyMapBlockCamera } from '../web/key-map-controller.js';
+import { keyMapBlockCamera, keyMapDetail } from '../web/key-map-controller.js';
 import { keyMapBlockCaption, keyMapEdgePath, keyMapLandmarkCaption, keyMapPointRadius } from '../web/key-map-geometry.js';
 import { placeBlockRoots, placeFileLandmarks } from '../web/key-map-landmarks.js';
+import { createKeyMapWheelZoom, FULL_MAP_MAX_SCALE, keyMapZoomBand, keyMapZoomCamera,
+  keyMapZoomStep, nextKeyMapZoomScale } from '../web/key-map-zoom.js';
 
 const block = {x: 20, y: 30, width: 100, height: 80, label: 'Portfolio.Calculator.cs', total: 42};
 const neighbor = {...block, x: 220};
@@ -34,6 +36,12 @@ const outerFile = rankedFile('server.ts', 295, 95);
 const mapArea = {x: 0, y: 0, width: 310, height: 160};
 assert.ok(keyMapPointRadius({x: 155, y: 80}, mapArea, false) > keyMapPointRadius({x: 3, y: 20}, mapArea, false));
 assert.ok(keyMapPointRadius({x: 155, y: 80}, mapArea, true) > keyMapPointRadius({x: 155, y: 80}, mapArea, false));
+const viewportCenter = {x: 155, y: 80};
+const midRadius = keyMapPointRadius(viewportCenter, mapArea);
+assert.equal(midRadius, 4 * keyMapPointRadius({x: 0, y: 80}, mapArea));
+assert.equal(keyMapPointRadius({x: 0, y: 80}, mapArea), keyMapPointRadius({x: 155, y: 160}, mapArea));
+assert.ok(keyMapPointRadius(viewportCenter, {...mapArea, x: -110}) < midRadius,
+  'a pan changes the same point’s radius even at the same zoom');
 const existingCaptions = [{x: 124, y: 15, width: 48, height: 45}];
 const measureLandmark = name => keyMapLandmarkCaption(name, measureCaption);
 const landmarks = placeFileLandmarks([mainFile, rankedFile('close.ts', 112, 40), rankedFile('runner.ts', 80, 140),
@@ -60,6 +68,59 @@ assert.equal(leading.y + largeArea.y * leading.scale, 32,
 const centered = keyMapBlockCamera({...largeArea, level: 2}, 800, 600, .095);
 assert.equal(centered.x + (largeArea.x + largeArea.width / 2) * centered.scale, 400,
   'a clipped file opens around its key symbol');
+assert.equal(keyMapBlockCamera({...block, level: 1}, 800, 600, .1, .25).scale, .25,
+  'opening a small group cannot skip the next detail level');
+
+for (const overview of [.003, .12, 1.6]) {
+  const {thresholds: [groupsScale, filesScale, pointsScale], cardThreshold} = keyMapDetail(overview, overview);
+  const stages = [overview, groupsScale, filesScale, pointsScale, cardThreshold]
+    .map(scale => {
+      const detail = keyMapDetail(scale, overview);
+      return [detail.level, detail.cards];
+    });
+  assert.deepEqual(stages, [
+    ['projects', false], ['areas', false], ['files', false], ['symbols', false], ['symbols', true],
+  ], 'zoom crosses groups, files and points before cards, even for tiny repositories');
+  assert.ok(cardThreshold < 5, 'cards remain reachable at the maximum shared camera zoom');
+
+  const bounds = [overview, groupsScale, filesScale, pointsScale, cardThreshold];
+  for (const [index, lower] of bounds.entries()) {
+    const upper = bounds[index + 1] ?? FULL_MAP_MAX_SCALE;
+    const cards = lower === cardThreshold;
+    const band = keyMapZoomBand(lower, upper, cards);
+    assert.equal(band.length, cards ? 12 : 6);
+    assert.equal(band[0], lower);
+    assert.equal(band.at(-1) === upper, cards);
+    for (const [step, scale] of band.entries()) {
+      assert.equal(keyMapZoomStep(band, scale), step);
+      assert.equal(nextKeyMapZoomScale(band, scale, 1), band[step + 1] ?? null);
+      assert.equal(nextKeyMapZoomScale(band, scale, -1), band[step - 1] ?? null);
+      const detail = keyMapDetail(scale, overview);
+      assert.deepEqual([detail.level, detail.cards], stages[index]);
+    }
+    const between = (band[2] + band[3]) / 2;
+    assert.equal(nextKeyMapZoomScale(band, between, 1), band[3]);
+    assert.equal(nextKeyMapZoomScale(band, between, -1), band[2]);
+  }
+}
+
+const camera = {x: 200, y: -40, scale: .5};
+const anchor = [260, 100];
+assert.deepEqual(keyMapZoomCamera(camera, 1, anchor), {x: 140, y: -180, scale: 1});
+
+const wheel = createKeyMapWheelZoom();
+const scroll = (timeStamp, deltaY, crossing = false, deltaMode = 0) =>
+  wheel.step({timeStamp, deltaY, deltaMode}, Math.sign(-deltaY), crossing);
+assert.equal(scroll(0, -20), false, 'small trackpad deltas accumulate');
+assert.equal(scroll(8, -28), true);
+assert.equal(scroll(16, -180), false, 'a burst cannot jump several stops');
+assert.equal(scroll(96, -12), true);
+assert.equal(scroll(180, -120, true), false, 'continuous motion stops at the last step of the layer');
+assert.equal(scroll(265, -120, true), false, 'inertial deltas cannot cross the boundary');
+assert.equal(scroll(430, -3, true, 1), true, 'a fresh mouse notch can enter the next layer');
+assert.equal(scroll(438, 1, true, 2), true, 'changing direction starts a fresh gesture');
+wheel.reset();
+assert.equal(scroll(440, 1, true, 2), true);
 
 const scope = {projectId:'fixture',snapshotId:'revision-one',algorithm:'graphistry'};
 const metadata = {snapshotId:scope.snapshotId,groupingAlgorithm:scope.algorithm,nodeCount:120,edgeCount:14};

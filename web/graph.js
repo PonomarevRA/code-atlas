@@ -70,9 +70,11 @@ export class GraphView {
     this.bundled = true; this.edgeElements = [];
     svg.addEventListener('wheel', event => {
       event.preventDefault();
+      if (!event.deltaY) return;
       this.cancelCameraDrag();
       const rect = this.virtualMapBounds && svg.getBoundingClientRect();
-      this.zoom(event.deltaY < 0 ? 1.15 : 1 / 1.15, rect ? [event.clientX - rect.left, event.clientY - rect.top] : null);
+      const anchor = rect ? [event.clientX - rect.left, event.clientY - rect.top] : null;
+      this.zoom(event.deltaY < 0 ? 1.15 : 1 / 1.15, anchor, event);
     }, { passive: false });
     svg.addEventListener('pointerdown', event => {
       if (event.button !== 0 || this.drag) return;
@@ -783,8 +785,10 @@ ${entry.label}`));
     this.onViewportChange?.();
   }
   /** Меняет масштаб относительно выбранной точки или центра окна. */
-  zoom(factor, anchor = null) {
-    const [x, y] = anchor || [this.svg.clientWidth / 2, this.svg.clientHeight / 2];
+  zoom(factor, anchor = null, wheelEvent = null) {
+    anchor ||= [this.svg.clientWidth / 2, this.svg.clientHeight / 2];
+    if (this.onZoomRequest?.(factor, anchor, wheelEvent)) return;
+    const [x, y] = anchor;
     const scale = Math.max(this.virtualMapBounds ? .000001 : .02, Math.min(5, this.camera.scale * factor));
     const ratio = scale / this.camera.scale;
     this.camera.x = x - (x - this.camera.x) * ratio;

@@ -34,12 +34,14 @@ export function patternProgress(layer, files) {
   const dots = files.map(file => svgElement('circle', {class: 'key-map-pattern-progress',
     fill: particleColor(file), 'pointer-events': 'none'}));
   layer.replaceChildren(...dots);
-  return (from, to, fraction, scale) => {
+  return (from, to, fraction, scale, area) => {
     for (let index = 0; index < dots.length; index++) {
       const dot = dots[index];
-      dot.setAttribute('cx', (from.x[index] + fraction * (to.x[index] - from.x[index])) * PATTERN_UNIT);
-      dot.setAttribute('cy', (from.y[index] + fraction * (to.y[index] - from.y[index])) * PATTERN_UNIT);
-      dot.setAttribute('r', 2.2 / scale);
+      const x = (from.x[index] + fraction * (to.x[index] - from.x[index])) * PATTERN_UNIT;
+      const y = (from.y[index] + fraction * (to.y[index] - from.y[index])) * PATTERN_UNIT;
+      dot.setAttribute('cx', x);
+      dot.setAttribute('cy', y);
+      dot.setAttribute('r', .65 * keyMapPointRadius({x, y}, area) / scale);
     }
   };
 }
@@ -65,7 +67,7 @@ function clusterOutline(group, points) {
 }
 
 /** Draw the stable viewport. Every visible dot opens its file, including unnamed groups. */
-export function paintPatternOverview(layer, data, frame, area, scale, selectFile, focus) {
+export function paintPatternOverview(layer, data, frame, area, scale, selectFile, focus, fileLabels = false) {
   const points = data.files.map((file, index) => ({file, index, x: frame.x[index] * PATTERN_UNIT,
     y: frame.y[index] * PATTERN_UNIT, width: 0, height: 0}));
   const visible = points.filter(point => intersectsWindow(point, area));
@@ -114,7 +116,7 @@ export function paintPatternOverview(layer, data, frame, area, scale, selectFile
     selectable(dot, name, () => selectFile(block));
     content.append(dot);
   }
-  paintLabels(content, visible, anchors, area, scale, selectFile, focus);
+  paintLabels(content, visible, anchors, area, scale, selectFile, focus, fileLabels);
   layer.replaceChildren(content);
   return visible.length;
 }
@@ -138,10 +140,16 @@ function drawConnection(content, from, to, weight, scale, style) {
     stroke: particleColor(from.file), 'stroke-width': Math.min(2, .45 + Math.log1p(weight) * .24)}));
 }
 
-/** Label a few spaced landmarks by their strongest real files. */
-function paintLabels(content, points, anchors, area, scale, selectFile, focus) {
-  const candidates = points.filter(point => point.file.root || anchors.has(point.index))
-    .sort((a, b) => b.file.block.degree - a.file.block.degree || a.index - b.index);
+/** Add nearby file names after the overview's landmark-only stage. */
+function paintLabels(content, points, anchors, area, scale, selectFile, focus, fileLabels) {
+  const candidates = points.filter(point => point.file.root || anchors.has(point.index) || (fileLabels && point.file.block.file));
+  if (fileLabels) {
+    for (const point of candidates) point.labelPriority = keyMapPointRadius(point, area);
+  }
+  candidates.sort((a, b) => {
+    const proximity = fileLabels ? b.labelPriority - a.labelPriority : 0;
+    return proximity || b.file.block.degree - a.file.block.degree || a.index - b.index;
+  });
   const occupied = [];
   for (const point of candidates) {
     if (occupied.length >= 22) break;
@@ -149,7 +157,8 @@ function paintLabels(content, points, anchors, area, scale, selectFile, focus) {
     const name = block.file ? block.label : project;
     const label = name.length > 32 ? name.slice(0, 19) + '…' + name.slice(-12) : name;
     const width = (label.length * 6.6 + 14) / scale, height = 20 / scale;
-    const x = point.x + 9 / scale, y = point.y - height / 2;
+    const radius = keyMapPointRadius(point, area, point.file.root || anchors.has(point.index));
+    const x = point.x + (radius + 4) / scale, y = point.y - height / 2;
     const box = {x, y, width, height};
     if (x + width > area.x + area.width || y < area.y || y + height > area.y + area.height
         || occupied.some(other => intersectsWindow(other, box))) continue;

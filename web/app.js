@@ -2020,7 +2020,9 @@ $('back-overview').addEventListener('click', () => {
   $('view-mode').value === 'architecture' ? codeNavigation.back() : openCommunity(null);
 });
 $('communities').addEventListener('change', () => openCommunity($('communities').value));
-$('fit').addEventListener('click', () => view.fit());
+$('fit').addEventListener('click', () => {
+  if (!keyNodeMap.fitFullMap()) view.fit();
+});
 $('zoom-in').addEventListener('click', () => view.zoom(1.25));
 bindGraphExport({ button: $('export-map-image'), status: $('map-export-status'), svg: $('graph'),
   name: () => `${$('project-name').textContent || 'code-atlas'}${view.pathSceneActive ? '-path' : ''}`,

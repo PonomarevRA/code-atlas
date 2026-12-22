@@ -137,13 +137,17 @@ export function createKeyNodeMap({ panel, settingsToggle, inspector, caption, vi
 
   /** Return to the complete repository with the default entity filter. */
   function reset() {
-    if (full.checked) {
-      complete.fit();
-      return;
-    }
+    if (fitFullMap()) return;
     projectId = folderPath = '';
     data.checked = false;
     void load();
+  }
+
+  /** Give the full map's two coordinate systems a single Fit action. */
+  function fitFullMap() {
+    if (panel.hidden || !full.checked) return false;
+    complete.fit();
+    return true;
   }
 
   /** Show the rendered incoming and outgoing links and the raw source anchor. */
@@ -213,5 +217,5 @@ export function createKeyNodeMap({ panel, settingsToggle, inspector, caption, vi
     else if (scene) paint(false);
   }
 
-  return { show, hide, reset, select, refreshPalette, viewportChanged: complete.viewportChanged };
+  return { show, hide, reset, fitFullMap, select, refreshPalette, viewportChanged: complete.viewportChanged };
 }

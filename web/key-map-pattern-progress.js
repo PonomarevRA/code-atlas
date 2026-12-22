@@ -1,5 +1,6 @@
 import { FINAL_STEP } from './key-map-pattern-worker.js';
 import { patternBounds, patternProgress } from './key-map-pattern-scene.js';
+import { cameraWindow } from './svg-viewport.js';
 
 /** Fit the overview without applying a camera transition in the shared map view. */
 function fittedCamera(bounds, width, height) {
@@ -44,7 +45,8 @@ export function preparePatternOverview(data, layer, view, signal, progress) {
         const interpolate = key => start[key] + (target[key] - start[key]) * fraction;
         view.camera = {x: interpolate('x'), y: interpolate('y'), scale: interpolate('scale')};
         view.transform();
-        draw(previous || next, next, fraction, view.camera.scale);
+        const area = cameraWindow(view.camera, view.svg.clientWidth, view.svg.clientHeight, 0);
+        if (area) draw(previous || next, next, fraction, view.camera.scale, area);
         if (fraction < 1) {
           frameId = requestAnimationFrame(display);
           return;

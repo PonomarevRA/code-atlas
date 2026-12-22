@@ -2,23 +2,30 @@ import { el } from './dom.js';
 import { paintKeyMap, svgElement } from './key-map-scene.js';
 import { closestPatternFile, paintPatternOverview } from './key-map-pattern-scene.js';
 import { preparePatternOverview } from './key-map-pattern-progress.js';
+import { createKeyMapWheelZoom, FULL_MAP_MAX_SCALE, keyMapZoomBand, keyMapZoomCamera,
+  keyMapZoomStep, nextKeyMapZoomScale } from './key-map-zoom.js';
 import { cameraWindow } from './svg-viewport.js';
 
 const LEVELS = ['projects', 'areas', 'files', 'symbols'];
-const LEVEL_LABELS = ['Проекты', 'Группы', 'Файлы', 'Символы'];
+const LEVEL_LABELS = ['Проекты', 'Группы', 'Файлы', 'Точки символов'];
+const PATTERN_FILE_ZOOM = 1.55;
+const PATTERN_INDEX_ZOOM = 2.5;
 
 /** Switch detail on zoom while retaining an overview even for a very small project. */
 export function keyMapDetail(scale, overviewScale, chosen = 'auto') {
-  const thresholds = [Math.max(.026, overviewScale * 1.08), Math.max(.095, overviewScale * 1.26),
-    Math.max(.29, overviewScale * 1.50)];
-  const index = chosen === 'auto' ? thresholds.filter(threshold => scale > threshold).length : LEVELS.indexOf(chosen);
-  return {level: LEVELS[index], index, thresholds, cards: index === 3 && scale >= .63};
+  const groups = Math.max(.026, overviewScale * 1.08);
+  const files = Math.max(.095, groups * 1.4);
+  const symbols = Math.max(.29, files * 1.4);
+  const cardThreshold = Math.max(.63, symbols * 1.4);
+  const thresholds = [groups, files, symbols];
+  const index = chosen === 'auto' ? thresholds.filter(threshold => scale >= threshold).length : LEVELS.indexOf(chosen);
+  return {level: LEVELS[index], index, thresholds, cardThreshold, cards: index === 3 && scale >= cardThreshold};
 }
 
 /** Fit a block, or open its ranked leading edge when the detail scale clips it. */
-export function keyMapBlockCamera(block, width, height, minimum) {
+export function keyMapBlockCamera(block, width, height, minimum, maximum = 5) {
   const fitted = Math.min((width - 80) / block.width, (height - 80) / block.height);
-  const scale = Math.min(5, Math.max(minimum, fitted));
+  const scale = Math.min(maximum, Math.max(minimum, fitted));
   // Project and group layouts place the strongest child first. Files place their center symbol in the middle.
   if (block.level < 2 && scale > fitted) {
     return {scale, x: 32 - block.x * scale, y: 32 - block.y * scale};
@@ -37,8 +44,10 @@ function contains(outer, inner) {
 export function createFullKeyMap({ view, request, level, status, caption, inspector, openSource, revealDetails }) {
   let context, layout, layer, page, preparation, viewportRequest, detailRequest, timer, frame, selected;
   let root, traceStatus;
-  let pattern, patternPending, patternVisible, patternCamera, patternFitScale, patternFocus;
+  let pattern, patternPending, patternVisible, patternCamera, patternBands, patternFocus;
+  let indexedBands;
   let overviewScale = .000001;
+  const wheelZoom = createKeyMapWheelZoom();
 
   /** Build a snapshot-pinned endpoint for the currently displayed repository. */
   function endpoint(name, values = {}) {
@@ -57,6 +66,8 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     layer?.replaceChildren();
     layer?.remove();
     view.virtualMapBounds = null;
+    if (view.onZoomRequest === zoom) view.onZoomRequest = null;
+    wheelZoom.reset();
     context = layout = layer = page = preparation = viewportRequest = detailRequest = frame = selected = null;
     root = traceStatus = null;
     pattern = patternCamera = patternFocus = null;
@@ -81,6 +92,7 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       if (controller !== preparation || controller.signal.aborted) return;
       if (result.snapshotId !== next.snapshotId) throw new Error('Карта обновилась. Откройте актуальный снимок.');
       layout = result;
+      view.onZoomRequest = zoom;
       layer = svgElement('g', {class: 'key-map-world', 'data-viewport-content': ''});
       view.viewport.append(layer);
       patternPending = true;
@@ -114,79 +126,157 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
   /** Return to the repository overview without rebuilding or downloading its index. */
   function fit() {
     if (!layout) return;
+    wheelZoom.reset();
     level.value = 'auto';
     if (patternPending) return;
     if (pattern) {
       showPattern();
       return;
     }
-    view.virtualMapBounds = layout.bounds;
-    view.fit();
-    overviewScale = view.camera.scale;
+    enterIndexedMap();
     viewportChanged();
   }
 
-  /** Return to the stable simulation, leaving the previous indexed window behind. */
-  function showPattern() {
+  /** Use the last overview camera when rolling back from indexed detail. */
+  function showPattern(anchor) {
     clearTimeout(timer);
     viewportRequest?.controller.abort();
     viewportRequest = page = null;
     patternVisible = true;
-    patternCamera = null;
     layer.setAttribute('data-key-pattern-step', pattern.frame.step);
     view.virtualMapBounds = pattern.bounds;
-    view.fit();
-    patternFitScale = view.camera.scale;
+    if (anchor && patternCamera) {
+      const scale = patternBands[1].at(-1);
+      view.camera = keyMapZoomCamera(patternCamera, scale, anchor);
+      view.transform();
+    } else {
+      view.fit();
+      const fitScale = view.camera.scale;
+      const labelScale = fitScale * PATTERN_FILE_ZOOM;
+      patternBands = [keyMapZoomBand(fitScale, labelScale), keyMapZoomBand(labelScale, fitScale * PATTERN_INDEX_ZOOM)];
+      patternCamera = {...view.camera};
+    }
     viewportChanged();
   }
 
   /** Switch the camera to the indexed coordinate system before positioning it explicitly. */
   function enterIndexedMap() {
+    if (patternVisible) patternCamera = {...view.camera};
     patternVisible = false;
     layer.removeAttribute('data-key-pattern-step');
     layer.replaceChildren();
     view.virtualMapBounds = layout.bounds;
     view.fit();
     overviewScale = view.camera.scale;
+    const {thresholds, cardThreshold} = keyMapDetail(overviewScale, overviewScale);
+    const starts = [overviewScale, ...thresholds, cardThreshold];
+    indexedBands = starts.map((start, index) => keyMapZoomBand(start,
+      starts[index + 1] ?? FULL_MAP_MAX_SCALE, start === cardThreshold));
   }
 
   /** Move from a simulated particle to the corresponding file in the full snapshot. */
   function openPatternFile(block) {
-    if (level.value === 'projects') level.value = 'auto';
+    wheelZoom.reset();
+    level.value = 'auto';
     if (patternVisible) enterIndexedMap();
-    const minimum = level.value === 'auto' || level.value === 'symbols' ? .68
-      : level.value === 'files' ? .12 : .06;
+    const {cardThreshold} = keyMapDetail(view.camera.scale, overviewScale);
+    const minimum = Math.min(FULL_MAP_MAX_SCALE, cardThreshold * 1.04);
     view.camera = keyMapBlockCamera(block, view.svg.clientWidth, view.svg.clientHeight, minimum);
     view.transform();
     viewportChanged();
   }
 
-  /** Use the wheel's fixed point, or the viewport center for a manually chosen detail level. */
-  function patternTarget(camera, area) {
-    const previous = patternCamera;
-    let x = area.x + area.width / 2, y = area.y + area.height / 2;
-    if (previous && camera.scale !== previous.scale) {
-      x = (previous.x - camera.x) / (camera.scale - previous.scale);
-      y = (previous.y - camera.y) / (camera.scale - previous.scale);
+  /** Transfer the point under the zoom gesture to the corresponding indexed file. */
+  function zoomIntoIndexedMap([screenX, screenY], index) {
+    const camera = view.camera;
+    const block = closestPatternFile(pattern.data, pattern.frame,
+      (screenX - camera.x) / camera.scale, (screenY - camera.y) / camera.scale);
+    enterIndexedMap();
+    const scale = indexedBands[index][0];
+    view.camera = {scale, x: screenX - (block.x + block.width / 2) * scale,
+      y: screenY - (block.y + block.height / 2) * scale};
+    view.transform();
+  }
+
+  /** Identify the current camera band in either coordinate system. */
+  function zoomBand() {
+    if (patternVisible) return Number(view.camera.scale >= patternBands[1][0]);
+    const detail = keyMapDetail(view.camera.scale, overviewScale, level.value);
+    return detail.cards ? 4 : detail.index;
+  }
+
+  /** Step through one layer at a time and preserve the cursor anchor across the scene handoff. */
+  function zoom(factor, anchor, event) {
+    if (patternPending) return true;
+    const direction = Math.sign(factor - 1);
+    if (!direction) return true;
+    const bands = patternVisible ? patternBands : indexedBands;
+    const index = zoomBand();
+    const scale = nextKeyMapZoomScale(bands[index], view.camera.scale, direction);
+    if (event && !wheelZoom.step(event, direction, scale === null)) return true;
+    if (!event) wheelZoom.reset();
+    if (scale !== null) {
+      view.camera = keyMapZoomCamera(view.camera, scale, anchor);
+      view.transform();
+      return true;
     }
-    return closestPatternFile(pattern.data, pattern.frame, x, y);
+
+    const next = index + direction;
+    if (level.value === 'auto') {
+      if (patternVisible && next === bands.length) {
+        zoomIntoIndexedMap(anchor, 1);
+        return true;
+      }
+      if (!patternVisible && pattern && next === 0) {
+        showPattern(anchor);
+        return true;
+      }
+    } else if (!patternVisible && (next < 3 || index < 3)) {
+      return true;
+    }
+    if (bands[next]) {
+      const target = direction > 0 ? bands[next][0] : bands[next].at(-1);
+      view.camera = keyMapZoomCamera(view.camera, target, anchor);
+      view.transform();
+    }
+    return true;
+  }
+
+  /** Move to the selected detail layer and keep it fixed until Auto is chosen. */
+  function chooseLevel() {
+    if (!layout || patternPending) return;
+    wheelZoom.reset();
+    const index = LEVELS.indexOf(level.value);
+    const anchor = [view.svg.clientWidth / 2, view.svg.clientHeight / 2];
+    if (pattern && index === 0 && !patternVisible) showPattern();
+    else if (patternVisible && index > 0) zoomIntoIndexedMap(anchor, index);
+    else if (!patternVisible && index >= 0) {
+      view.camera = keyMapZoomCamera(view.camera, indexedBands[index][0], anchor);
+      view.transform();
+    }
+    viewportChanged();
   }
 
   /** Enlarge a chosen block enough to enter its next level of detail. */
   function openBlock(block) {
-    const { clientWidth: width, clientHeight: height } = view.svg;
-    const detail = keyMapDetail(view.camera.scale, overviewScale, level.value);
-    if (level.value !== 'auto') level.value = LEVELS[Math.min(3, block.level + 1)];
-    const minimum = (detail.thresholds[block.level] || .29) * 1.02;
-    view.camera = keyMapBlockCamera(block, width, height, minimum);
+    wheelZoom.reset();
+    const {clientWidth: width, clientHeight: height} = view.svg;
+    const detail = keyMapDetail(view.camera.scale, overviewScale);
+    const next = Math.min(block.level + 1, 3);
+    if (level.value !== 'auto') level.value = LEVELS[next];
+    const minimum = detail.thresholds[next - 1] * 1.04;
+    const maximum = (detail.thresholds[next] ?? detail.cardThreshold) * .95;
+    view.camera = keyMapBlockCamera(block, width, height, minimum, maximum);
     view.transform();
   }
 
   /** Navigate directly to an offscreen neighbor at code-card scale. */
   function focusNode(node) {
+    wheelZoom.reset();
     if (patternVisible) enterIndexedMap();
-    const scale = Math.max(1, view.camera.scale);
-    level.value = 'symbols';
+    const {cardThreshold} = keyMapDetail(view.camera.scale, overviewScale);
+    const scale = Math.min(FULL_MAP_MAX_SCALE, Math.max(1, cardThreshold * 1.04, view.camera.scale));
+    level.value = 'auto';
     view.camera = {scale, x: view.svg.clientWidth / 2 - node.x * scale, y: view.svg.clientHeight / 2 - node.y * scale};
     view.transform();
     void selectNode(node, false);
@@ -307,14 +397,19 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       const current = keyMapDetail(view.camera.scale, overviewScale, level.value);
       if (current.level !== detail.level || current.cards !== detail.cards) return;
       page = {bounds, detail, data, ordinal};
-      const hint = data.truncated ? ' · Приблизьте для деталей' : '';
-      status.textContent = `${LEVEL_LABELS[detail.index]} · в снимке ${layout.nodeCount.toLocaleString('ru-RU')} узлов${hint}`;
       viewportChanged();
     } catch (error) {
       if (pending === viewportRequest && !controller.signal.aborted) status.textContent = error.message;
     } finally {
       if (pending === viewportRequest) viewportRequest = null;
     }
+  }
+
+  /** Announce camera stops independently of the asynchronous window request. */
+  function setZoomStatus(stage, band, suffix = '') {
+    const step = keyMapZoomStep(band, view.camera.scale) + 1;
+    const text = `${stage} · Масштаб ${step}/${band.length} · в снимке ${layout.nodeCount.toLocaleString('ru-RU')} узлов${suffix}`;
+    if (status.textContent !== text) status.textContent = text;
   }
 
   /** Coalesce camera motion before rendering or replacing the buffered window. */
@@ -325,28 +420,25 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       const {camera, svg} = view;
       const area = cameraWindow(camera, svg.clientWidth, svg.clientHeight, 0);
       if (!area || !layer) return;
-      const detail = keyMapDetail(camera.scale, overviewScale, level.value);
       if (patternVisible) {
-        const enterDetails = level.value === 'auto' ? camera.scale >= patternFitScale * 2.5 : detail.index > 0;
-        if (enterDetails) {
-          openPatternFile(patternTarget(camera, area));
-          return;
-        }
-        patternCamera = {...camera};
+        const index = zoomBand();
         if (root && patternFocus?.ordinal !== root.ord) void readPatternFocus(root.ord);
         reportTrace(patternFocus?.dependencyCount, patternFocus?.error);
         const focus = patternFocus?.files ? patternFocus : null;
-        const count = paintPatternOverview(layer, pattern.data, pattern.frame, area, camera.scale, selectPatternFile, focus);
+        const fileLabels = index === 1;
+        const count = paintPatternOverview(layer, pattern.data, pattern.frame, area, camera.scale,
+          selectPatternFile, focus, fileLabels);
         const sampled = pattern.data.truncated ? ' · обзор по выбранным файлам' : '';
-        status.textContent = `Узоры Тьюринга · шаг ${pattern.frame.step} · в снимке ${layout.nodeCount.toLocaleString('ru-RU')} узлов${sampled}`;
+        const stage = fileLabels ? 'Узоры Тьюринга · имена файлов' : 'Узоры Тьюринга';
+        setZoomStatus(stage, patternBands[index], ` · шаг ${pattern.frame.step}${sampled}`);
         caption.textContent = `В окне: ${count} файлов`;
         return;
       }
-      if (pattern && detail.index === 0) {
-        showPattern();
-        return;
-      }
+      const detail = keyMapDetail(camera.scale, overviewScale, level.value);
       const sameLevel = page?.detail.level === detail.level && page.detail.cards === detail.cards;
+      const stage = detail.cards ? 'Карточки кода' : LEVEL_LABELS[detail.index];
+      setZoomStatus(stage, indexedBands[detail.cards ? 4 : detail.index],
+        sameLevel && page.data.truncated ? ' · Приблизьте для деталей' : '');
       const ordinal = root?.ord;
       const matchingTrace = sameLevel && page.ordinal === ordinal;
       reportTrace(matchingTrace ? page.data.dependencyCount : undefined);
@@ -379,6 +471,6 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     });
   }
 
-  level.addEventListener('change', viewportChanged);
+  level.addEventListener('change', chooseLevel);
   return {start, stop, fit, viewportChanged};
 }

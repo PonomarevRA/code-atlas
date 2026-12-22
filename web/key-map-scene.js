@@ -135,7 +135,9 @@ function symbolShape(node, cards, scale, selected, activate, color, tracing, dot
     const left = node.x - CARD_WIDTH / 2, top = node.y - CARD_HEIGHT / 2;
     group.append(svgElement('rect', {x: left, y: top, width: CARD_WIDTH, height: CARD_HEIGHT, rx: 13,
       class: node.center ? 'topology-card-shell key-map-center' : 'topology-card-shell'}));
-    group.append(svgElement('circle', {cx: left + CARD_WIDTH - 15, cy: top + 15, r: 5, fill: color}));
+    const dot = svgElement('circle', {cx: left + CARD_WIDTH - 15, cy: top + 15, fill: color});
+    group.append(dot);
+    dots.push({point: node, dot, center: node.center, size: .7});
     group.append(svgElement('text', {x: left + 13, y: top + 21, class: 'topology-card-location'},
       shorten(node.kind || 'Символ', 31)));
     group.append(svgElement('text', {x: left + 13, y: top + 47, class: 'topology-card-title'}, shorten(node.label, 25)));
@@ -147,7 +149,7 @@ function symbolShape(node, cards, scale, selected, activate, color, tracing, dot
       class: node.center ? 'key-map-center' : ''});
     group.append(dot);
     dots.push({point: node, dot, center: node.center});
-    group.append(svgElement('circle', {cx: node.x, cy: node.y, r: 8 / scale, fill: 'transparent'}));
+    group.append(svgElement('circle', {cx: node.x, cy: node.y, r: 11 / scale, fill: 'transparent'}));
   }
   group.append(svgElement('title', {}, node.file ? `${node.label}\n${node.file}` : node.label));
   return group;
@@ -163,7 +165,7 @@ function landmarkShape({file, block, label, x, y, badge}, scale, activate, color
   else attributes['data-key-root'] = block.id;
   const marker = svgElement('g', attributes);
   selectable(marker, `Приблизить · ${title}`, () => activate(target));
-  marker.append(svgElement('circle', {r: 8, fill: 'transparent'}));
+  marker.append(svgElement('circle', {r: 11, fill: 'transparent'}));
   const dot = svgElement('circle', {fill: color, class: 'key-map-file-dot'});
   marker.append(dot);
   dots.push({point: {x, y}, dot, center: true, scale: 1});
@@ -219,8 +221,8 @@ function resizeDots(scene, area) {
 
 /** Replace a single bounded scene; offscreen DOM and raw edges never accumulate. */
 export function paintKeyMap(layer, data, area, scale, cards, selected, onBlock, onNode, tracing = false) {
-  const halfW = cards ? CARD_WIDTH / 2 : 8 / scale;
-  const halfH = cards ? CARD_HEIGHT / 2 : 8 / scale;
+  const halfW = cards ? CARD_WIDTH / 2 : 11 / scale;
+  const halfH = cards ? CARD_HEIGHT / 2 : 11 / scale;
   const visibleNodes = data.nodes.filter(node => intersectsWindow(
     {x: node.x - halfW, y: node.y - halfH, width: halfW * 2, height: halfH * 2}, area));
   const visibleBlocks = data.blocks.filter(block => intersectsWindow(block, area));
