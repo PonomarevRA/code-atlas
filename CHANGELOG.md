@@ -4,6 +4,20 @@ For each stable version, record one to five short user-facing changes in Russian
 
 Для каждой стабильной версии добавляйте от одного до пяти коротких пунктов на русском и английском. Опишите, что пользователь сможет сделать или что стало работать лучше. Инструкции по установке и внутренние изменения ведите отдельно.
 
+## [0.1.15]
+
+### Русский
+
+- Режим «Вся карта» группирует файлы по зависимостям с помощью раскладки Тьюринга. При приближении открываются карточки кода.
+- Выбор узла сохраняет масштаб и положение карты. Исходящие зависимости остаются подсвеченными при возврате через «Вместить».
+- Code Tree используется по умолчанию в настольных сборках macOS и Linux. Atlas надёжнее открывает сохранённые большие карты.
+
+### English
+
+- Full Map uses a Turing layout to group files by dependencies. Zoom in to inspect code cards.
+- Selecting a node preserves the map position and zoom. Outgoing dependencies stay highlighted when you return to the overview with Fit.
+- Code Tree is the default in macOS and Linux desktop builds. Atlas opens large saved maps more reliably.
+
 ## [0.1.14]
 
 ### Русский
