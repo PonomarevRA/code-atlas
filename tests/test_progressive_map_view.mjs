@@ -3,6 +3,7 @@ import { createMapPageReader, mapDetailPage, mapOverviewCards, mapOverviewGraph,
 import { keyMapBlockCamera, keyMapDetail } from '../web/key-map-controller.js';
 import { keyMapBlockCaption, keyMapEdgePath, keyMapLandmarkCaption, keyMapPointRadius } from '../web/key-map-geometry.js';
 import { placeBlockRoots, placeFileLandmarks } from '../web/key-map-landmarks.js';
+import { closestPatternFile, PATTERN_UNIT } from '../web/key-map-pattern-scene.js';
 import { createKeyMapWheelZoom, FULL_MAP_MAX_SCALE, keyMapZoomBand, keyMapZoomCamera,
   keyMapZoomStep, nextKeyMapZoomScale } from '../web/key-map-zoom.js';
 
@@ -15,6 +16,11 @@ assert.ok(coordinates[3] > 70 && coordinates[5] > 70, 'aligned blocks still have
 const lowerNeighbor = {...neighbor, x: block.x, y: 230};
 assert.match(keyMapEdgePath(block, lowerNeighbor, 1), /^M 70 110 C .* 70 230$/);
 assert.equal(keyMapEdgePath(block, block, 1), null);
+const croppedBlock = {x: 0, y: 0, width: 1000, height: 500};
+const crop = {x: 400, y: 100, width: 200, height: 200};
+const distant = {x: 2000, y: 0, width: 100, height: 500};
+assert.match(keyMapEdgePath(croppedBlock, distant, 1, {area: crop, fromVisible: true}), /^M 572 250 C /);
+assert.match(keyMapEdgePath(distant, croppedBlock, 1, {area: crop, toVisible: true}), /572 250$/);
 
 const measureCaption = text => Array.from(text).length * 6;
 const caption = keyMapBlockCaption(block, 1, measureCaption);
@@ -107,6 +113,11 @@ for (const overview of [.003, .12, 1.6]) {
 const camera = {x: 200, y: -40, scale: .5};
 const anchor = [260, 100];
 assert.deepEqual(keyMapZoomCamera(camera, 1, anchor), {x: 140, y: -180, scale: 1});
+
+const particles = ['isolated', 'connected', 'farther'].map(label => ({block: {label}}));
+const particleFrame = {x: [0, 1, 4], y: [0, 0, 0]};
+assert.equal(closestPatternFile({files: particles, edges: [[2, 1, 2]]}, particleFrame, 0, 0), particles[1].block);
+assert.equal(closestPatternFile({files: particles, edges: []}, particleFrame, 4 * PATTERN_UNIT, 0), particles[2].block);
 
 const wheel = createKeyMapWheelZoom();
 const scroll = (timeStamp, deltaY, crossing = false, deltaMode = 0) =>

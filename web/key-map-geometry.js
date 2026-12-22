@@ -19,8 +19,21 @@ function facingPort(box, other, axis, direction) {
   return {x: x + portOffset(dx, box.width), y: y + direction * box.height / 2};
 }
 
+/** Keep a visible stub when the true port is on the far side of a screen-filling box. */
+function visiblePort(port, box, area, scale) {
+  const right = area.x + area.width, bottom = area.y + area.height;
+  if (port.x >= area.x && port.x <= right && port.y >= area.y && port.y <= bottom) return port;
+  const x = Math.max(area.x, box.x), y = Math.max(area.y, box.y);
+  const endX = Math.min(right, box.x + box.width), endY = Math.min(bottom, box.y + box.height);
+  if (x >= endX || y >= endY) return port;
+  const inset = 28 / scale;
+  const padX = Math.min(inset, (endX - x) / 2), padY = Math.min(inset, (endY - y) / 2);
+  return {x: Math.max(x + padX, Math.min(port.x, endX - padX)),
+    y: Math.max(y + padY, Math.min(port.y, endY - padY))};
+}
+
 /** Route a cubic between facing sides. Zero-size boxes represent points. */
-export function keyMapEdgePath(source, target, scale) {
+export function keyMapEdgePath(source, target, scale, continuation) {
   const dx = target.x + target.width / 2 - source.x - source.width / 2;
   const dy = target.y + target.height / 2 - source.y - source.height / 2;
   if (!dx && !dy) return null;
@@ -28,8 +41,10 @@ export function keyMapEdgePath(source, target, scale) {
   const gapY = Math.abs(dy) - (source.height + target.height) / 2;
   const axis = dx && (!dy || gapX >= gapY) ? 'horizontal' : 'vertical';
   const direction = Math.sign(axis === 'horizontal' ? dx : dy);
-  const from = facingPort(source, target, axis, direction);
-  const to = facingPort(target, source, axis, -direction);
+  let from = facingPort(source, target, axis, direction);
+  let to = facingPort(target, source, axis, -direction);
+  if (continuation?.fromVisible) from = visiblePort(from, source, continuation.area, scale);
+  if (continuation?.toVisible) to = visiblePort(to, target, continuation.area, scale);
   // Bound the bend in screen pixels so long links stay clear of nearby labels.
   const distance = Math.hypot(to.x - from.x, to.y - from.y);
   const bend = Math.min(26 / scale, distance * .14) * direction;

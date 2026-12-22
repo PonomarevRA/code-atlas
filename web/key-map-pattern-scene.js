@@ -15,18 +15,24 @@ export function patternBounds(frame) {
     height: Math.max(...frame.y) * PATTERN_UNIT - y + padding};
 }
 
-/** Resolve a wheel gesture in spread-out coordinates to its exact indexed file block. */
+/** Pick the nearest connected file when entering the indexed dependency layers. */
 export function closestPatternFile(data, frame, x, y) {
+  const connected = new Set();
+  for (const [source, target] of data.edges) {
+    connected.add(source);
+    connected.add(target);
+  }
+  const candidates = connected.size ? connected : data.files.keys();
   let nearest, distance = Infinity;
-  for (let index = 0; index < data.files.length; index++) {
+  for (const index of candidates) {
     const dx = frame.x[index] * PATTERN_UNIT - x;
     const dy = frame.y[index] * PATTERN_UNIT - y;
     const squared = dx * dx + dy * dy;
-    if (squared >= distance) continue;
+    if (squared > distance || (squared === distance && index >= nearest)) continue;
     distance = squared;
-    nearest = data.files[index].block;
+    nearest = index;
   }
-  return nearest;
+  return data.files[nearest].block;
 }
 
 /** Keep one reusable set of progress points, with no links, hit targets, or labels to update. */
@@ -97,10 +103,13 @@ export function paintPatternOverview(layer, data, frame, area, scale, selectFile
   }
   let edges = 0;
   for (const [source, target, weight] of data.edges) {
-    if (!inView.has(source) || !inView.has(target)) continue;
+    const sourceVisible = inView.has(source), targetVisible = inView.has(target);
+    if (!sourceVisible && !targetVisible) continue;
     const from = points[source], to = points[target];
     const reached = isReached(from, focus) && isReached(to, focus);
-    drawConnection(content, from, to, weight, scale, 'key-map-pattern-edge' + traceClass(focus, reached));
+    const continuation = sourceVisible && targetVisible ? '' : ' key-map-continuation';
+    drawConnection(content, from, to, weight, scale,
+      'key-map-pattern-edge' + traceClass(focus, reached) + continuation);
     if (++edges === 360) break;
   }
   for (const point of visible) {

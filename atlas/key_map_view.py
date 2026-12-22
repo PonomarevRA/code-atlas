@@ -11,6 +11,7 @@ from uuid import uuid4
 from .key_map_dependencies import read_dependencies
 from .key_map_layout import CELL, attach_preview, build_layout
 from .key_map_overview import read_pattern_focus, read_pattern_overview
+from .key_map_window_links import BOUNDARY_LIMIT, block_boundary_links, symbol_boundary_links
 from .key_node_map import _STRUCTURAL
 from .map_storage import KEY_MAP_INDEX, checked_path
 from .progressive_map import _read_connection
@@ -129,16 +130,27 @@ _NODE_TABLES = """positions p JOIN preview.nodes n ON p.ord=n.ord JOIN blocks f 
                   JOIN blocks area ON area.id=f.parent JOIN blocks owner ON owner.id=area.parent"""
 
 
-def _block_links(db, level, rows):
+def _block_links(db, level, blocks):
     """Read the strongest aggregate links between the visible blocks."""
-    if not rows:
+    if not blocks:
         return []
-    ids = [row[0] for row in rows]
+    ids = [block['id'] for block in blocks]
     marks = ','.join('?' for _ in ids)
     return [{'source': s, 'target': t, 'weight': weight} for s, t, weight in db.execute(f"""
         SELECT source,target,weight FROM links WHERE level=? AND source IN ({marks}) AND target IN ({marks})
         ORDER BY weight DESC,source,target LIMIT 300
     """, (level, *ids, *ids))]
+
+
+def _connections(db, level, blocks, reached):
+    """Combine ranked local links with a small set of real outward connections."""
+    links = _block_links(db, level, blocks)
+    boundary, anchors = block_boundary_links(db, level, blocks)
+    links.extend(boundary)
+    if reached is not None:
+        for link in links:
+            link['focused'] = link['source'] in reached and link['target'] in reached
+    return links, anchors
 
 
 def _visible_edges(db, nodes, focused):
@@ -190,10 +202,14 @@ def read_window(db, level, window, cards, bounds, focus=None):
         rows = _block_rows(db, level, window)
         response.update(blocks=_blocks(rows[:ROW_LIMIT]), truncated=len(rows) > ROW_LIMIT)
         _add_block_roots(db, response['blocks'])
-        response['blockLinks'] = _block_links(db, level, rows[:ROW_LIMIT])
+        focus_blocks = reached_blocks if focus else None
+        response['blockLinks'], response['blockEdgeAnchors'] = _connections(
+            db, level, response['blocks'], focus_blocks)
         if level < 2:
             response['fileLandmarks'] = _file_landmarks(db, window, bounds)
             _add_block_roots(db, response['fileLandmarks'])
+            response['landmarkLinks'], response['landmarkEdgeAnchors'] = _connections(
+                db, 2, response['fileLandmarks'], focus_blocks)
             response['overviewPoints'] = _overview_points(db, window, bounds, reached_blocks)
         if focus:
             for block in (*response['blocks'], *response['fileLandmarks']):
@@ -216,6 +232,10 @@ def read_window(db, level, window, cards, bounds, focus=None):
     """, (x - margin, right + margin, y - margin, bottom + margin, ROW_LIMIT + 1)).fetchall()
     nodes = [_node(row) for row in rows[:ROW_LIMIT]]
     edges, edges_truncated = _visible_edges(db, nodes, focus is not None)
+    # Dense windows already carry incident edges from nearby nodes. A reverse search over
+    # the full snapshot is reserved for sparse views, where an offscreen peer can be the only link.
+    boundary_edges, anchors = symbol_boundary_links(db, nodes, focus[0] if focus else None,
+                                                     include_incoming=len(edges) < BOUNDARY_LIMIT)
     if focus:
         members = {node['id'] for node in nodes if reached[node['ord']]}
         for node in nodes:
@@ -223,7 +243,8 @@ def read_window(db, level, window, cards, bounds, focus=None):
         for edge in edges:
             edge['focused'] = (edge['source'] in members and edge['target'] in members
                                and edge['relation'] not in _STRUCTURAL)
-    response.update(nodes=nodes, edges=edges, truncated=len(rows) > ROW_LIMIT, edgesTruncated=edges_truncated)
+    response.update(nodes=nodes, edges=edges, boundaryEdges=boundary_edges, symbolEdgeAnchors=anchors,
+                    truncated=len(rows) > ROW_LIMIT, edgesTruncated=edges_truncated)
     if response['truncated']:
         response['density'] = _density(db, 'positions', 'x BETWEEN ? AND ? AND y BETWEEN ? AND ?',
                                        (x, right, y, bottom), window)

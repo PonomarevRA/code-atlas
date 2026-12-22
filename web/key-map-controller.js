@@ -442,11 +442,12 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       const ordinal = root?.ord;
       const matchingTrace = sameLevel && page.ordinal === ordinal;
       reportTrace(matchingTrace ? page.data.dependencyCount : undefined);
-      if (sameLevel) {
-        const count = paintKeyMap(layer, page.data, area, camera.scale, detail.cards, selected, openBlock, selectNode,
-          matchingTrace && ordinal !== undefined && page.data.dependencyCount !== undefined);
+      if (page) {
+        const count = paintKeyMap(layer, page.data, area, camera.scale, page.detail.cards, selected, openBlock, selectNode,
+          page.ordinal === ordinal && ordinal !== undefined && page.data.dependencyCount !== undefined);
         let hint = '';
-        if (page.data.truncated) hint = ' · Часть элементов свёрнута';
+        if (!sameLevel) hint = ' · Загружаем слой';
+        else if (page.data.truncated) hint = ' · Часть элементов свёрнута';
         else if (page.data.edgesTruncated) hint = ' · Часть связей свёрнута';
         caption.textContent = `В окне: ${count}${hint}`;
       } else {

@@ -670,6 +670,8 @@ p {
 .key-map-world .key-map-muted:is(:hover, :focus-visible) { opacity: .66; }
 .key-map-edge:not([stroke-width]) { stroke-width: 1.25; }
 .key-map-edge.key-map-traced { stroke-width: 2.4; }
+.key-map-edge.key-map-continuation { stroke-dasharray: 5 4; }
+.key-map-landmark-links { opacity: .72; }
 .key-node-center .topology-card-shell { stroke-width: 3; }
 .key-node-center .topology-card-title { font-weight: 750; }
 .community-node { cursor: pointer; }

@@ -211,6 +211,22 @@ def test_complete_key_map_serves_hierarchy_and_visible_symbols_without_hydration
                                                'y': a['y'] - 1, 'bottom': a['y'] + 1}).json()
     assert [node['id'] for node in narrow['nodes']] == ['a']
     assert narrow['edges'] == []
+    assert {(edge['source'], edge['target']) for edge in narrow['boundaryEdges']} == {('a', 'b'), ('a', 'c')}
+    assert {anchor['id']: (anchor['x'], anchor['y']) for anchor in narrow['symbolEdgeAnchors']} == {
+        name: (nodes[name]['x'], nodes[name]['y']) for name in ('b', 'c')
+    }
+    # A file box can show its outgoing curve with no offscreen boxes mounted.
+    other_file = next(block for block in file_blocks if block['file'] == 'src/two.py')
+    file_window = {**marker_window, 'level': 'files'}
+    file_page = client.get(base + 'window', params=file_window).json()
+    assert [block['id'] for block in file_page['blocks']] == [first['id']]
+    assert {'source': min(first['id'], other_file['id']), 'target': max(first['id'], other_file['id']),
+            'weight': 1} in file_page['blockLinks']
+    anchor = next(item for item in file_page['blockEdgeAnchors'] if item['id'] == other_file['id'])
+    assert anchor == {key: other_file[key] for key in ('id', 'x', 'y', 'width', 'height')}
+    area_page = client.get(base + 'window', params=marker_window).json()
+    assert area_page['landmarkLinks'] == file_page['blockLinks']
+    assert area_page['landmarkEdgeAnchors'] == file_page['blockEdgeAnchors']
     neighbors = client.get(base + 'neighbors', params={**scope, 'ordinal': a['ord']}).json()['neighbors']
     assert {peer['node']['id'] for peer in neighbors} == {'b', 'c'}
     assert sidecar.stat().st_mtime_ns == created
@@ -257,6 +273,8 @@ def test_full_map_traces_outgoing_dependencies_across_windows(project):
         'x': far['x'] - 1, 'y': far['y'] - 1, 'right': far['x'] + 1, 'bottom': far['y'] + 1}).json()
     assert [(node['id'], node['focused']) for node in cropped['nodes']] == [('c', True)]
     assert cropped['dependencyCount'] == 2
+    assert {(edge['source'], edge['target']) for edge in cropped['boundaryEdges'] if edge['focused']} == {
+        ('b', 'c'), ('c', 'a')}
     projects = client.get(base + 'window', params={**params, 'level': 'projects'}).json()['blocks']
     for index, first in enumerate(projects):
         for second in projects[index + 1:]:

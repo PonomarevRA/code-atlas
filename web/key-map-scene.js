@@ -103,10 +103,11 @@ function blockShape(block, scale, color, pigment, activate, caption, tracing = f
 }
 
 /** Draw a link between the visible frames or points, with aggregate weight encoded by stroke. */
-function edgeShape(from, to, scale, edge, aggregate, color, tracing) {
-  const d = keyMapEdgePath(from, to, scale);
+function edgeShape(from, to, scale, edge, aggregate, color, tracing, continuation) {
+  const d = keyMapEdgePath(from, to, scale, continuation);
   if (!d) return null;
   const attributes = {class: 'key-map-edge' + focusClass(tracing, edge.focused), d, stroke: color};
+  if (continuation) attributes.class += ' key-map-continuation';
   if (aggregate) {
     const strength = Math.min(1, Math.log2(1 + edge.weight) / 9);
     attributes['stroke-width'] = .8 + strength * 1.45;
@@ -114,7 +115,8 @@ function edgeShape(from, to, scale, edge, aggregate, color, tracing) {
   }
   else attributes['stroke-opacity'] = tracing && edge.focused ? .9 : .42;
   const path = svgElement('path', attributes);
-  path.append(svgElement('title', {}, aggregate ? `Связанных пар символов: ${edge.weight}` : edge.relation));
+  const label = aggregate ? `Связанных пар символов: ${edge.weight}` : edge.relation;
+  path.append(svgElement('title', {}, continuation ? `${label} · за пределами экрана` : label));
   return path;
 }
 
@@ -122,6 +124,25 @@ function edgeShape(from, to, scale, edge, aggregate, color, tracing) {
 function symbolBounds(node, cards) {
   const width = cards ? CARD_WIDTH : 0, height = cards ? CARD_HEIGHT : 0;
   return {x: node.x - width / 2, y: node.y - height / 2, width, height};
+}
+
+/** Route edges touching the viewport, retaining the real geometry of their unseen endpoint. */
+function paintConnections(content, links, endpoints, visible, {bounds, area, scale, color, tracing, aggregate = true}) {
+  for (const edge of links) {
+    const fromVisible = visible.has(edge.source), toVisible = visible.has(edge.target);
+    if (!fromVisible && !toVisible) continue;
+    const from = endpoints.get(edge.source), to = endpoints.get(edge.target);
+    if (!from || !to) continue;
+    const continuation = fromVisible === toVisible ? null : {area, fromVisible, toVisible};
+    const path = edgeShape(bounds(from), bounds(to), scale, edge, aggregate,
+      color(fromVisible ? from : to), tracing, continuation);
+    if (path) content.append(path);
+  }
+}
+
+/** Use the same file centers for landmarks and their finer-grained dependencies. */
+function landmarkBounds(block) {
+  return {x: block.x + block.width / 2, y: block.y + block.height / 2, width: 0, height: 0};
 }
 
 /** Draw a dot or code card only after its geometry actually intersects the viewport. */
@@ -230,7 +251,8 @@ export function paintKeyMap(layer, data, area, scale, cards, selected, onBlock, 
   const density = data.density.filter(cell => intersectsWindow({x: cell.x, y: cell.y, width: 0, height: 0}, area));
   const overviewPoints = (data.overviewPoints || []).filter(point =>
     intersectsWindow({x: point.x, y: point.y, width: 0, height: 0}, area));
-  const visible = [...visibleNodes, ...visibleBlocks, ...context, ...density, ...overviewPoints];
+  const landmarks = (data.fileLandmarks || []).filter(file => intersectsWindow(landmarkBounds(file), area));
+  const visible = [...visibleNodes, ...visibleBlocks, ...context, ...density, ...overviewPoints, ...landmarks];
   const previous = painted.get(layer);
   const mode = mapColorMode();
   if (previous?.data === data && previous.scale === scale && previous.cards === cards && previous.selected === selected
@@ -257,12 +279,15 @@ export function paintKeyMap(layer, data, area, scale, cards, selected, onBlock, 
     content.append(svgElement('circle', {class: 'key-map-density', cx: cell.x, cy: cell.y,
       r: Math.min(13, 2 + Math.log2(cell.count + 1)) / scale}));
   }
-  const blocks = new Map(visibleBlocks.map(block => [block.id, block]));
-  for (const edge of data.blockLinks) {
-    const from = blocks.get(edge.source), to = blocks.get(edge.target);
-    if (!from || !to) continue;
-    const path = edgeShape(from, to, scale, edge, true, blockColor(from), tracing);
-    if (path) content.append(path);
+  const blocks = new Map([...data.blocks, ...(data.blockEdgeAnchors || [])].map(block => [block.id, block]));
+  paintConnections(content, data.blockLinks, blocks, new Set(visibleBlocks.map(block => block.id)),
+    {bounds: block => block, area, scale, color: blockColor, tracing});
+  if (data.landmarkLinks?.length && landmarks.length) {
+    const connections = svgElement('g', {class: 'key-map-landmark-links'});
+    const files = new Map([...data.fileLandmarks, ...(data.landmarkEdgeAnchors || [])].map(file => [file.id, file]));
+    paintConnections(connections, data.landmarkLinks, files, new Set(landmarks.map(file => file.id)),
+      {bounds: landmarkBounds, area, scale, color: blockColor, tracing});
+    content.append(connections);
   }
   for (const point of overviewPoints) {
     const dot = svgElement('circle', {cx: point.x, cy: point.y, fill: ownerColor(point).stroke,
@@ -281,13 +306,10 @@ export function paintKeyMap(layer, data, area, scale, cards, selected, onBlock, 
     const color = blockColor(block);
     content.append(blockShape(block, scale, color, pigment(color), onBlock, caption, tracing));
   }
-  const nodes = new Map(visibleNodes.map(node => [node.id, node]));
-  for (const edge of data.edges) {
-    const from = nodes.get(edge.source), to = nodes.get(edge.target);
-    if (!from || !to) continue;
-    const path = edgeShape(symbolBounds(from, cards), symbolBounds(to, cards), scale, edge, false, nodeColor(from), tracing);
-    if (path) content.append(path);
-  }
+  const nodes = new Map([...data.nodes, ...(data.symbolEdgeAnchors || [])].map(node => [node.id, node]));
+  paintConnections(content, [...data.edges, ...(data.boundaryEdges || [])], nodes,
+    new Set(visibleNodes.map(node => node.id)),
+    {bounds: node => symbolBounds(node, cards), area, scale, color: nodeColor, tracing, aggregate: false});
   for (const node of visibleNodes) {
     content.append(symbolShape(node, cards, scale, selected, onNode, nodeColor(node), tracing, scene.dots));
   }
