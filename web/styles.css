@@ -630,6 +630,48 @@ p {
 .view-navigation { display: flex; align-items: center; gap: 12px; padding: 12px 22px; border-bottom: 1px solid var(--line); font-size: 11px; }
 .view-navigation strong { overflow-wrap: anywhere; }
 .view-navigation span { margin-left: auto; color: var(--muted); font-size: 10px; }
+.key-node-map { padding: 10px 22px; border-bottom: 1px solid var(--line); }
+.key-map-setting { display: flex; align-items: center; gap: 7px; margin: 9px 0; }
+.key-map-setting[hidden] { display: none; }
+.key-map-setting input { width: auto; margin: 0; accent-color: var(--accent); }
+.key-node-map-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.key-node-map-controls label { display: flex; align-items: center; gap: 6px; margin: 0; }
+.key-node-map-controls label[hidden] { display: none; }
+.key-node-map-controls select { width: auto; max-width: min(29ch, 44vw); }
+.key-node-map-controls input { width: auto; }
+.key-node-map [role="status"] { margin: 6px 0 0; }
+.key-map-block-label { pointer-events: none; }
+.key-map-block-label rect { fill: var(--atlas-surface, #fff); }
+.key-map-block .key-map-block-label text { fill: var(--atlas-text, #203330); font: 600 12px system-ui; opacity: 1; stroke: none; }
+.key-map-block .key-map-block-label .key-map-block-count { fill: var(--atlas-muted, #3e5449); font: 500 10px system-ui; }
+.key-map-file-landmark rect { fill: var(--atlas-surface, #fff); stroke: var(--atlas-cardBorder, #b7c9c0); }
+.key-map-file-landmark .key-map-file-dot { stroke: var(--atlas-surface, #fff); stroke-width: 1.5; }
+.graph-node.key-map-file-landmark text { fill: var(--atlas-text, #203330); font: 600 11px system-ui; opacity: 1; stroke: none; }
+.key-map-file-landmark:hover rect, .key-map-file-landmark:focus-visible rect { stroke: var(--accent); }
+.key-map-symbol .topology-card-shell { fill: var(--atlas-surface, #fff); stroke: var(--atlas-cardBorder, #b7c9c0); }
+.key-map-world .key-map-center { stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.key-map-world .graph-node:focus-visible > rect, .key-map-world .selected > rect {
+  stroke: var(--accent); stroke-width: 3; vector-effect: non-scaling-stroke;
+}
+.key-map-density { fill: var(--accent); opacity: .2; pointer-events: none; }
+.key-map-overview-point { opacity: .72; pointer-events: none; }
+.key-map-pattern-cluster { fill-opacity: .12; stroke-opacity: .46; vector-effect: non-scaling-stroke; pointer-events: none; }
+.key-map-pattern-progress { opacity: .76; }
+.key-map-pattern-dot { cursor: pointer; stroke: var(--atlas-surface, #fff); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.key-map-pattern-dot:is(:hover, :focus-visible) { stroke: var(--accent); stroke-width: 2; }
+.key-map-pattern-dot.key-map-pattern-selected { stroke: var(--accent); stroke-width: 2.5; }
+.key-map-pattern-edge { opacity: .25; }
+.key-map-pattern-edge.key-map-traced { opacity: .75; }
+.key-map-pattern-project-edge { opacity: .38; stroke-dasharray: 4 3; }
+.key-map-pattern-label rect { fill: var(--atlas-surface, #fff); }
+.graph-node.key-map-pattern-label text { fill: var(--atlas-text, #203330); font: 600 11px system-ui; stroke: none; opacity: 1; }
+.key-map-edge { fill: none; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.key-map-world .key-map-muted { opacity: .19; }
+.key-map-world .key-map-muted:is(:hover, :focus-visible) { opacity: .66; }
+.key-map-edge:not([stroke-width]) { stroke-width: 1.25; }
+.key-map-edge.key-map-traced { stroke-width: 2.4; }
+.key-node-center .topology-card-shell { stroke-width: 3; }
+.key-node-center .topology-card-title { font-weight: 750; }
 .community-node { cursor: pointer; }
 .community-node circle { transition: fill-opacity .15s; }
 .community-node:hover circle, .community-node:focus circle { fill-opacity: .28; stroke-width: 3; }
@@ -638,6 +680,8 @@ p {
 .community-label { font: 12px -apple-system, sans-serif; fill: var(--atlas-muted, #3e5449); paint-order: stroke; stroke: var(--atlas-border, #f5f7f5); stroke-width: 4px; }
 .community-edge { opacity: .035; pointer-events: none; }
 .community-edge.highlighted { opacity: .8; }
+.project-overview-edge { opacity: .72; pointer-events: stroke; }
+.project-overview-edge:hover { opacity: 1; }
 .group-heading { font: 600 13px -apple-system, sans-serif; }
 .graph-node circle { fill-opacity: .9; }
 

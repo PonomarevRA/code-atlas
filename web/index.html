@@ -36,7 +36,9 @@
 </details>
 <p id="status" class="status" role="status" aria-live="polite">Укажите абсолютный путь к локальной папке.</p>
 <div class="divider"></div><div class="section-heading"><span class="eyebrow">02 / НАВИГАЦИЯ</span><span id="node-count" class="mono">0</span></div>
-<label for="display-provider">Отображение</label><select id="display-provider"></select><p id="display-provider-note" class="small muted" hidden></p><label for="view-mode">Представление</label><select id="view-mode"><option value="architecture" selected>Код</option><option value="system">Архитектура</option><option value="groups">Группы · экспертный</option></select><div data-architecture-tools><label for="architecture-preset">Связи архитектуры</label><select id="architecture-preset"><option value="dependencies">Зависимости</option><option value="all">Все связи</option></select><p class="small muted">Зависимости: вызовы, ссылки, импорты, наследование и реализации. Это факты статического анализа.</p></div><details class="advanced-controls"><summary>Фильтры и алгоритм группировки</summary><div data-code-tools><label for="algorithm">Алгоритм группировки</label><select id="algorithm" disabled><option value="graphistry">Graphistry (CPU · Louvain)</option></select></div>
+<label for="display-provider">Отображение</label><select id="display-provider"></select><p id="display-provider-note" class="small muted" hidden></p><label for="view-mode">Представление</label><select id="view-mode"><option value="architecture" selected>Код</option><option value="system">Архитектура</option><option value="centers">Ключевые узлы</option><option value="groups">Группы · экспертный</option></select>
+<label class="key-map-setting" hidden><input id="key-map-full-setting" type="checkbox" aria-controls="key-node-map"> Вся карта</label>
+<div data-architecture-tools><label for="architecture-preset">Связи архитектуры</label><select id="architecture-preset"><option value="dependencies">Зависимости</option><option value="all">Все связи</option></select><p class="small muted">Зависимости: вызовы, ссылки, импорты, наследование и реализации. Это факты статического анализа.</p></div><details class="advanced-controls"><summary>Фильтры и алгоритм группировки</summary><div data-code-tools><label for="algorithm">Алгоритм группировки</label><select id="algorithm" disabled><option value="graphistry">Graphistry (CPU · Louvain)</option></select></div>
 <fieldset class="code-project-filter"><legend>Проекты внутри репозитория</legend><div class="project-actions"><button id="all-code-projects" type="button">Все</button><button id="no-code-projects" type="button">Ни одного</button></div><div id="code-projects" class="code-projects"></div></fieldset>
 <div data-groups-tools><label for="communities">Группы кода</label><select id="communities"><option value="">Обзор всех групп</option></select><p id="grouping-info" class="small muted">Группы определяются по связям в коде</p></div>
 <div data-code-tools><label for="search">Фильтр карты по словам (скрывает остальные узлы)</label><input id="search" type="search" placeholder="Доходность Calculator…" autocomplete="off"><p class="small muted">Все слова через пробел (И), без учёта регистра. Поиск по имени, пути и ID.</p><button id="clear-filters" type="button" class="text-button">Сбросить все фильтры</button>
@@ -63,6 +65,19 @@
 <div id="map-chrome-controls">
 <div class="map-heading"><div><span class="eyebrow">ОБЗОР АРХИТЕКТУРЫ</span><h2 id="project-name">Карта проекта</h2><div class="project-scope"><button id="project-overview-open" type="button" aria-controls="project-overview" aria-expanded="false" hidden>Обзор проекта</button><span id="project-scope-label"></span></div></div><div class="map-heading-actions"><details class="map-heading-more"><summary>Сведения</summary><button id="coverage-open" type="button" disabled>Покрытие тестами ↗</button><span id="graph-stats" class="mono muted">—</span></details></div></div>
 <div class="view-navigation"><button id="back-overview" hidden>← Все группы</button><strong id="view-title">Группы кода</strong><span id="view-instruction">Выберите проект, файл и символ</span></div>
+<section id="key-node-map" class="key-node-map" aria-label="Область ключевых узлов" hidden>
+  <div class="key-node-map-controls">
+    <label><input data-centers="full" type="checkbox"> Вся карта</label>
+    <label data-key-layout hidden>Детализация <select data-centers="level">
+      <option value="auto">Авто по масштабу</option><option value="projects">Проекты</option>
+      <option value="areas">Группы</option><option value="files">Файлы</option><option value="symbols">Методы и символы</option>
+    </select></label>
+    <label>Подпроект <select data-centers="project"><option value="">Весь репозиторий</option></select></label>
+    <label>Папка <select data-centers="folder"><option value="">Все папки</option></select></label>
+    <label><input data-centers="data" type="checkbox"> Центры среди таблиц и представлений</label>
+  </div>
+  <p data-centers="status" class="small muted" role="status"></p>
+</section>
 
 <section id="isolation-toolbar" class="isolation-toolbar" hidden aria-label="Изоляция цепочки"><strong id="isolation-title"></strong><span id="isolation-count" class="small"></span><button id="isolation-clear" type="button">Снять изоляцию</button></section><section id="path-toolbar" class="path-toolbar" aria-label="Раскрытие реализаций" hidden>
   <div class="path-toolbar-heading"><span class="eyebrow">СХЕМА ВЫЗОВОВ</span><strong data-path-toolbar="current"></strong><span data-path-toolbar="count" class="small muted" role="status"></span></div>

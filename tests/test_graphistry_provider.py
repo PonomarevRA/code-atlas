@@ -8,6 +8,15 @@ import networkx as nx
 import pytest
 
 from atlas import graphistry_provider, store
+
+
+def test_grouping_timeout_scales_with_graph_size():
+    """Keep the small-graph deadline and include every topology in a bounded batch budget."""
+    small = {'nodes': range(10), 'edges': range(20)}
+    alpine = {'nodes': range(1_900_000), 'edges': range(3_150_000)}
+    assert graphistry_provider._worker_timeout(small) == 120
+    assert graphistry_provider._worker_timeout(alpine) == 420
+    assert graphistry_provider._worker_timeout({'graphs': [alpine] * 4}) == 900
 from atlas.server import create_app
 from test_grouping_cache import legacy_store
 

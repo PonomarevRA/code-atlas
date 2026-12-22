@@ -1,5 +1,5 @@
 import { $, el } from './dom.js';
-import { isSystemMode } from './view-modes.js';
+import { isSnapshotView, isSystemMode } from './view-modes.js';
 import { navigationSnapshot, pathDetailToken, inlineDetailToken, resolveNavigation } from './navigation-history.js';
 import { requestJson } from './bounded-request.js';
 import { PATH_NODE_LIMIT } from './execution-path-limits.js';
@@ -16,7 +16,7 @@ export function createWorkspaceNavigation({ state, view, viewers, search, action
     const system = isSystemMode($('view-mode').value);
     const occurrence = view.selectedSequenceOccurrenceId;
     const visibleStep = view.pathSceneActive && view.pathSequenceScene && view.nodeElements.get(occurrence);
-    const map = !system && !state.pathOnGraph ? state.progressiveMap : null;
+    const map = !isSnapshotView($('view-mode').value) && !state.pathOnGraph ? state.progressiveMap : null;
     const mapPart = map ? {...map.section, groupId:map.page?.groupId, groupOffset:map.page?.offset} : null;
     return navigationSnapshot({
       mapPart,
@@ -99,7 +99,7 @@ export function createWorkspaceNavigation({ state, view, viewers, search, action
     const desired = requested.filters.algorithm;
     const algorithm = state.algorithms.some(item => item.id === desired) ? desired : state.algorithm;
     const full = !requested.mapPart && needsFullMap(requested);
-    const needsGraph = !isSystemMode(requested.route.view) && Boolean(state.project?.snapshotId)
+    const needsGraph = !isSnapshotView(requested.route.view) && Boolean(state.project?.snapshotId)
       && ((!state.progressiveMap && !state.graph.nodes.length) || (full && state.progressiveMap));
     const needsOverview = requested.mapPart && !state.progressiveMap;
     if (state.project?.id !== repo || state.loading || needsGraph || needsOverview || algorithm !== state.algorithm) {
@@ -133,7 +133,7 @@ export function createWorkspaceNavigation({ state, view, viewers, search, action
     renderCodeProjects();
     state.architecture = { level: route.level, projectId: route.project, file: route.file, page: route.page };
     state.community = route.group;
-    state.selected = route.view === 'system' || state.progressiveMap ? null : route.node;
+    state.selected = isSnapshotView(route.view) || state.progressiveMap ? null : route.node;
     state.expandedId = route.context;
     state.focused = snapshot.focused;
     state.isolatedRoot = route.isolate;
@@ -165,6 +165,8 @@ export function createWorkspaceNavigation({ state, view, viewers, search, action
       draw(false);
       if (route.node && systemView.projection?.nodes.some(node => node.id === route.node)) systemView.select(route.node);
       else if (route.node) notices.push('Системный объект из адреса не найден. Открыт обзор систем.');
+    } else if (route.view === 'centers') {
+      draw(true);
     } else if (state.progressiveMap && restoreProgressive) {
       await restoreProgressive(snapshot, {signal, isCurrent});
       if (!isCurrent()) return;

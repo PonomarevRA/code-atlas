@@ -9,6 +9,8 @@ PAGE_ROWS = 1024
 HEADER_CHARS = 1024 * 1024
 MAX_HEADER_BYTES = 128 * 1024 * 1024
 MAX_TOTAL_BYTES = 3 * 1024 * 1024 * 1024
+# Atlas enrichment can add declarations and relations to a large native graph.
+# The independent expanded-byte limit still applies to the resulting pages.
 MAX_NODES = 3_000_000
 MAX_EDGES = 8_000_000
 

@@ -40,7 +40,8 @@ export function validateOverview(data, scope) {
  */
 export function projectScopeLabel({project,snapshotId,mode,file,projectLabel,nodeLabel} = {}) {
   if (!project) return 'Проект не выбран';
-  const parts=[project.name || project.id,mode==='system'?'Архитектура':mode==='groups'?'Группы':'Код'];
+  const modeLabels = { system: 'Архитектура', groups: 'Группы', centers: 'Ключевые узлы' };
+  const parts=[project.name || project.id, modeLabels[mode] || 'Код'];
   if (projectLabel) parts.push(projectLabel);
   if (file) parts.push(file);
   if (nodeLabel) parts.push(nodeLabel);

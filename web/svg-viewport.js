@@ -18,7 +18,8 @@ export function intersectsWindow(box, window) {
 
 /** Измеряет всю кривую/карточку один раз, включая её собственный transform и декораторы. */
 function sceneBounds(element, viewport) {
-  if (element.tagName?.toLowerCase() === 'defs' || !element.getBBox) return null;
+  // A streamed layer owns its own culling; its current geometry cannot bound future pages.
+  if (element.hasAttribute?.('data-viewport-content') || element.tagName?.toLowerCase() === 'defs' || !element.getBBox) return null;
   try {
     const box = element.getBBox();
     const root = viewport.getCTM(), local = element.getCTM();

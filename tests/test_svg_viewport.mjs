@@ -11,6 +11,7 @@ class Element extends Svg {
     super(tag); this.tagName = tag; this.box = box; this.translation = translation; this.ownerDocument = document;
   }
   get parentNode() { return this.parent; }
+  hasAttribute(name) { return Object.hasOwn(this.attributes, name); }
   get nextSibling() { return this.parent?.children[this.parent.children.indexOf(this) + 1] || null; }
   getBBox() { measurements++; return this.box; }
   getCTM() { return { ...identity, e: this.translation }; }
@@ -77,4 +78,11 @@ view.camera = { x: 0, y: 0, scale: 1 }; view.viewportWindow.update();
 replacement.box.x = 10000; view.viewportWindow.refreshBounds();
 assert.equal(replacement.parentNode, null, 'Изменение геометрии обновляет индекс');
 assert.equal(withFullSvgScene(svg, () => viewport.children.includes(replacement)), true, 'Экспорт работает даже при пустом экранном слое');
+const streamed = new Element('g');
+streamed.setAttribute('data-viewport-content', '');
+viewport.append(streamed);
+view.viewportWindow.update();
+view.camera.x = -20000;
+view.viewportWindow.update();
+assert.equal(streamed.parentNode, viewport, 'Пустой потоковый слой не отрывается при переходе в другую область карты');
 console.log('SVG viewport pan, zoom, resize, crossing edges, focus, full export and scene reset PASS');

@@ -88,5 +88,31 @@ assert.deepEqual(view.routingBounds, view.geometryBounds(), 'Small map routing i
 view.renderOverview([{ id: 'only', label: 'Overview', nodeCount: 2 }], [], null);
 assert.equal(view.compartments.length, 0);
 assert.deepEqual(view.routingBounds, view.geometryBounds(), 'Overview routing clears raw card group extents');
+// A raw dependency must remain visible even when its fragments are outside the visible group edges.
+const projectGroups = [
+  { id: 'api-group', codeProjectId: 'api', label: 'HTTP API', nodeCount: 20 },
+  { id: 'calc-group', codeProjectId: 'calc', label: 'Calculator', nodeCount: 40 },
+];
+const projectGraph = {
+  nodes: [{ id: 'a', codeProjectId: 'api' }, { id: 'b', codeProjectId: 'calc' }, { id: 'c', codeProjectId: 'hidden' }],
+  edges: [{ source: 'a', target: 'b', weight: 2 }, { source: 'a', target: 'b' },
+    { source: 'b', target: 'a' }, { source: 'b', target: 'c' }],
+};
+view.renderOverview(projectGroups, [], null, projects, projectGraph);
+const projectLines = viewport.children.filter(node => node.attributes.class === 'project-overview-edge');
+assert.deepEqual(projectLines.map(line => [line.attributes['data-project-source'], line.attributes['data-project-target']]),
+  [['api', 'calc'], ['calc', 'api']]);
+assert.match(projectLines[0].querySelector('title').textContent, /API → Calculator\nВес направленных связей: 3/);
+for (const line of projectLines) {
+  const coordinates = line.attributes.d.match(/-?[\d.]+(?:e[+-]?\d+)?/gi).map(Number);
+  const endpoints = [coordinates.slice(0, 2), coordinates.slice(-2)];
+  for (const [index, end] of ['source', 'target'].entries()) {
+    const box = view.containerById.get(line.attributes[`data-project-${end}`]);
+    const [x, y] = endpoints[index];
+    assert.ok(Math.abs(Math.hypot((x - box.cx) / box.rx, (y - box.cy) / box.ry) - 1) < .0001);
+  }
+}
+view.renderOverview(projectGroups, [], null);
+assert.equal(viewport.children.some(node => node.attributes.class === 'project-overview-edge'), false);
 assert.equal(JSON.stringify({ nodes, edges, projects, communities }), before);
 console.log('Topology groups actual cards, bounds, directions, raw IDs, stable selection and provider switching PASS');

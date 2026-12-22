@@ -1,5 +1,65 @@
 import assert from 'node:assert/strict';
 import { createMapPageReader, mapDetailPage, mapOverviewCards, mapOverviewGraph, needsFullMap } from '../web/progressive-map.js';
+import { keyMapBlockCamera } from '../web/key-map-controller.js';
+import { keyMapBlockCaption, keyMapEdgePath, keyMapLandmarkCaption, keyMapPointRadius } from '../web/key-map-geometry.js';
+import { placeBlockRoots, placeFileLandmarks } from '../web/key-map-landmarks.js';
+
+const block = {x: 20, y: 30, width: 100, height: 80, label: 'Portfolio.Calculator.cs', total: 42};
+const neighbor = {...block, x: 220};
+const coordinates = keyMapEdgePath(block, neighbor, 1).split(' ').filter(part => part !== 'M' && part !== 'C').map(Number);
+assert.deepEqual(coordinates.slice(0, 2), [120, 70], 'the connection starts on the right boundary');
+assert.deepEqual(coordinates.slice(-2), [220, 70], 'the connection ends on the left boundary');
+assert.ok(coordinates[3] > 70 && coordinates[5] > 70, 'aligned blocks still have a visible bend');
+const lowerNeighbor = {...neighbor, x: block.x, y: 230};
+assert.match(keyMapEdgePath(block, lowerNeighbor, 1), /^M 70 110 C .* 70 230$/);
+assert.equal(keyMapEdgePath(block, block, 1), null);
+
+const measureCaption = text => Array.from(text).length * 6;
+const caption = keyMapBlockCaption(block, 1, measureCaption);
+assert.match(caption.name, /^Port.*….*\.cs$/);
+assert.equal(caption.count, '42 узлов');
+assert.ok(caption.width + 8 <= block.width);
+assert.equal(keyMapBlockCaption({...block, level: 0, label: 'Portfolio.Calculation.CostChange'}, 1, measureCaption).name,
+  'CostChange', 'a long qualified project name retains its distinguishing part');
+assert.equal(keyMapBlockCaption(block, 2, measureCaption).name, block.label);
+assert.equal(keyMapBlockCaption(block, .5, measureCaption).count, '');
+assert.equal(keyMapBlockCaption(block, .25, measureCaption), null, 'tiny blocks need labels at their key nodes');
+
+/** Create the indexed file rectangle with its marker centered on the given coordinates. */
+function rankedFile(label, x, y) {
+  return {file: `src/${label}`, label, x: x - 5, y: y - 5, width: 10, height: 10};
+}
+const mainFile = rankedFile('runner.ts', 110, 30);
+const outerFile = rankedFile('server.ts', 295, 95);
+const mapArea = {x: 0, y: 0, width: 310, height: 160};
+assert.ok(keyMapPointRadius({x: 155, y: 80}, mapArea, false) > keyMapPointRadius({x: 3, y: 20}, mapArea, false));
+assert.ok(keyMapPointRadius({x: 155, y: 80}, mapArea, true) > keyMapPointRadius({x: 155, y: 80}, mapArea, false));
+const existingCaptions = [{x: 124, y: 15, width: 48, height: 45}];
+const measureLandmark = name => keyMapLandmarkCaption(name, measureCaption);
+const landmarks = placeFileLandmarks([mainFile, rankedFile('close.ts', 112, 40), rankedFile('runner.ts', 80, 140),
+  rankedFile('offscreen.ts', 90, 180), outerFile], mapArea, 1, existingCaptions, measureLandmark);
+assert.deepEqual(landmarks.map(entry => entry.file), [mainFile, outerFile], 'landmarks are ranked, separated and deduplicated');
+assert.ok(landmarks[0].badge.x < landmarks[0].x, 'a file badge can avoid the project caption');
+assert.ok(landmarks[1].badge.x < landmarks[1].x, 'the badge stays inside the viewport near its right edge');
+assert.deepEqual(placeFileLandmarks([mainFile], {...mapArea, x: 220}, 1, [], measureLandmark), [],
+  'panning out of a buffered window removes the old marker from view');
+assert.match(measureLandmark('ReallyLongGeneratedSourceFileForTheApplication.ts').label, /….*\.ts$/);
+const tiny = {id: 1, root: {x: 154, y: 71, label: 'PriceCalculator'}};
+const otherTiny = {id: 2, root: {x: 154, y: 165, label: 'Outside'}};
+const placements = placeBlockRoots([tiny, otherTiny], mapArea, 1, existingCaptions, landmarks, measureLandmark);
+assert.equal(placements.length, 1);
+assert.equal(placements[0].label, 'PriceCalculator');
+assert.ok(placements[0].badge.y >= 60, 'the root label avoids the existing project and file captions');
+
+const largeArea = {level: 1, x: 1000, y: 2000, width: 40000, height: 30000};
+const leading = keyMapBlockCamera(largeArea, 800, 600, .095);
+assert.equal(leading.scale, .095);
+assert.equal(leading.x + largeArea.x * leading.scale, 32);
+assert.equal(leading.y + largeArea.y * leading.scale, 32,
+  'an area larger than the detail viewport opens where its ranked children begin');
+const centered = keyMapBlockCamera({...largeArea, level: 2}, 800, 600, .095);
+assert.equal(centered.x + (largeArea.x + largeArea.width / 2) * centered.scale, 400,
+  'a clipped file opens around its key symbol');
 
 const scope = {projectId:'fixture',snapshotId:'revision-one',algorithm:'graphistry'};
 const metadata = {snapshotId:scope.snapshotId,groupingAlgorithm:scope.algorithm,nodeCount:120,edgeCount:14};

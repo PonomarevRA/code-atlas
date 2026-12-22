@@ -28,7 +28,8 @@ import { createCodeNavigation } from './code-navigation-controller.js';
 import { NavigationHistory, navigationInteraction } from './navigation-history.js';
 import { bindBrowserMapLink, readBrowserMapURL } from './browser-map-link.js';
 import { createWorkspaceNavigation } from './workspace-navigation.js';
-import { isSystemMode, presentViewMode } from './view-modes.js';
+import { isSnapshotView, isSystemMode, presentViewMode } from './view-modes.js';
+import { createKeyNodeMap } from './key-node-map.js';
 import { SavedViewsPanel } from './saved-views.js';
 import { DocumentationViewer } from './documentation-view.js';
 import { RelatedRepositories } from './related-repositories.js';
@@ -78,10 +79,19 @@ import { mapOverviewGraph, mapPartPath } from './progressive-map.js';
 import { createProgressiveMapView } from './progressive-map-view.js';
 import { observeSummaryViewport } from './summary-viewport.js';
 import { bindPatternMapLink, patternMapURL } from './pattern-map-link.js';
+import { colorSchemes } from './color-scheme.js';
 mountLoadingStatus(document);
 const activityLayout = mountWorkspaceLayout(document);
 const state = { projects: [], project: null, graph: { nodes: [], edges: [] }, nodes: new Map(), community: null, selected: null, focused: false, listLimit: 100, revision: 0, answerRevision: 0, job: null, submitting: false, loading: false, algorithm: 'graphistry', algorithms: [], codeProjectIds: null, comparison: null, compareRevision: 0, comparing: false, regexIds: [], regexScope: null };
 const patternMapLink = bindPatternMapLink(document);
+let activeColorMode = document.documentElement.getAttribute('data-color-mode');
+colorSchemes().subscribe(scheme => {
+  if (activeColorMode === scheme.base) return;
+  activeColorMode = scheme.base;
+  if ($('view-mode').value === 'centers') keyNodeMap.refreshPalette();
+  else if (state.project) draw(false);
+  renderCodeProjects();
+});
 state.pendingMapLoad = null;
 state.progressiveMap = null;
 state.requestedProjectId = null;
@@ -93,6 +103,7 @@ window.addEventListener('pagehide', event => {
   if (event.persisted) return;
   state.pendingMapLoad?.controller.abort();
   progressiveMap.hide();
+  keyNodeMap.hide();
   jobLoadingRevision++;
   jobLoadingRelease?.();
 });
@@ -155,9 +166,14 @@ $('source-open').addEventListener('click', () => { sourceOverride = null; showSt
 /** Открывает исходник raw-узла независимо от фильтра, сохраняя выбранный контекст карты. */
 function openSourceNode(nodeId, line, expectedSourceHash) {
   const node = state.nodes.get(nodeId);
-  if (!node || !node.file) return;
+  if (!node) return;
+  openSourceRecord(node, line, expectedSourceHash);
+}
+/** Uses a raw snapshot node, including nodes from bounded map projections. */
+function openSourceRecord(node, line, expectedSourceHash) {
+  if (!node.file && !node.source_file) return;
   const focusLine = Number.isInteger(line) && line > 0 ? line : undefined;
-  sourceOverride = { projectId: state.project.id, snapshotId: state.graph.metadata.snapshotId, nodeId, label: node.label, selectionId: state.selected, line: focusLine };
+  sourceOverride = { projectId: state.project.id, snapshotId: state.graph.metadata.snapshotId, nodeId: node.id, label: node.label, selectionId: state.selected, line: focusLine };
   if (typeof expectedSourceHash === 'string') sourceOverride.expectedSourceHash = expectedSourceHash;
   showStudy('source');
   sourceViewer.open();
@@ -388,16 +404,27 @@ function syncMethodPresentation() {
   // Inspector focus can scroll the document past the reading surface; preserve its internal position.
   if (active || reading) ensureCanvasVisible($(active ? 'method-documentation' : 'method-workbench'));
 }
-const view = new GraphView($('graph'), selectNode, id => {
+const view = new GraphView($('graph'), id => {
+  if ($('view-mode').value === 'centers') keyNodeMap.select(id);
+  else selectNode(id);
+}, id => {
   if (isSystemMode($('view-mode').value)) systemView.select(id);
   else if (state.progressiveMap) progressiveMap.openCard(id);
   else mapBlocks.select(id);
+});
+const keyNodeMap = createKeyNodeMap({
+  panel: $('key-node-map'), settingsToggle: $('key-map-full-setting'),
+  inspector: $('selection'), caption: $('visible-count'), view, request: api,
+  openSource: node => openSourceRecord(node, node.line), revealDetails: () => activitySidebar.reveal('details'),
 });
 const agentActivity = new AgentActivity({ view,
   getContext: () => ({ projectId: state.project?.id, projectName: state.project?.name, snapshotId: state.graph.metadata?.snapshotId }),
   onNavigate: id => { if (state.nodes.has(id)) selectSemanticNode(id); },
 });
-view.onViewportChange = () => agentActivity.markers.update();
+view.onViewportChange = () => {
+  agentActivity.markers.update();
+  keyNodeMap.viewportChanged();
+};
 // Reuse path navigation and history; synthetic groups and ambiguous ingress handlers stay selectable.
 const nodePathGesture = bindNodePathGesture(view.svg, {
   onNode: id => {
@@ -543,7 +570,7 @@ function updateDisplayProvider({ restorePreference = false } = {}) {
   }
   const provider = workspaceDisplayProvider($('view-mode').value, $('display-provider').value);
   $('display-provider').value = provider.id;
-  $('display-provider').disabled = false;
+  $('display-provider').disabled = $('view-mode').value === 'centers';
   for (const option of $('display-provider').options) {
     option.hidden = code && option.value !== 'flow' && option.value !== 'patterns';
     option.disabled = option.value === 'patterns' && (!state.project?.id || !state.graph.metadata?.snapshotId || state.loading);
@@ -670,11 +697,13 @@ window.addEventListener('pagehide', event => { if (!event.persisted) projectOver
  * @returns {void} Поиск/источники остаются привязаны к committed project/snapshot.
  */
 function syncProjectOverview() {
-  projectOverview.sync({project:state.project,snapshotId:state.graph.metadata?.snapshotId,lazy:Boolean(state.progressiveMap)});
+  const mode = $('view-mode').value;
+  const centers = mode === 'centers';
+  projectOverview.sync({project:state.project,snapshotId:state.graph.metadata?.snapshotId,lazy:centers || Boolean(state.progressiveMap)});
   $('project-overview-open').hidden=!state.project;
-  const projectLabel=(state.graph.codeProjects||[]).find(item=>String(item.id)===state.architecture.projectId)?.label;
+  const projectLabel=centers ? undefined : (state.graph.codeProjects||[]).find(item=>String(item.id)===state.architecture.projectId)?.label;
   const scopeLabel=projectScopeLabel({project:state.project,snapshotId:state.graph.metadata?.snapshotId,
-    mode:$('view-mode').value,file:state.architecture.file,projectLabel,nodeLabel:state.nodes.get(state.selected)?.label});
+    mode,file:centers ? undefined : state.architecture.file,projectLabel,nodeLabel:state.nodes.get(state.selected)?.label});
   $('project-scope-label').textContent=state.project?scopeLabel.split(' › ').slice(1).join(' › '):scopeLabel;
   $('project-scope-label').title=scopeLabel;
   const task=state.discoveryTask;
@@ -804,8 +833,8 @@ observeSummaryViewport(view, () => {
 async function api(path, body, {signal} = {}) {
   const options = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
   // A missing preview rebuilds its SQLite index before serving the first overview.
-  const buildsMap = path.includes('/graph?') || path.includes('/map-overview?');
-  const timeoutMs = buildsMap ? 120000 : 30000;
+  const buildsMap = path.includes('/graph?') || path.includes('/map-overview?') || path.includes('/map-centers?');
+  const timeoutMs = path.includes('/map-key-layout?') ? 600000 : buildsMap ? 120000 : 30000;
   return requestJson(`/api${path}`, {...options, signal}, {timeoutMs});
 }
 /** Обновляет доступное для скринридера состояние операции. */
@@ -821,11 +850,12 @@ function controls() {
   patternMapLink.sync(state.project,state.graph.metadata?.snapshotId,state.loading);
   syncProjectOverview();
   const systemMode = isSystemMode($('view-mode').value);
+  const centers = $('view-mode').value === 'centers';
   renderMapEmptyState($('empty'), {hasGraph:Boolean(state.progressiveMap || state.graph.nodes.length), loading:state.loading || Boolean(state.job), project:state.project, error:state.mapLoadError,
-    systemContext:systemMode && Boolean(state.graph.metadata?.snapshotId)});
+    systemContext:(systemMode || centers) && Boolean(state.graph.metadata?.snapshotId)});
   queueMicrotask(() => mapFind.refresh());
-  const hasRawSelection = !systemMode && Boolean(state.selected);
-  const hasCodeSelection = !systemMode && Boolean(state.selected || state.selectedBlock) && !state.progressiveMap;
+  const hasRawSelection = !systemMode && !centers && Boolean(state.selected);
+  const hasCodeSelection = !systemMode && !centers && Boolean(state.selected || state.selectedBlock) && !state.progressiveMap;
   $('isolate-node').hidden = !(systemMode ? systemView.selectedNodeId : hasCodeSelection);
   document.querySelector('.selected-node-actions').hidden = !hasRawSelection;
   const coverageNode = state.nodes.get(state.selected);
@@ -867,7 +897,7 @@ function controls() {
   $('rebuild').disabled = !state.project || Boolean(state.job) || state.submitting;
   $('rebuild').textContent = pendingMapUpdate(state) ? 'Открыть обновлённую карту ↗' : 'Обновить карту ↻';
   $('ask').disabled = state.loading || !state.project || !state.graph.nodes.length;
-  $('algorithm').disabled = !state.project || isSystemMode($('view-mode').value);
+  $('algorithm').disabled = !state.project || isSnapshotView($('view-mode').value);
   $('project-blocks').disabled = isSystemMode($('view-mode').value) || state.algorithm === 'natural' || !displayProvider($('display-provider').value).projectBlocks;
   $('graph').setAttribute('aria-busy', state.loading);
   $('loading-graph').hidden = !state.loading;
@@ -953,7 +983,7 @@ function commitProjectContext(project, preserveFilters) {
 
 /**
  * Публикует проект, граф и индекс вместе, прежде чем вызвать зависимые панели.
- * @param {object} request Актуальная заявка с project, algorithm, viewMode и systemOnly.
+ * @param {object} request Актуальная заявка с project, algorithm, viewMode и snapshotOnly.
  * @param {object} graph Проверенный граф с массивами nodes/edges; metadata.snapshotId отсутствует у выбранной регистрации без снимка.
  * @param {boolean} preserveFilters Сохранять ли существующие фильтры.
  * @returns {void} Заменяет committed scope и рисует принятый граф синхронно.
@@ -978,10 +1008,11 @@ function commitMapLoad(request, graph, preserveFilters) {
   model.setGraph(graph);
   commitProjectContext(request.project, preserveFilters);
   $('view-mode').value = request.viewMode;
+  updateDisplayProvider();
   state.loading = false;
   state.mapLoadError = null;
   if (state.comparison && state.comparison.snapshotId !== graph.metadata?.snapshotId) clearComparison(false);
-  if (request.project && graph.metadata?.snapshotId && !request.systemOnly) {
+  if (request.project && graph.metadata?.snapshotId && !request.snapshotOnly) {
     if (!request.progressive) {
       healthRefresh.watch({ projectId: request.project.id, snapshotId: graph.metadata?.snapshotId });
     }
@@ -996,7 +1027,7 @@ function commitMapLoad(request, graph, preserveFilters) {
   renderCodeProjects();
   const definition = state.algorithms.find(item => item.id === request.algorithm);
   $('grouping-info').textContent = definition?.description || graph.metadata?.groupingAlgorithm || request.algorithm;
-  status(!graph.metadata?.snapshotId && request.project ? 'Проект выбран. Доступного снимка пока нет; состояние показано в обзоре.' : request.systemOnly ? 'Системная карта открыта по snapshotId без загрузки полного графа кода.'
+  status(!graph.metadata?.snapshotId && request.project ? 'Проект выбран. Доступного снимка пока нет; состояние показано в обзоре.' : request.snapshotOnly ? 'Представление открыто по сохранённому снимку.'
     : request.progressive ? 'Обзор карты открыт. Выберите группу для загрузки деталей.'
       : `Карта загружена: ${graph.nodes.length.toLocaleString('ru-RU')} узлов · ${definition?.label || request.algorithm}.`);
   draw(true);
@@ -1016,7 +1047,8 @@ async function openProject(id, preserveFilters = false, options = {}) {
   let project = state.projects.find(item => item.id === id) || null;
   const request = { revision: ++mapLoadRevision, project, controller,
     algorithm: options.algorithm || state.algorithm, viewMode: options.viewMode || $('view-mode').value };
-  request.systemOnly = Boolean(project?.snapshotId && project.snapshotAvailable !== false && isSystemMode(request.viewMode));
+  request.snapshotOnly = Boolean(project?.snapshotId && (request.viewMode === 'centers'
+    || (project.snapshotAvailable !== false && isSystemMode(request.viewMode))));
   const abort = () => controller.abort();
   options.signal?.addEventListener('abort', abort, {once:true});
   if (options.signal?.aborted) abort();
@@ -1033,7 +1065,7 @@ async function openProject(id, preserveFilters = false, options = {}) {
   // A new project's first snapshot may still be building; remember intent without changing raw scope.
   if (current()) state.requestedProjectId = project?.id || null;
   try {
-    if (request.systemOnly) {
+    if (request.snapshotOnly) {
       // A cached catalog hint can outlive an externally removed snapshot. Probe current metadata on user open.
       const catalog = await api('/projects', undefined, {signal:controller.signal});
       if (!current()) return false;
@@ -1041,7 +1073,8 @@ async function openProject(id, preserveFilters = false, options = {}) {
       if (!latest) throw new Error('Запись карты больше недоступна. Обновите список проектов.');
       project = latest;
       request.project = project;
-      request.systemOnly = Boolean(project?.snapshotId && project.snapshotAvailable !== false);
+      request.snapshotOnly = Boolean(project?.snapshotId
+        && (request.viewMode === 'centers' || project.snapshotAvailable !== false));
       state.requestedProjectId = project?.id || null;
     }
     let graph = {nodes: [], edges: [], metadata: {}};
@@ -1055,10 +1088,10 @@ async function openProject(id, preserveFilters = false, options = {}) {
       navigationHistory?.commit();
       return true;
     }
-    if (request.systemOnly) graph = {nodes: [], edges: [], metadata: {snapshotId: project.snapshotId}, codeProjects: []};
+    if (request.snapshotOnly) graph = {nodes: [], edges: [], metadata: {snapshotId: project.snapshotId}, codeProjects: []};
     else if (project) {
       const scope = {projectId:project.id, snapshotId:project.snapshotId, algorithm:request.algorithm};
-      if (request.algorithm === 'graphistry' && !options.full && project.snapshotAvailable !== false && !isSystemMode(request.viewMode)) {
+      if (request.algorithm === 'graphistry' && !options.full && project.snapshotAvailable !== false && !isSnapshotView(request.viewMode)) {
         try {
           graph = mapOverviewGraph(await api(mapPartPath(scope, 'map-overview'), undefined, {signal:controller.signal}), scope);
           request.progressive = true;
@@ -1282,7 +1315,8 @@ function draw(fit = false) {
   queueMicrotask(() => navigationHistory?.commit());
   factsPopup.sync(state.project?.id, state.graph.metadata?.snapshotId);
   implementationList.sync(state.project?.id, state.graph.metadata?.snapshotId);
-  semanticSearch.sync({ defer: Boolean(state.progressiveMap) && $('discovery-mode').value !== 'meaning' });
+  semanticSearch.sync({ defer: (Boolean(state.progressiveMap) || $('view-mode').value === 'centers')
+    && $('discovery-mode').value !== 'meaning' });
   if (!state.pathOnGraph) {
     pathToolbar.hide();
     pathWalkthrough.clear();
@@ -1292,12 +1326,13 @@ function draw(fit = false) {
   $('focus').textContent = state.focused ? 'Показаны связи узла' : 'Связи узла';
   const architecture = $('view-mode').value === 'architecture';
   const system = isSystemMode($('view-mode').value);
+  const centers = $('view-mode').value === 'centers';
   $('system-options').hidden = !system;
   const progressive = system ? null : state.progressiveMap;
   const hasGraph = Boolean(progressive || state.graph.nodes?.length);
-  $('semantic-legend-panel').hidden = !hasGraph || system;
+  $('semantic-legend-panel').hidden = !hasGraph || system || centers;
   renderMapEmptyState($('empty'), {hasGraph, loading:state.loading, project:state.project, error:state.mapLoadError,
-    systemContext:system && Boolean(state.graph.metadata?.snapshotId)});
+    systemContext:(system || centers) && Boolean(state.graph.metadata?.snapshotId)});
   document.querySelector('.graph-options').hidden = !hasGraph;
   document.querySelector('.view-navigation').hidden = !hasGraph;
   $('architecture-navigation').hidden = !architecture || !hasGraph || Boolean(progressive);
@@ -1313,6 +1348,23 @@ function draw(fit = false) {
     document.querySelector('.view-navigation').hidden = true;
   }
   updateDiscovery();
+  if (centers) {
+    progressiveMap.hide();
+    systemView.suspend();
+    document.querySelector('.graph-options').hidden = true;
+    document.querySelector('.view-navigation').hidden = !state.graph.metadata?.snapshotId;
+    $('back-overview').hidden = true;
+    $('node-count').textContent = (state.project?.nodeCount || 0).toLocaleString('ru-RU');
+    $('results-count').textContent = '';
+    $('results').replaceChildren();
+    $('more').hidden = true;
+    $('view-title').textContent = 'Ключевые узлы';
+    $('view-instruction').textContent = 'Выберите блок или узел на карте';
+    $('reset').textContent = 'Весь репозиторий';
+    keyNodeMap.show(state.project?.id, state.graph.metadata?.snapshotId, fit);
+    return;
+  }
+  keyNodeMap.hide();
   if (system) { progressiveMap.hide(); systemView.render(fit); updateIsolationToolbar(); return; }
   systemView.suspend();
   if (state.pathOnGraph) {
@@ -1443,6 +1495,10 @@ $('view-mode').addEventListener('change', () => {
   pathViewer.close();
   state.focused = false;
   if (isSystemMode($('view-mode').value)) { documentationViewer.select(null); relatedRepositories.refresh(); state.selected = null; state.answerRevision++; $('answer').replaceChildren(); $('selection').replaceChildren(el('h2', 'Системная архитектура'), el('p', 'Выберите проект, систему или стрелку для фактов конфигурации.', 'muted')); }
+  else if ($('view-mode').value === 'centers') {
+    state.selected = state.isolatedRoot = state.isolatedBlock = null;
+    documentationViewer.select(null);
+  }
   else if (state.project && !state.progressiveMap && !(state.graph.nodes || []).length) {
     openProject(state.project.id, true);
     return;
@@ -1949,6 +2005,7 @@ $('empty-focus-path').addEventListener('click', () => {
   $('project-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 });
 $('reset').addEventListener('click', () => {
+  if ($('view-mode').value === 'centers') { keyNodeMap.reset(); return; }
   if (state.progressiveMap && !state.pathOnGraph && !isSystemMode($('view-mode').value)) { progressiveMap.showOverview(); return; }
   if (state.isolatedRoot || state.isolatedBlock) { clearIsolation(); return; }
   if (state.pathOnGraph) { state.pathOnGraph = null; pathViewer.close(); draw(true); return; }

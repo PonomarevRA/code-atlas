@@ -305,7 +305,7 @@
 
 :root[data-color-scheme] svg .flow-card-header:not([data-mod-fill]) { fill:var(--atlas-cardHeader, #e8f2eb); }
 :root[data-color-scheme] svg [data-code-role="control"] .flow-card-header:not([data-mod-fill]) { fill:var(--atlas-control, #e8f2eb); }
-:root[data-color-scheme] svg .flow-card-body:not([data-mod-stroke]) { stroke:var(--atlas-cardBorder, #5f7d70); }
+:root[data-color-scheme] svg .flow-card-body:not([data-mod-stroke]):not([stroke^="hsl("]) { stroke:var(--atlas-cardBorder, #5f7d70); }
 :root[data-color-scheme] svg :is(.selected,.path-selected) > .flow-card-body:not([data-mod-stroke]) { stroke:var(--atlas-selection); }
 :root[data-color-scheme] svg :is(.path-edge,.flow-edge,.edge-line,.graph-edge) { stroke:var(--atlas-edge); }
 :root[data-color-scheme] #saved-graph > rect { fill:var(--atlas-surfaceAlt); }

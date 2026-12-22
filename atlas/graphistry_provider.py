@@ -11,6 +11,11 @@ import networkx as nx
 from .runtime_paths import worker_executable, worker_creation_flags
 
 
+_BASE_TIMEOUT_SECONDS = 120
+_MAX_TIMEOUT_SECONDS = 900
+_RECORDS_PER_EXTRA_MINUTE = 1_000_000
+
+
 class GraphistryError(RuntimeError):
     """PyGraphistry недоступен, превысил лимит или вернул неверное разбиение."""
 
@@ -66,7 +71,7 @@ def _validate_partition(value: object, expected: set[str]) -> list[set[str]]:
 
 
 def partitions(graph: nx.Graph) -> list[set[str]]:
-    """Выполняет PyGraphistry CPU-группировку с запретом сети и лимитом 120 секунд."""
+    """Выполняет PyGraphistry CPU-группировку с запретом сети и ограничением времени."""
     payload = _topology(graph)
     response = _run_worker(payload)
     return _validate_partition(response, set(payload["nodes"]))
@@ -82,18 +87,27 @@ def partitions_many(graphs: list[nx.Graph]) -> list[list[set[str]]]:
             for value, topology in zip(response, topologies)]
 
 
+def _worker_timeout(payload: dict) -> int:
+    """Allow more time for large topologies while retaining a bounded worker deadline."""
+    graphs = payload['graphs'] if 'graphs' in payload else (payload,)
+    records = sum(len(graph['nodes']) + len(graph['edges']) for graph in graphs)
+    extra_minutes = records // _RECORDS_PER_EXTRA_MINUTE
+    return min(_MAX_TIMEOUT_SECONDS, _BASE_TIMEOUT_SECONDS + 60 * extra_minutes)
+
+
 def _run_worker(payload: dict) -> object:
     """Передаёт топологии локальному процессу с запретом сети и общим тайм-аутом."""
     command = [worker_executable(), "-m", "atlas.offline_runner", "atlas.graphistry_worker"]
+    timeout = _worker_timeout(payload)
     try:
         result = subprocess.run(
             command, input=json.dumps(payload, ensure_ascii=False),
-            capture_output=True, text=True, timeout=120, check=False,
+            capture_output=True, text=True, timeout=timeout, check=False,
             cwd=Path(__file__).resolve().parent.parent, env=_worker_environment(),
             creationflags=worker_creation_flags(),
         )
     except subprocess.TimeoutExpired as exc:
-        raise GraphistryError("Группировка Graphistry превысила лимит 120 секунд.") from exc
+        raise GraphistryError(f"Группировка Graphistry превысила лимит {timeout} секунд.") from exc
     except OSError as exc:
         raise GraphistryError(f"Не удалось запустить Graphistry: {exc}") from exc
     if result.returncode:

@@ -9,14 +9,17 @@ import re
 import stat
 import time
 
-from .map_storage import PREVIEW_INDEX, checked_path, identifier
+from .map_storage import KEY_MAP_INDEX, PREVIEW_INDEX, checked_path, identifier
 
 MAX_ENTRIES = 200000
 MAX_SCAN_SECONDS = 10
 SNAPSHOT = re.compile(r'[a-f0-9]{32}')
 OBJECT = re.compile(r'[a-f0-9]{64}\.json\.gz')
 SEARCH_STAGING = re.compile(r'\.atlas-search\.idx\.[a-f0-9]{32}\.tmp')
-CODE_FILES = {PREVIEW_INDEX, 'atlas-search.idx', 'atlas-graph.json', 'mcp-graph.json', 'semantic-overlay.json', 'semantic-status.json', 'code-health-overlay.json', 'code-health-refresh.json'}
+KEY_MAP_STAGING = re.compile(rf'\.{re.escape(KEY_MAP_INDEX)}\.[a-f0-9]{{32}}\.tmp(?:-journal)?')
+CODE_FILES = {PREVIEW_INDEX, KEY_MAP_INDEX, 'atlas-search.idx', 'atlas-graph.json', 'mcp-graph.json',
+              'semantic-overlay.json', 'semantic-status.json', 'code-health-overlay.json',
+              'code-health-refresh.json'}
 GROUPED = re.compile(r'atlas-grouped-(?:providers-v[0-9]+-[a-z0-9_.-]+|louvain-v[0-9]+)\.json')
 SEMANTIC = re.compile(r'mcp-semantic-[a-f0-9]{16,64}\.json')
 VENDOR_FILES = {'graph.json', 'manifest.json', 'atlas-chunks.json', '.graphify_root', '.cloud-cta-shown', '.graphify_analysis.json'}
@@ -155,7 +158,7 @@ def _leaf_allowed(relative, kind, category):
         return len(parts) == 2 and parts[0] == 'sources' and bool(re.fullmatch(r'[0-9]+\.(csv|json|feature)', name))
     if len(parts) == 1:
         return (name in CODE_FILES or bool(GROUPED.fullmatch(name)) or bool(SEMANTIC.fullmatch(name))
-                or bool(SEARCH_STAGING.fullmatch(name)))
+                or bool(SEARCH_STAGING.fullmatch(name)) or bool(KEY_MAP_STAGING.fullmatch(name)))
     if len(parts) == 2 and parts[0] == 'code-tree' and name in {
             'graph.ctg', 'facts.cti', 'symbols.cts', 'bindings.ctb', 'atlas.cth'}:
         return True

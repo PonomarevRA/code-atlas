@@ -14,7 +14,7 @@ import { displayProvider } from './display-providers.js';
 import { edgeHighlighter } from './highlight.js';
 import { projectColor } from './colors.js';
 import { ingressLabel, ingressKindLabel } from './ingress.js';
-import { routeEdge, localRoutingRegions } from './edge-routing.js';
+import { edgeAnchors, routeEdge, localRoutingRegions } from './edge-routing.js';
 import { connectionCurve } from './edge-curves.js';
 import { curveCrossesCards, inlineFlowEdgeRouter } from './inline-flow-edges.js';
 import {architecturePortOffsets, spreadTopologyAnchor} from './architecture-port-spread.js';
@@ -71,7 +71,8 @@ export class GraphView {
     svg.addEventListener('wheel', event => {
       event.preventDefault();
       this.cancelCameraDrag();
-      this.zoom(event.deltaY < 0 ? 1.15 : 1 / 1.15);
+      const rect = this.virtualMapBounds && svg.getBoundingClientRect();
+      this.zoom(event.deltaY < 0 ? 1.15 : 1 / 1.15, rect ? [event.clientX - rect.left, event.clientY - rect.top] : null);
     }, { passive: false });
     svg.addEventListener('pointerdown', event => {
       if (event.button !== 0 || this.drag) return;
@@ -216,7 +217,7 @@ export class GraphView {
         const width = point.labelWidth || Math.max(160, point.r * 2);
         const bottom = point.labelBottom || point.r + 80;
         group.setAttribute('data-code-role', semantic.id);
-        group.append(element('rect', { x: -width / 2, y: -point.r, width, height: point.r + bottom, rx: 12, class: 'code-landscape-card', fill: semantic.fill, stroke: semantic.color, 'stroke-width': 1.4 }));
+        group.append(element('rect', { x: -width / 2, y: -point.r, width, height: point.r + bottom, rx: 12, class: 'code-landscape-card', fill: semantic.fill, stroke: point.color, 'stroke-width': 1.4 }));
         group.append(element('rect', { x: -width / 2 + 1, y: -point.r + 1, width: 5, height: point.r + bottom - 2, rx: 2, class: 'code-role-stripe', fill: semantic.color }));
       } else group.append(element('circle', { r: point.r, fill: point.color, 'fill-opacity': .13, stroke: point.color, 'stroke-width': 2 }));
       if (community.changedNodeCount) {
@@ -250,12 +251,13 @@ export class GraphView {
     }
     if (selectedCommunity) highlight(String(selectedCommunity));
   }
-  /** Рисует детали по локальной раскладке реальных связей; подписи выделяются по выбранному узлу. */
-  render(nodes, edges, selected, communities = [], projects = null, projectGraph = null) {
-    const baseline = () => this.displayProvider === 'flow'
+  /** Рисует детали по локальной раскладке или по готовым позициям центров связей. */
+  render(nodes, edges, selected, communities = [], projects = null, projectGraph = null, positions = null) {
+    const baseline = () => positions || (this.displayProvider === 'flow'
       ? nodeCardLayout(nodes, edges, { natural: this.groupingProvider === 'natural', reading: this.codeReading, viewportWidth: this.svg.clientWidth }).positions
-      : this.groupGeometry(nodeGeometry(nodes, communities, edges, projects, projectGraph, this.colorProjects || projects || []), edges);
-    if (this.prepareInline?.(nodes, false, baseline)) return;
+      : this.groupGeometry(nodeGeometry(nodes, communities, edges, projects, projectGraph, this.colorProjects || projects || []), edges));
+    if (!positions && this.prepareInline?.(nodes, false, baseline)) return;
+    if (positions) this.inlineSceneActive = false;
     this.pathSceneActive = false;
     this.mapTooltip?.hide(true);
     this.clearExpansion(true);
@@ -264,7 +266,7 @@ export class GraphView {
     this.nodeElements.clear();
     this.communityElements.clear();
     this.selectedId = selected;
-    this.installGeometry(this.groupGeometry(nodeGeometry(nodes, communities, edges, projects, projectGraph, this.colorProjects || projects || []), edges));
+    this.installGeometry(baseline());
     const nodeElements = new Map();
     const lines = [];
     for (const edge of edges) {
@@ -290,6 +292,8 @@ export class GraphView {
     for (const node of nodes) {
       const point = this.positions.get(node.id);
       const group = element('g', { transform: `translate(${point.x},${point.y})`, class: `graph-node topology-card${node.id === selected ? ' selected' : ''}`, tabindex: 0, role: 'button', 'aria-label': `${node.label}, ${node.kind || 'узел'}${node.changedFile ? ', узел изменённого файла' : ''}`, 'aria-pressed': node.id === selected });
+      const center = positions && node.centerId === node.id;
+      if (center) group.classList.add('key-node-center');
       const left = -point.width / 2, top = -point.height / 2;
       // Внешняя полоса сохраняет цвет проекта; внутренняя поверхность даёт спокойный фон тексту.
       group.append(element('rect', { x: left, y: top, width: point.width, height: point.height, rx: 10, fill: point.color, stroke: node.id === selected ? '#17382c' : point.color, 'stroke-width': node.id === selected ? 2.5 : 1.2, class: 'topology-card-shell' }));
@@ -307,7 +311,7 @@ export class GraphView {
       for (let index = 0; index < lines.length; index++) group.append(element('text', { x: left + (node.complexity ? 44 : 15), y: top + 50 + index * 17, class: 'topology-card-title' }, lines[index]));
       appendComplexityBadge(group, node.complexity, left + 24, top + 45, node.health);
       const filename = String(node.file || '').split(/[\\/]/).pop() || node.kind || 'символ';
-      const location = `${filename}${node.line ? `:${node.line}` : ''}`;
+      const location = center ? `Соседей в области · ${node.degree}` : `${filename}${node.line ? `:${node.line}` : ''}`;
       group.append(element('text', { x: left + 15, y: top + 96, class: 'topology-card-location' }, location.length > 33 ? `${location.slice(0, 31)}…` : location));
       group.append(element('title', {}, `${label}\n${node.file || ''}`));
       group.addEventListener('click', () => this.onSelect(node.id));
@@ -315,7 +319,7 @@ export class GraphView {
       group.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.onSelect(node.id); } });
       decorateModCard(this, group, node, {left,top,width:point.width,height:point.height});
       this.viewport.append(group);
-      this.decorateNodeActions?.(group, node.id, { right: point.width / 2, top: -point.height / 2 });
+      if (!positions) this.decorateNodeActions?.(group, node.id, { right: point.width / 2, top: -point.height / 2 });
       nodeElements.set(node.id, group);
       this.nodeElements.set(node.id, { group, radius: 16, card: { width: point.width, height: point.height } });
     }
@@ -659,6 +663,24 @@ ${entry.label}`));
     }
     this.viewportWindow?.refreshBounds();
   }
+  /** Draw aggregate directions between the visible project boundaries, independently of group edges. */
+  renderProjectLinks(links) {
+    const visible = links.filter(link => this.containerById.has(link.source) && this.containerById.has(link.target));
+    visible.sort((a, b) => b.weight - a.weight);
+    for (const link of visible.slice(0, 1500)) {
+      const source = this.containerById.get(link.source);
+      const target = this.containerById.get(link.target);
+      const [, from, , to] = edgeAnchors({ x: source.cx, y: source.cy }, { x: target.cx, y: target.cy },
+        { sourceContainer: source, targetContainer: target });
+      const color = projectColor(source.label, { unassigned: source.id === '__unassigned__' }).stroke;
+      const line = element('path', { class: 'project-overview-edge', fill: 'none', stroke: color,
+        'stroke-width': Math.min(4, 1 + Math.log1p(link.weight) / 2), 'vector-effect': 'non-scaling-stroke',
+        'marker-end': this.sourceMarker(color, -2), 'data-project-source': source.id, 'data-project-target': target.id,
+        d: connectionCurve(from, to, { axis: 'direct' }) });
+      line.append(element('title', {}, `${source.label} → ${target.label}\nВес направленных связей: ${link.weight}`));
+      this.viewport.append(line);
+    }
+  }
   /** Notify local UI once after a synchronous scene render; camera/virtualizer changes do not reindex Find. */
   scheduleSceneChange() {
     if (!this.onSceneChange || this.sceneNotificationPending) return;
@@ -670,7 +692,7 @@ ${entry.label}`));
   }
   /**
    * Устанавливает временную геометрию и рисует проектные контейнеры под рёбрами.
-   * @param {Map|object} geometry Карта позиций либо {positions,containers,compartments} текущего renderer.
+   * @param {Map|object} geometry Карта позиций либо геометрия с контейнерами, секциями и связями проектов.
    * @returns {void} Необязательный scoped overviewGeometryHook применяется до чтения размеров/рисования;
    * координаты сохраняют identity временной Map для FlowRenderer. Ошибка hook передаётся вызывающему коду.
    */
@@ -691,6 +713,7 @@ ${entry.label}`));
     this.containerById = new Map(this.containers.map(box => [String(box.id), box]));
     this.routingBounds = this.geometryBounds();
     this.routingRegions = localRoutingRegions(this.positions.values(), this.containers);
+    if (geometry.projectLinks?.length) this.renderProjectLinks(geometry.projectLinks);
     for (const box of this.containers) {
       const palette = projectColor(box.label, { unassigned: box.id === '__unassigned__' });
       const block = element('g', { class: `project-block${box.shape === 'rect' ? ' topology-project-block' : ''}`, 'data-project-id': box.id, role: 'group', 'aria-label': box.label });
@@ -759,19 +782,22 @@ ${entry.label}`));
     this.viewportWindow?.update();
     this.onViewportChange?.();
   }
-  /** Меняет масштаб относительно центра окна в диапазоне 0.02–5. */
-  zoom(factor) {
-    const width = this.svg.clientWidth;
-    const height = this.svg.clientHeight;
-    const scale = Math.max(.02, Math.min(5, this.camera.scale * factor));
+  /** Меняет масштаб относительно выбранной точки или центра окна. */
+  zoom(factor, anchor = null) {
+    const [x, y] = anchor || [this.svg.clientWidth / 2, this.svg.clientHeight / 2];
+    const scale = Math.max(this.virtualMapBounds ? .000001 : .02, Math.min(5, this.camera.scale * factor));
     const ratio = scale / this.camera.scale;
-    this.camera.x = width / 2 - (width / 2 - this.camera.x) * ratio;
-    this.camera.y = height / 2 - (height / 2 - this.camera.y) * ratio;
+    this.camera.x = x - (x - this.camera.x) * ratio;
+    this.camera.y = y - (y - this.camera.y) * ratio;
     this.camera.scale = scale;
     this.transform();
   }
   /** Общие границы для камеры и контролей кривых: переключение пучков не требует нового fit. */
   geometryBounds() {
+    if (this.virtualMapBounds) {
+      const { x, y, width, height } = this.virtualMapBounds;
+      return { minX: x, minY: y, maxX: x + width, maxY: y + height };
+    }
     if (this.expansion?.bounds) return this.expansion.bounds;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const point of this.positions.values()) {
@@ -824,10 +850,11 @@ ${entry.label}`));
   }
   /** Вмещает текущий набор с запасом для подписей; явная команда сохраняет общий обзор. */
   fit({ minimumScale = .02, alignTop = false, alignLeft = false } = {}) {
-    if (!this.positions?.size) return;
+    if (!this.positions?.size && !this.virtualMapBounds) return;
     const { minX, minY, maxX, maxY } = this.geometryBounds();
     const width = this.svg.clientWidth, height = this.svg.clientHeight;
-    const scale = Math.max(minimumScale, Math.min(1.6, (width - 70) / (maxX - minX), (height - 130) / (maxY - minY)));
+    const scale = Math.max(this.virtualMapBounds ? .000001 : minimumScale,
+      Math.min(1.6, (width - 70) / (maxX - minX), (height - 130) / (maxY - minY)));
     this.camera = { x: alignLeft ? 24 - minX * scale : width / 2 - (minX + maxX) / 2 * scale,
       y: alignTop ? 24 - minY * scale : (height - 50) / 2 - (minY + maxY) / 2 * scale, scale };
     this.transform();

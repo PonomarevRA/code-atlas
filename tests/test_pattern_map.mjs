@@ -11,10 +11,28 @@ import {create as createAnchors} from '../web/pattern-map/anchors.js';
 import {analyze} from '../web/pattern-map/groups.js';
 import {envelopes} from '../web/pattern-map/simulation.js';
 import {bindPatternNavigation} from '../web/pattern-map/navigation.js';
+import {calculatePattern, PATTERN_OPTIONS} from '../web/key-map-pattern-worker.js';
 
 const scope={projectId:'repo',snapshotId:'rev',sceneToken:'a'.repeat(64)};
 const scene={...scope,groups:[{id:'A',label:'A'},{id:'B',label:'B'}],files:Array.from({length:20},(_,i)=>({id:'f'+i,g:i%2,nodes:30})),edges:[[0,1,2],[2,3,1]],links:[[0,1,3]]};
 const wait=()=>new Promise(resolve=>setTimeout(resolve,8));
+
+test('the full map runs real Turing transport and grouping through step 1200 in 200-step anchors', () => {
+  const exact = new PatternTimeline(scene, PATTERN_OPTIONS);
+  const steps = [];
+  let first;
+  calculatePattern(scene, frame => {
+    if (!first) first = Array.from(frame.x);
+    steps.push(frame.step);
+    exact.seek(frame.step, 'exact');
+    finish(exact);
+    assert.deepEqual(frame.x, exact.view.x);
+    assert.deepEqual(frame.y, exact.view.y);
+    assert.deepEqual(frame.groups, exact.groups().result.small.groups);
+  });
+  assert.deepEqual(steps, [0, 200, 400, 600, 800, 1000, 1200]);
+  assert.notDeepEqual(first, Array.from(exact.view.x));
+});
 /** Match the server's compact page contract without pretending to return all symbols in a file. */
 function response(ids,offset=0,identity=scope){return {...identity,files:ids.map(id=>({id,file:id+'.cs',label:id+'.cs',offset,total:30,nextOffset:offset+12<30?offset+12:null,nodes:[{id:id+':'+offset,file:id+'.cs',kind:'method'}]}))};}
 /** Finish bounded foreground jobs without relying on wall-clock scheduling. */

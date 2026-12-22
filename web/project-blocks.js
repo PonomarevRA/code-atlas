@@ -127,5 +127,5 @@ export function projectContainerGeometry(points, edges, projects = [], projectGr
       contentWidth: box.contentWidth, contentHeight: box.contentHeight,
       ...totals, statsScope: sourceGraph.scope || 'между показанными узлами' });
   }
-  return { positions, containers: result };
+  return { positions, containers: result, projectLinks: projectLinks.links };
 }

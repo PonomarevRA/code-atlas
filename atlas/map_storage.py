@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 PREVIEW_INDEX = 'atlas-map-preview-v4.sqlite'
+KEY_MAP_INDEX = 'atlas-key-map-v1.sqlite'
 
 
 def identifier(value: str, *, snapshot: bool = False) -> str:

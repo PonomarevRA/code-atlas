@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import {normalizeColorName,nameHash,projectColor,nodeColor,groupColor} from '../web/colors.js';
 import {nodeGeometry,communityGeometry} from '../web/layout.js';
+import {palette as patternPalette} from '../web/pattern-map/palette.js';
+import {layoutKeyNodes} from '../web/key-node-map.js';
 assert.equal(normalizeColorName('  CAFÉ  '),'café');
 assert.equal(nameHash('Cafe\u0301'),nameHash('Café'));
 assert.deepEqual(projectColor('ТЕСТ'),projectColor('тест'));
@@ -22,6 +24,11 @@ assert.ok(Math.min((hue-base+360)%360,(base-hue+360)%360)<=18);
 assert.ok(saturation>=48&&saturation<=65);assert.ok(lightness>=36&&lightness<=47);
 assert.deepEqual(projectColor('arbitrary',{unassigned:true}),projectColor('another',{unassigned:true}));
 assert.ok(hsl(nodeColor({label:'Unknown'},projects))[1]<=12);
+assert.equal(nodeColor({...node,colorProject:projects[0].label}), color);
+assert.equal(nodeColor({...node,kind:'file'},projects), projectColor(projects[0].label).stroke);
+assert.deepEqual(patternPalette(projects),projects.map(project=>projectColor(project.label).rgb));
+assert.deepEqual(patternPalette([projects[0]])[0], patternPalette([...projects].reverse())[1]);
+assert.equal(layoutKeyNodes({centerIds:[node.id],nodes:[node],projects},1).get(node.id).color,color);
 /** Возвращает относительную яркость sRGB из HSL без браузерной зависимости. */
 function luminance(text){
   const[h,s0,l0]=hsl(text),s=s0/100,l=l0/100,a=s*Math.min(l,1-l);
@@ -29,8 +36,13 @@ function luminance(text){
   return .2126*channel(0)+.7152*channel(8)+.0722*channel(4);
 }
 for(let index=0;index<360;index++){
-  const palette=projectColor(`Project ${index}`);
-  assert.ok((luminance(palette.fill)+.05)/(luminance(palette.text)+.05)>=4.5);
+  const light=projectColor(`Project ${index}`,{mode:'light'});
+  const dark=projectColor(`Project ${index}`,{mode:'dark'});
+  assert.equal(light.hue,dark.hue);
+  assert.ok((luminance(light.fill)+.05)/(luminance(light.text)+.05)>=4.5);
+  assert.ok((luminance(dark.text)+.05)/(luminance(dark.fill)+.05)>=4.5);
+  assert.ok((.91+.05)/(luminance(light.stroke)+.05)>=3.48);
+  assert.ok((luminance(dark.stroke)+.05)/(.024+.05)>=3.48);
 }
 const nodes=[node,{id:'b',label:'Read',community:'x',codeProjectId:'p2'}],edges=[{source:node.id,target:'b'}];
 const before=JSON.stringify({nodes,edges,projects});

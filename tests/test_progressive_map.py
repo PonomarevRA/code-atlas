@@ -78,6 +78,192 @@ def test_overview_and_details_without_hydration(project, monkeypatch):
     assert project_page['nextOffset'] is None
 
 
+def test_key_nodes_use_local_distinct_neighbors_and_separate_centers(project, monkeypatch):
+    """Local ranking ignores containment, duplicate edges and the similarly named sibling folder."""
+    client, store, snapshot, graph = project
+    subjects = [
+        ('table', 'table', 'app/tables.sql', 'p'), ('peer', 'method', 'app/repo.cs', 'p'),
+        ('shared', 'query', 'app/tables.sql', 'p'), ('read', 'query', 'app/repo.cs', 'p'),
+        ('write', 'query', 'app/repo.cs', 'p'), ('second', 'method', 'app/services/read.cs', 'p'),
+        ('leaf', 'query', 'app/services/read.cs', 'p'), ('sibling', 'symbol', 'app2/main.cs', 'p'),
+        ('cross', 'symbol', 'app/other.cs', 'q'), ('asset-file', 'file', 'app/services/read.cs', 'p'),
+    ]
+    graph['nodes'] = [
+        {'id': node, 'label': node, 'kind': kind, 'file': file, 'codeProjectId': owner, 'community': 'g'}
+        for node, kind, file, owner in subjects
+    ]
+    graph['edges'] = [
+        {'source': source, 'target': target, 'relation': relation} for source, target, relation in (
+            ('table', 'shared', 'reads'), ('shared', 'table', 'writes'), ('table', 'shared', 'uses'),
+            ('table', 'read', 'reads'), ('write', 'table', 'writes'), ('peer', 'shared', 'calls'),
+            ('peer', 'read', 'uses'), ('second', 'leaf', 'calls'), ('table', 'sibling', 'reads'),
+            ('table', 'cross', 'reads'), ('table', 'second', 'defines'), ('table', 'table', 'reads'),
+        )
+    ]
+    snapshot.write_text(json.dumps(graph), encoding='utf-8')
+    write_progressive_map(store.data_dir, snapshot, graph)
+
+    def fail_read(*_args, **_kwargs):
+        pytest.fail('Key node projection attempted to hydrate the graph')
+
+    monkeypatch.setattr('atlas.progressive_map.read_snapshot', fail_read)
+    route = '/api/projects/example/map-centers'
+    scope = {'snapshotId': 'rev1', 'projectScope': 'p', 'folder': 'app'}
+    response = client.get(route, params=scope)
+    assert response.status_code == 200
+    result = response.json()
+    assert result['centerIds'] == ['table', 'second', 'peer']
+    assert result['folders'] == ['app/services']
+    degrees = {node['id']: node['degree'] for node in result['nodes'] if 'degree' in node}
+    assert degrees == {'table': 3, 'second': 1, 'peer': 2}
+    assert {'sibling', 'cross'}.isdisjoint(node['id'] for node in result['nodes'])
+    assert {'source': 'write', 'target': 'table', 'relation': 'writes'} in result['edges']
+    assert all(edge['relation'] != 'defines' and edge['source'] != edge['target'] for edge in result['edges'])
+    assert client.get(route, params={**scope, 'dataOnly': True}).json()['centerIds'] == ['table']
+    assert client.get(route, params={**scope, 'folder': 'app/services'}).json()['centerIds'] == ['second']
+    assert client.get(route, params={**scope, 'snapshotId': 'rev0'}).status_code == 409
+    assert client.get(route, params={**scope, 'folder': '../app'}).status_code == 400
+
+
+def test_complete_key_map_serves_hierarchy_and_visible_symbols_without_hydration(project, monkeypatch):
+    """Cover every saved node while keeping window responses and neighbor queries independent."""
+    from atlas.map_storage import KEY_MAP_INDEX
+
+    client, store, snapshot, graph = project
+    graph['nodes'][0].update(file='src/one.py', kind='method', line=2)
+    graph['nodes'][1].update(file='src/two.py', kind='method', line=7)
+    graph['nodes'][2].update(file='src/one.py', kind='method', line=8)
+    graph['nodes'].append({'id': 'd', 'label': 'No path', 'kind': 'external'})
+    graph['nodes'].append({'id': 'e', 'label': 'Unlinked', 'file': 'src/unlinked.py'})
+    snapshot.write_text(json.dumps(graph), encoding='utf-8')
+    write_progressive_map(store.data_dir, snapshot, graph)
+
+    def fail_read(*_args, **_kwargs):
+        """Reject fallback to the canonical graph once a valid preview exists."""
+        pytest.fail('The full Key Nodes view hydrated the graph')
+
+    monkeypatch.setattr('atlas.progressive_map.read_snapshot', fail_read)
+    base = '/api/projects/example/map-key-'
+    scope = {'snapshotId': 'rev1'}
+    layout = client.get(base + 'layout', params=scope)
+    assert layout.status_code == 200, layout.text
+    assert layout.json()['nodeCount'] == 5
+    sidecar = snapshot.parent / KEY_MAP_INDEX
+    created = sidecar.stat().st_mtime_ns
+    pattern = client.get(base + 'pattern', params=scope).json()
+    assert pattern['snapshotId'] == 'rev1'
+    assert {item['block']['file'] for item in pattern['files']} == {
+        'src/one.py', 'src/two.py', 'src/unlinked.py', '',
+    }
+    assert pattern['edges'] and not pattern['truncated']
+    assert all(0 <= a < len(pattern['files']) and 0 <= b < len(pattern['files']) and weight > 0
+               for a, b, weight in pattern['edges'])
+    box = layout.json()['bounds']
+    window = {**scope, 'x': box['x'], 'y': box['y'], 'right': box['width'], 'bottom': box['height']}
+    project_page = client.get(base + 'window', params={**window, 'level': 'projects'}).json()
+    landmarks = project_page['fileLandmarks']
+    first = landmarks[0]
+    anchor = next(item['block'] for item in pattern['files'] if item['block']['id'] == first['id'])
+    assert (anchor['x'], anchor['y'], anchor['width'], anchor['height']) == (
+        first['x'], first['y'], first['width'], first['height'],
+    )
+    assert first['file'] == 'src/one.py' and first['degree'] == 2
+    assert {file['file'] for file in landmarks} == {'src/one.py', 'src/two.py'}
+    assert all(file['level'] == 2 for file in landmarks)
+    for level in ('projects', 'areas', 'files'):
+        page = project_page if level == 'projects' else client.get(base + 'window', params={**window, 'level': level}).json()
+        assert sum(block['total'] for block in page['blocks']) == 5
+        assert page['blockLinks']
+        assert all(link['weight'] >= 1 for link in page['blockLinks'])
+        assert page['fileLandmarks'] == ([] if level == 'files' else landmarks)
+        for block in page['blocks']:
+            root = block['root']
+            assert block['x'] <= root['x'] <= block['x'] + block['width']
+            assert block['y'] <= root['y'] <= block['y'] + block['height']
+        if level == 'files':
+            file_blocks = page['blocks']
+        else:
+            assert 0 < len(page['overviewPoints']) <= 28 * 18
+
+    cx, cy = first['x'] + first['width'] / 2, first['y'] + first['height'] / 2
+    marker_window = {**window, 'level': 'areas', 'x': cx - 1, 'right': cx + 1, 'y': cy - 1, 'bottom': cy + 1}
+    assert client.get(base + 'window', params=marker_window).json()['fileLandmarks'] == [first]
+    monkeypatch.setattr('atlas.key_map_view.FILE_LANDMARK_LIMIT', 1)
+    assert client.get(base + 'window', params={**window, 'level': 'projects'}).json()['fileLandmarks'] == [first]
+
+    args = {**window, 'level': 'symbols', 'cards': True}
+    detail = client.get(base + 'window', params=args).json()
+    nodes = {node['id']: node for node in detail['nodes']}
+    assert set(nodes) == {'a', 'b', 'c', 'd', 'e'}
+    assert detail['fileLandmarks'] == []
+    assert nodes['a']['degree'] == 2 and nodes['a']['center']
+    assert {b['root']['label'] for b in file_blocks if b['file'] == 'src/one.py'} == {'A', 'C'}
+    a_project = next(block for block in project_page['blocks'] if block['degree'] == 2)
+    assert a_project['root'] == {key: nodes['a'][key] for key in
+                                 ('x', 'y', 'label', 'kind', 'group', 'codeProjectId', 'colorProject')}
+    assert a_project['colorProject'] == nodes['a']['colorProject']
+    assert any(point['colorProject'] == a_project['colorProject'] for point in project_page['overviewPoints'])
+    file_centers = {(b['x'] + b['width'] / 2, b['y'] + b['height'] / 2) for b in file_blocks if b['file']}
+    assert all((point['x'], point['y']) in file_centers for point in project_page['overviewPoints'])
+    assert {'source': 'a', 'target': 'b', 'relation': 'calls'} in detail['edges']
+    a = nodes['a']
+    narrow = client.get(base + 'window', params={**args, 'x': a['x'] - 1, 'right': a['x'] + 1,
+                                               'y': a['y'] - 1, 'bottom': a['y'] + 1}).json()
+    assert [node['id'] for node in narrow['nodes']] == ['a']
+    assert narrow['edges'] == []
+    neighbors = client.get(base + 'neighbors', params={**scope, 'ordinal': a['ord']}).json()['neighbors']
+    assert {peer['node']['id'] for peer in neighbors} == {'b', 'c'}
+    assert sidecar.stat().st_mtime_ns == created
+    assert client.get(base + 'layout', params={'snapshotId': 'old'}).status_code == 409
+    assert client.get(base + 'window', params={**args, 'right': -1}).status_code == 400
+    monkeypatch.setattr('atlas.key_map_view.ROW_LIMIT', 2)
+    dense = client.get(base + 'window', params={**args, 'cards': False}).json()
+    assert dense['truncated'] and len(dense['nodes']) == 2
+    assert sum(cell['count'] for cell in dense['density']) == 5
+
+
+def test_full_map_traces_outgoing_dependencies_across_windows(project):
+    """Reach transitive peers through cycles while excluding incoming and structural links."""
+    client, store, snapshot, graph = project
+    for node in graph['nodes']:
+        node['file'] = f"src/{node['id']}.py"
+    graph['nodes'].extend({'id': key, 'label': key, 'file': f'src/{key}.py'} for key in ('incoming', 'contained'))
+    graph['edges'] = [{'source': source, 'target': target, 'relation': relation}
+                      for source, target, relation in (('a', 'b', 'calls'), ('b', 'c', 'uses'),
+                          ('c', 'a', 'calls'), ('incoming', 'a', 'calls'), ('a', 'contained', 'defines'))]
+    snapshot.write_text(json.dumps(graph), encoding='utf-8')
+    write_progressive_map(store.data_dir, snapshot, graph)
+    base = '/api/projects/example/map-key-'
+    scope = {'snapshotId': 'rev1'}
+    bounds = client.get(base + 'layout', params=scope).json()['bounds']
+    params = {**scope, 'level': 'symbols', 'x': 0, 'y': 0, 'right': bounds['width'], 'bottom': bounds['height']}
+    page = client.get(base + 'window', params={**params, 'dependencyRoot': 0}).json()
+    nodes = {node['id']: node for node in page['nodes']}
+    assert page['dependencyCount'] == 2
+    assert {name for name, node in nodes.items() if node['focused']} == {'a', 'b', 'c'}
+    assert {(edge['source'], edge['target']) for edge in page['edges'] if edge['focused']} == {
+        ('a', 'b'), ('b', 'c'), ('c', 'a')}
+    scene = client.get(base + 'pattern', params=scope).json()
+    files = {item['block']['file']: item['block'] for item in scene['files']}
+    source = files['src/a.py']
+    assert source['rootOrdinal'] == nodes['a']['ord']
+    focus = client.get(base + 'pattern', params={**scope, 'dependencyRoot': source['rootOrdinal']}).json()
+    assert focus['dependencyCount'] == 2
+    assert focus['rootFile'] == source['id']
+    assert set(focus['focusedFiles']) == {files[f'src/{key}.py']['id'] for key in ('a', 'b', 'c')}
+    assert 'files' not in focus
+    far = nodes['c']
+    cropped = client.get(base + 'window', params={**params, 'dependencyRoot': 0,
+        'x': far['x'] - 1, 'y': far['y'] - 1, 'right': far['x'] + 1, 'bottom': far['y'] + 1}).json()
+    assert [(node['id'], node['focused']) for node in cropped['nodes']] == [('c', True)]
+    assert cropped['dependencyCount'] == 2
+    projects = client.get(base + 'window', params={**params, 'level': 'projects'}).json()['blocks']
+    for index, first in enumerate(projects):
+        for second in projects[index + 1:]:
+            assert (first['x'] + first['width'] <= second['x'] or second['x'] + second['width'] <= first['x']
+                    or first['y'] + first['height'] <= second['y'] or second['y'] + second['height'] <= first['y'])
+
+
 def test_legacy_bootstrap_and_snapshot_fence(project):
     """Existing maps get a derivative lazily and changed snapshot IDs cannot reuse it."""
     client, store, snapshot, _graph = project

@@ -17,7 +17,7 @@ export class PatternRenderer {
   /** Resolve host theme tokens before passing colors to Canvas2D; no independent light/dark palette. */
   theme(groups){
     const resolve=name=>{const probe=document.createElement('span');probe.style.color=`var(${name})`;this.canvas.parentElement.append(probe);const color=getComputedStyle(probe).color;probe.remove();const c=document.createElement('canvas');c.width=c.height=1;const x=c.getContext('2d');x.fillStyle=color;x.fillRect(0,0,1,1);return Array.from(x.getImageData(0,0,1,1).data).slice(0,3);};
-    this.background=resolve('--atlas-surfaceAlt');this.foreground=resolve('--atlas-text');this.colors=palette(groups,this.background,resolve('--atlas-accent'));
+    this.background=resolve('--atlas-surfaceAlt');this.foreground=resolve('--atlas-text');this.colors=palette(groups);
   }
   /** Resize raster storage only on an actual CSS-size/DPR change. */
   resize(){const r=this.fixedSize||this.canvas.getBoundingClientRect(),dpr=this.fixedSize?1:Math.min(devicePixelRatio||1,2);this.camera.width=Math.max(1,r.width);this.camera.height=Math.max(1,r.height);const w=Math.round(r.width*dpr),h=Math.round(r.height*dpr);if(this.canvas.width!==w||this.canvas.height!==h){this.canvas.width=w;this.canvas.height=h;}this.ctx.setTransform(dpr,0,0,dpr,0,0);}
