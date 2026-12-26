@@ -9,7 +9,7 @@ from .runtime_paths import resource_root
 @lru_cache(maxsize=1)
 def _view_builder():
     """Load the same fixed resource shipped with the standalone provider worker."""
-    path = resource_root() / 'resources' / 'integrations' / 'graphify' / 'parser_views.py'
+    path = resource_root() / 'resources' / 'parser-views' / 'parser_views.py'
     return runpy.run_path(str(path))['parser_view']
 
 
@@ -34,7 +34,7 @@ def compatible_tree(language, source, parser):
 @lru_cache(maxsize=1)
 def _v8_cpp_detector():
     """Load the same V8 identity check used by the standalone provider."""
-    path = resource_root() / 'resources' / 'integrations' / 'graphify' / 'v8_cpp_parser_view.py'
+    path = resource_root() / 'resources' / 'parser-views' / 'v8_cpp_parser_view.py'
     return runpy.run_path(str(path))['is_v8_cpp']
 
 

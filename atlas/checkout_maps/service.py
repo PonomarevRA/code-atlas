@@ -16,7 +16,6 @@ from uuid import uuid4
 
 from ..code_health_service import CodeHealthService
 from ..build_progress import progress_for
-from ..integrations.graphify.runtime import GraphifyRuntime
 from ..store import ProjectStore
 from ..mod_store import ModStore
 from .errors import CheckoutCapacity, CheckoutMapError
@@ -41,18 +40,6 @@ class _CheckoutLanguageMods(ModStore):
             elif host.get('__autoAnalysisDisabled__'):
                 local[identifier] = False
         return local
-
-
-class _CapturedRuntime(GraphifyRuntime):
-    """Use the host's captured provider selection without reading canonical settings."""
-
-    def __init__(self, data_dir, selected_python):
-        super().__init__(data_dir)
-        self.selected_python = selected_python
-
-    def selected(self):
-        """Build activation uses this fixed value rather than a mutable canonical config."""
-        return self.selected_python
 
 
 def _checkout_clock():
@@ -88,7 +75,7 @@ class CheckoutMaps:
     """
 
     def __init__(self, data_dir, *, clock=_checkout_clock, wall_clock=time.time,
-                 capacity=MAX_SESSIONS, runtime_python=None, store_factory=ProjectStore):
+                 capacity=MAX_SESSIONS, store_factory=ProjectStore):
         """Restore marked sessions; provider selection is trusted host configuration.
 
         Injectable clocks/store factory support deterministic lifetime tests.
@@ -96,11 +83,8 @@ class CheckoutMaps:
         """
         if type(capacity) is not int or not 1 <= capacity <= MAX_SESSIONS:
             raise CheckoutMapError('Capacity must be between one and eight')
-        if runtime_python is not None and (not isinstance(runtime_python, str)
-                or not Path(runtime_python).is_absolute() or len(runtime_python) > 4096):
-            raise CheckoutMapError('Runtime selection must be an absolute host-configured path')
         self.clock, self.wall_clock = clock, wall_clock
-        self.capacity, self.runtime_python, self.store_factory = capacity, runtime_python, store_factory
+        self.capacity, self.store_factory = capacity, store_factory
         self.lock, self.stop = RLock(), Event()
         self.thread, self.closed, self.entries = None, False, {}
         base = Path(data_dir).absolute()
@@ -165,12 +149,11 @@ class CheckoutMaps:
             raise CheckoutMapError('Temporary map ownership marker differs', 403, 'checkout_map_storage')
         return path
 
-    def _new_store(self, path, runtime_python, *, overlay_base=False):
+    def _new_store(self, path, *, overlay_base=False):
         """Create one private extraction/health owner with no canonical store dependency."""
         store = self.store_factory(path)
         if isinstance(store, ProjectStore):
             store.mods = _CheckoutLanguageMods(store, self.base)
-        store.graphify_runtime = _CapturedRuntime(path, runtime_python)
         if overlay_base:
             from ..worktree_overlay_git import clean_stamp
             store.capture_build_provenance = clean_stamp
@@ -206,7 +189,7 @@ class CheckoutMaps:
                     raise CheckoutMapError('Duplicate temporary identity', 503, 'checkout_map_storage')
                 remaining = min(TTL_SECONDS, record['expiresAtEpoch']-self.wall_clock())
                 state = record.get('state', 'active')
-                store, health = self._new_store(path, record.get('runtimePython'),
+                store, health = self._new_store(path,
                                                 overlay_base=record.get('overlayBase', False))
                 entry = CheckoutEntry(identifier, path, record, self.clock()+max(0, remaining), store, health,
                                       state=state, cleanup_error=record.get('cleanupError'))
@@ -239,9 +222,7 @@ class CheckoutMaps:
             _utc(value)
         if type(record.get('overlayBase', False)) is not bool:
             raise CheckoutMapError('Invalid shared base mode', 503, 'checkout_map_storage')
-        runtime = record.get('runtimePython')
-        if runtime is not None and (not isinstance(runtime, str) or not Path(runtime).is_absolute()):
-            raise CheckoutMapError('Invalid recorded runtime', 503, 'checkout_map_storage')
+        record.pop('runtimePython', None)  # Never restore a retired interpreter selection.
 
     def _metadata(self, entry):
         """Return visible lifetime/build facts without touching the inactivity deadline."""
@@ -258,9 +239,7 @@ class CheckoutMaps:
                 'project': project, 'activeJob': job, 'activeLeases': entry.leases,
                 'cleanupError': entry.cleanup_error,
                 'reclaim': self._reclaim_status(entry, self.clock()),
-                'runtimeSelection': {'python': entry.record.get('runtimePython'),
-                    'provenance': 'captured-host-selection; private store only',
-                    'environmentOverrideApplies': bool(os.environ.get('ATLAS_GRAPHIFY_PYTHON'))}}
+                'graphProvider': 'code-tree'}
 
     def _reclaim_status(self, entry, now):
         """Describe inactivity since creation or the last successful useful read."""
@@ -402,12 +381,12 @@ class CheckoutMaps:
             now = self.wall_clock()
             record = {'sessionId': identifier, 'markerToken': token, 'ownerKey': owner_key,
                       'checkout': str(source), 'label': label, 'projectId': sha256(str(source).encode()).hexdigest()[:16],
-                      'createdAtEpoch': now, 'expiresAtEpoch': now+TTL_SECONDS, 'runtimePython': self.runtime_python}
+                      'createdAtEpoch': now, 'expiresAtEpoch': now+TTL_SECONDS}
             if overlay_base:
                 record['overlayBase'] = True
             store = None
             try:
-                store, health = self._new_store(path, self.runtime_python, overlay_base=overlay_base)
+                store, health = self._new_store(path, overlay_base=overlay_base)
                 entry = CheckoutEntry(identifier, path, record, self.clock()+TTL_SECONDS, store, health)
                 self.entries[identifier] = entry
                 self._write_index()

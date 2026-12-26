@@ -12,7 +12,7 @@ from atlas.agent_views import search_nodes
 from atlas.analysis_diagnostics import attach_diagnostics
 from atlas.graph_context import read_graph_node
 from atlas.node_description import build_node_description
-from atlas.integrations.graphify.adapter import build_graph
+from comparison_provider import build_graph
 from atlas.mcp_response_budget import compact_description
 
 POLICY = runpy.run_path(str(Path(__file__).parents[1] / 'resources/integrations/graphify/analysis_issues.py'))
@@ -193,6 +193,7 @@ def test_same_output_reuse_preserves_partial_and_rejects_old_failure_cache(tmp_p
     Args:
         tmp_path: Isolated source/cache directories; no registered map is touched.
     """
+    pytest.importorskip('graphify')
     import graphify.cache as cache
     root = tmp_path / 'source'
     root.mkdir()

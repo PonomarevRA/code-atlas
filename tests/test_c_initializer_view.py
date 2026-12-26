@@ -6,7 +6,7 @@ import pytest
 from tree_sitter import Language, Parser
 import tree_sitter_c
 
-from atlas.graphify_adapter import build_graph
+from comparison_provider import build_graph
 from atlas.parser_compat import compatible_tree
 from test_checkout_file_search import running_checkout
 from test_checkout_web_search import _proxy_search
@@ -88,7 +88,7 @@ def test_chunk_reports_on_cold_and_warm_builds(tmp_path):
 
 def test_report_fences_conditional_policy_by_version_and_pairs():
     """A legacy or half-recorded directive pair cannot attest a recovered C file."""
-    from atlas.integrations.graphify.chunking import _validate_parser_views
+    from tools.graphify_comparison.chunking import _validate_parser_views
 
     parser = Parser(Language(tree_sitter_c.language()))
     _, view = compatible_tree('c', SOURCE, parser)

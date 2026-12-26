@@ -1,6 +1,6 @@
 """Recognized V8 macros recover declarations while damaged C++ remains partial."""
 from atlas.enrichment_pipeline import enrich_snapshot
-from atlas.graphify_adapter import build_graph
+from comparison_provider import build_graph
 
 V8 = '// Copyright 2026 the V8 project authors. All rights reserved.\n'
 

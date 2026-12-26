@@ -3,8 +3,8 @@
 import asyncio
 from pathlib import Path
 
-from .graphify_adapter import _offline_environment
-from .integrations.graphify.runtime import command as provider_command
+from .adapter import _offline_environment
+from .runtime import command as provider_command
 
 
 class McpError(RuntimeError):

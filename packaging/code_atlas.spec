@@ -1,4 +1,4 @@
-# Native onedir builds keep a real executable for isolated Graphify/MCP workers.
+# Native onedir builds keep a real executable for isolated Atlas/MCP workers.
 import importlib.metadata
 import json
 import os
@@ -10,11 +10,12 @@ import sys
 from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 
 root = Path(SPECPATH).parent
-sys.path.insert(0, str(root / 'packaging'))
+sys.path[:0] = [str(root / 'packaging'), str(root)]
 from native_documents import DOCUMENT_PACKAGES, DOCUMENT_DISTRIBUTIONS
 from build_target import select_target, lnav_pack_data
 from semantic_engines import semantic_worker_data
-from graphify_grammars import INFRASTRUCTURE_PINS, PACK_FIXTURES, check_infrastructure_grammars, check_sql_grammar
+from atlas_grammars import INFRASTRUCTURE_PINS, PACK_FIXTURES, check_infrastructure_grammars, check_sql_grammar
+from atlas.runtime_paths import APP_VERSION
 
 build_target = select_target(os.environ.get('ATLAS_BUILD_TARGET'))
 check_sql_grammar()
@@ -55,25 +56,28 @@ if (root / 'resources' / 'reference-search').is_dir():
 datas.append((str(root / "resources" / "code-health"), "resources/code-health"))
 datas.append((str(root / "resources" / "code-patterns"), "resources/code-patterns"))
 datas += lnav_pack_data(root, build_target)
-datas += [(str(root / "resources" / "integrations"), "resources/integrations"), (str(root / "mods"), "mods")]
+datas += [(str(root / "resources" / "parser-views"), "resources/parser-views"), (str(root / "mods"), "mods")]
 binaries = []
 runtime_hooks = []
-pilot_info = {}
 pilot_dir = os.environ.get('ATLAS_BUILD_CODE_TREE_DIR')
-if pilot_dir is not None:
-    if sys.platform not in ('darwin', 'linux') or not Path(pilot_dir).is_absolute():
-        raise RuntimeError('ATLAS_BUILD_CODE_TREE_DIR requires an absolute path on macOS or Linux')
-    # Validate the actual pair before PyInstaller relocates it into the application.
-    sys.path.insert(0, str(root))
-    from atlas.code_tree_adapter import check_installation
-    binary = Path(pilot_dir) / 'code-tree'
-    library = binary.with_name('libcodetree.dylib' if sys.platform == 'darwin' else 'libcodetree.so')
-    os.environ['ATLAS_CODE_TREE_BIN'] = str(binary)
-    os.environ['ATLAS_CODE_TREE_LIB'] = str(library)
-    info = check_installation()
-    pilot_info = {'AtlasGraphProvider': 'code-tree', 'AtlasCodeTreeVersion': info['version']}
-    binaries.extend((str(path), 'ct-pilot') for path in (binary, library))
-    runtime_hooks.append(str(root / 'packaging' / 'code_tree_runtime.py'))
+if not pilot_dir:
+    raise RuntimeError('Set ATLAS_BUILD_CODE_TREE_DIR to a matching Code Tree CLI and library')
+if sys.platform not in ('darwin', 'linux') or not Path(pilot_dir).is_absolute():
+    raise RuntimeError('ATLAS_BUILD_CODE_TREE_DIR requires an absolute path on macOS or Linux')
+# Validate the actual pair before PyInstaller relocates it into the application.
+sys.path.insert(0, str(root))
+from atlas.code_tree_adapter import check_installation
+binary = Path(pilot_dir) / 'code-tree'
+library = binary.with_name('libcodetree.dylib' if sys.platform == 'darwin' else 'libcodetree.so')
+os.environ['ATLAS_CODE_TREE_BIN'] = str(binary)
+os.environ['ATLAS_CODE_TREE_LIB'] = str(library)
+info = check_installation()
+if info['index'] != 'CTI019':
+    raise RuntimeError('Code Tree CTI019 is required for automatic map upgrades and C# tracing')
+provider_info = {'AtlasGraphProvider': 'code-tree', 'AtlasCodeTreeVersion': info['version'],
+                 'AtlasCodeTreeIndex': info['index']}
+binaries.extend((str(path), 'ct-pilot') for path in (binary, library))
+runtime_hooks.append(str(root / 'packaging' / 'code_tree_runtime.py'))
 # Cython extensions contain imports invisible to bytecode analysis. Explicitly
 # retain parser modules, metadata and native dependencies for offline use.
 hiddenimports += native_manifest['hiddenImports']
@@ -90,8 +94,7 @@ for package in DOCUMENT_PACKAGES:
     hiddenimports += package_imports
 for distribution in DOCUMENT_DISTRIBUTIONS:
     datas += copy_metadata(distribution, recursive=True)
-provider_packages = [] if pilot_info else ['graphify']
-for package in provider_packages + ['graphistry', 'igraph', 'lancedb', 'fastembed', 'onnxruntime', 'tokenizers', 'ijson', 'gherkin']:
+for package in ['graphistry', 'igraph', 'lancedb', 'fastembed', 'onnxruntime', 'tokenizers', 'ijson', 'gherkin']:
     package_datas, package_binaries, package_imports = collect_all(package)
     datas += package_datas
     binaries += package_binaries
@@ -106,7 +109,7 @@ for distribution in ['langgraph', 'langgraph-checkpoint-sqlite']:
     datas += copy_metadata(distribution, recursive=True)
 for distribution in ['html5lib', 'cssselect2', 'tinycss2', 'webencodings']:
     datas += copy_metadata(distribution)
-# Graphify selects these grammar modules dynamically by file extension.
+# Atlas selects these grammar modules dynamically by file extension.
 # The pack resolves bindings by name. Collect only Erlang and R, keeping the
 # unrelated native grammars out of the distributed application.
 for language in PACK_FIXTURES:
@@ -122,8 +125,7 @@ for module in pkgutil.iter_modules():
         datas += package_datas
         binaries += package_binaries
         hiddenimports += package_imports
-provider_metadata = [] if pilot_info else ['graphifyy']
-for distribution in provider_metadata + ['tree-sitter-sql', 'mcp', 'fastapi', 'uvicorn', 'httpx', 'graphistry', 'igraph', 'pillow', 'lancedb', 'fastembed', 'onnxruntime', 'tokenizers', 'ijson', 'gherkin-official', 'pywebview']:
+for distribution in ['tree-sitter-sql', 'mcp', 'fastapi', 'uvicorn', 'httpx', 'graphistry', 'igraph', 'pillow', 'lancedb', 'fastembed', 'onnxruntime', 'tokenizers', 'ijson', 'gherkin-official', 'pywebview']:
     datas += copy_metadata(distribution)
 hiddenimports += ['PIL.Image', 'PIL.ImageDraw', 'PIL.ImageFont', 'uvicorn.logging',
                   'uvicorn.loops.auto', 'uvicorn.protocols.http.auto', 'uvicorn.protocols.websockets.auto',
@@ -131,7 +133,7 @@ hiddenimports += ['PIL.Image', 'PIL.ImageDraw', 'PIL.ImageFont', 'uvicorn.loggin
 analysis = Analysis([str(root / 'packaging' / 'entrypoint.py')], pathex=[str(native_overlay), str(root)],
                     binaries=binaries, datas=datas, hiddenimports=hiddenimports,
                     runtime_hooks=runtime_hooks,
-                    excludes=(['graphify'] if pilot_info else []) + ['pytest', 'IPython', 'jupyter', 'notebook', 'tkinter', 'torch', 'transformers'], noarchive=False)
+                    excludes=['graphify', 'tools.graphify_comparison', 'pytest', 'IPython', 'jupyter', 'notebook', 'tkinter', 'torch', 'transformers'], noarchive=False)
 # Never silently fall back to Python source for modules promised as native.
 compiled_modules = {entry['module'] for entry in native_manifest['extensions']}
 analysis.pure = [entry for entry in analysis.pure if entry[0] not in compiled_modules]
@@ -149,6 +151,6 @@ if sys.platform == 'win32':
 collection = COLLECT(*executables, analysis.binaries, analysis.datas, name='CodeAtlas')
 if sys.platform == 'darwin':
     bundle = BUNDLE(collection, name='Code Atlas.app', icon=str(icon) if icon.is_file() else None,
-                    bundle_identifier='local.code-atlas.desktop', version='0.1.15',
-                    info_plist={**pilot_info, 'CFBundleDisplayName': 'Code Atlas', 'NSHighResolutionCapable': True,
+                    bundle_identifier='local.code-atlas.desktop', version=APP_VERSION,
+                    info_plist={**provider_info, 'CFBundleDisplayName': 'Code Atlas', 'NSHighResolutionCapable': True,
                                 'NSDocumentsFolderUsageDescription': 'Code Atlas читает выбранные вами локальные репозитории для построения карт и просмотра исходников.'})

@@ -53,18 +53,17 @@ class UnavailableCheckoutMaps:
         return unavailable
 
 
-def create_checkout_maps(data_dir, runtime_selector):
+def create_checkout_maps(data_dir):
     """
     Create the optional private namespace without making it a permanent-store startup gate.
 
     Args:
         data_dir: Host-owned application data root, never an HTTP-supplied directory.
-        runtime_selector: Trusted zero-argument canonical runtime selector; read once, never changed.
     Returns:
         CheckoutMaps or an unavailable facade that preserves corrupt metadata for inspection.
     """
     try:
-        return CheckoutMaps(data_dir, runtime_python=runtime_selector())
+        return CheckoutMaps(data_dir)
     except (CheckoutMapError, OSError, ValueError):
         return UnavailableCheckoutMaps()
 

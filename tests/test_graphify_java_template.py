@@ -6,7 +6,9 @@ import runpy
 
 import pytest
 
-from atlas.graphify_adapter import build_graph
+from comparison_provider import build_graph
+
+pytest.importorskip("graphify", reason="Historical extractor comparison only")
 
 
 MODULE = runpy.run_path(str(Path(__file__).parents[1] / 'resources/integrations/graphify/java_template.py'))
@@ -67,6 +69,7 @@ def test_template_limit_is_not_silent_truncation(tmp_path, extra, limit):
 
 def test_plain_java_in_archetype_uses_provider(tmp_path):
     """Maven text inside a comment or literal must not override native Java analysis."""
+    pytest.importorskip('graphify')
     from graphify.extract import extract_java
     path = _template(tmp_path, b'/*\n' + HEADER + b'*/\npackage demo;\n'
                      b'class Example { String text = "package ${package};"; void work() {} }\n')

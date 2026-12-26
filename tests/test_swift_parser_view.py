@@ -11,8 +11,7 @@ import pytest
 from tree_sitter import Language, Parser
 import tree_sitter_swift
 
-MODULE = runpy.run_path(str(Path(__file__).parents[1] / 'resources' / 'integrations'
-                           / 'graphify' / 'swift_parser_view.py'))
+MODULE = runpy.run_path(str(Path(__file__).parents[1] / 'resources' / 'parser-views' / 'swift_parser_view.py'))
 
 
 @pytest.fixture
@@ -128,6 +127,7 @@ def test_large_source_is_rejected_before_parser_allocation():
 
 def test_extraction_uses_real_provider_source_override(tmp_path, parser):
     """The provider sees clean syntax with the original file/line identities."""
+    pytest.importorskip('graphify')
     from graphify.extract import _extract_generic, _SWIFT_CONFIG
     path = tmp_path / 'Example.swift'
     source = b'class Example {\n func value() {\n  let value = object as? Double ?? 20\n }\n}\n'

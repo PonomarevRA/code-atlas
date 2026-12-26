@@ -30,7 +30,7 @@ class ExecutionPathError(RuntimeError):
 
 
 def _line(edge: dict) -> int | None:
-    """Извлекает только положительный номер строки из доказательства Graphify."""
+    """Извлекает только положительный номер строки из данных о связи."""
     value = edge.get("source_location")
     match = re.match(r"L(\d+)", str(value or ""))
     if match:
@@ -135,7 +135,7 @@ def _bind_events(step: dict, outgoing: list[dict], nodes: dict) -> None:
                           and edge.get('sourceLine') == event.get('line') and edge not in candidates)
         exact = [edge for edge in candidates if edge["sourceLine"] == event["line"]]
         matched = exact or [edge for edge in candidates if edge.get("evidence", {}).get("kind") != "method-group-binding"]
-        # A typed receiver at this source line is stronger than Graphify's same-name guess,
+        # A typed receiver at this source line is stronger than a same-name guess,
         # which can accidentally turn an interface call into recursion on its caller.
         # Line-only evidence cannot distinguish two same-name calls on that line.
         typed = [edge for edge in exact if edge.get("evidence", {}).get("kind") == "typed-interface-call"]
@@ -159,7 +159,7 @@ def _bind_events(step: dict, outgoing: list[dict], nodes: dict) -> None:
             edge["branchContextKnown"] = True
     unresolved_calls = [event for event in step["events"] if event["kind"] == "call" and not event["targetNodeIds"]]
     if unresolved_calls:
-        step["unresolved"].append(f"Без продолжения в выбранном подграфе: {len(unresolved_calls)} AST-вызовов. Причина может быть в лимите, внешнем/динамическом вызове или неполном разрешении Graphify.")
+        step["unresolved"].append(f"Без продолжения в выбранном подграфе: {len(unresolved_calls)} AST-вызовов. Причина может быть в лимите, внешнем/динамическом вызове или неполном разрешении цели.")
 
 
 def _cycles(steps: list[dict], edges: list[dict]) -> list[dict]:
@@ -257,7 +257,7 @@ def build_execution_path(project_path: Path, graph: dict, node_id: str, snapshot
             event['implementationTargetIds'] = [target for target in full_event.get('targetNodeIds', [])
                                                 if any(e.get('relation') == 'dispatches_to' for e in adjacency.get(target, []))]
         if any(edge["relation"] == "dispatches_to" for edge in local_edges):
-            step["unresolved"].append("Реализация интерфейса — кандидат Graphify; фактический выбор DI/runtime не установлен.")
+            step["unresolved"].append("Граф указывает на возможную реализацию интерфейса. Выбор реализации при выполнении не подтверждён.")
         if current == node_id and step["kind"] == "class":
             step["unresolved"].append("Методы выбранного класса показаны как альтернативные начала; порядок их исполнения не установлен.")
         steps.append(step)

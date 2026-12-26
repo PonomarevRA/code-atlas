@@ -10,15 +10,14 @@ requirements; this change does not remove Python/.NET/Java integrations.
 python packaging/build.py --target macos-arm64
 # Run with x64 Python on an Intel or Rosetta macOS build runner:
 python packaging/build.py --target macos-x64
-# Equivalent native Linux and Windows examples:
+# Equivalent native Linux example:
 python packaging/build.py --target linux-arm64
-python packaging/build.py --target windows-x64
 ```
 
 Aliases are normalized to `darwin`, `linux`, `win32` and `x86_64`, `arm64`.
 `--target` is validated before compilation and cannot cross-compile or relabel a
-binary. On Windows ARM, an emulated x64 Python produces `win32-x86_64`; an ARM64
-artifact requires an ARM64 Python interpreter and compatible dependencies.
+binary. Native Windows packaging is suspended until the Code Tree file layer
+supports Windows. Use the Linux version inside WSL for source analysis.
 Without `--target`, the current Python process determines the target.
 `ATLAS_BUILD_TARGET` provides the same selection for CI. The build manifest
 records the normalized target alongside the actual interpreter/extension ABI.
@@ -30,8 +29,8 @@ structured/Drain3 logs are independent of lnav.
 
 ## CI configuration and validation boundary
 
-GitHub Actions declares separate jobs for macOS Intel/ARM64, Linux x64/ARM64 and
-Windows x64. Windows ARM64 is an explicit experimental `workflow_dispatch` option.
+GitHub Actions builds macOS and Linux packages for Intel/AMD x64 and ARM64.
+Both CI systems build the same pinned Code Tree CLI and C library first.
 Jobs install the locked dependencies, build on the selected native interpreter,
 and run the actual executable with Python removed from `PATH`. A dependency
 without a usable ARM wheel/build environment causes a failed job, never an x64
@@ -40,8 +39,7 @@ fallback. Runner labels and Python architecture inputs follow the official
 and [setup-python documentation](https://github.com/actions/setup-python).
 
 GitLab declares equivalent native runner tags. Those tags require separately
-provisioned runners; adding YAML does not create hardware. Windows ARM64 is
-opt-in with `ENABLE_WINDOWS_ARM64=true` on a manually started pipeline.
+provisioned runners with Git, Make and a compatible C++ compiler.
 
 These matrix jobs have been configured and YAML/target validation tested locally.
 They have **not been executed here**. Availability of all locked native

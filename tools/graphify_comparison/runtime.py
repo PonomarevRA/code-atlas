@@ -8,8 +8,8 @@ from pathlib import Path
 import subprocess
 import threading
 
-from ...runtime_paths import resource_root, worker_executable, worker_creation_flags
-from ...semantic_process import analyzer_environment, outside_checkout
+from atlas.runtime_paths import resource_root, worker_executable, worker_creation_flags
+from atlas.semantic_process import analyzer_environment, outside_checkout
 
 ADAPTER_VERSION = 'graphify-adapter-v1'
 _ACTIVE = ContextVar('atlas_graphify_runtime', default=None)
@@ -93,9 +93,9 @@ class GraphifyRuntime:
 def command(module: str, arguments: list[str]) -> list[str]:
     """External interpreter runs a shipped standalone offline runner, not the Atlas environment."""
     python = _ACTIVE.get() or os.environ.get('ATLAS_GRAPHIFY_PYTHON')
-    if python:
-        return [python, '-I', str(resource_root() / 'resources/integrations/graphify/runner.py'), module, *arguments]
-    return [worker_executable(), '-m', 'atlas.offline_runner', module, *arguments]
+    # Only the standalone comparison harness uses this runner. The app cannot dispatch it.
+    runner = resource_root() / 'resources/integrations/graphify/runner.py'
+    return [python or worker_executable(), '-I', str(runner), module, *arguments]
 
 
 def current_info(project_path=None) -> dict:

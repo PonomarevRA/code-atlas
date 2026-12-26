@@ -5,7 +5,9 @@ import runpy
 
 import pytest
 
-from atlas.graphify_adapter import build_graph
+from comparison_provider import build_graph
+
+pytest.importorskip("graphify", reason="Historical extractor comparison only")
 
 EJS = runpy.run_path(str(Path(__file__).parents[1] / 'resources' / 'integrations'
                          / 'graphify' / 'ejs_sources.py'))

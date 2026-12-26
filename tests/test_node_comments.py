@@ -9,7 +9,7 @@ from atlas.attribute_graph import enrich_attribute_graph
 from atlas.agent_views import search_nodes
 from atlas.graph_context import read_graph_node, read_graph_neighbors
 from atlas.mcp_graph import build_mcp_graph
-from atlas.mcp_bridge import describe_node
+from comparison_provider import describe_node
 from atlas.node_comments import explanatory_comments
 from atlas.store import write_json
 from test_attribute_graph import project

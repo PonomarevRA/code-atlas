@@ -1,7 +1,7 @@
 /** Раздел интерфейса отделён от масштаба систем: значения фильтров не теряются. */
 import assert from 'node:assert/strict';
 import {VIEW_MODES,normalizeViewMode,isSystemMode,systemScale,presentViewMode} from '../web/view-modes.js';
-assert.deepEqual(VIEW_MODES.map(item=>item.id),['architecture','system','groups']);
+assert.deepEqual(VIEW_MODES.map(item=>item.id),['architecture','system','centers','groups']);
 assert.equal(normalizeViewMode('solution'),'system');assert.equal(normalizeViewMode('unknown'),'architecture');
 assert.equal(isSystemMode('solution'),true);assert.equal(isSystemMode('groups'),false);
 assert.equal(systemScale('system',''),'repositories');assert.equal(systemScale('solution','projects'),'repositories');assert.equal(systemScale('system','projects'),'projects');

@@ -37,7 +37,7 @@ def register_document_search_tools(server, request, selected_project, fixed_proj
         """Explicitly build the selected captured Markdown index with a preinstalled local model.
 
         Pins document and code snapshot IDs. Does not parse documents, read originals,
-        download models, rebuild Graphify or replace the existing code documentation corpus.
+        download models, rebuild a code map or replace the existing code documentation corpus.
         Missing local model returns MODEL_UNAVAILABLE.
         """
         project = project_scope(projectId)

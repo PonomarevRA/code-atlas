@@ -18,8 +18,8 @@ macOS can run it without Docker. Regular application maps run with your user per
 | Distribution | Default graph provider |
 | --- | --- |
 | Standalone macOS and Linux builds from this branch | [Code Tree 0.1.0 / CTI019](https://github.com/PonomarevRA/code-tree/tree/74e97333ce01b25d672f1d2afdd2440eaa5870db), with the CLI and C ABI 1 library bundled. |
-| Windows standalone builds | Graphify. |
-| Python source checkout | Use the [Code Tree setup](docs/engineering/code-tree-pilot.md#запуск) to enable a locally built engine. The existing source command uses Graphify when no provider is configured. |
+| Windows | Run the Linux version in WSL to index code. |
+| Python source checkout | Use the [Code Tree setup](docs/engineering/code-tree-pilot.md#запуск) to enable a locally built engine. |
 
 Existing maps remain readable. Updating a map publishes a snapshot from the selected provider. Atlas adds project structure, enabled language and framework facts, graph views, and MCP search. Check the coverage summary when interpreting a map.
 
@@ -74,7 +74,7 @@ python3 -m venv .venv
 .venv/bin/python -m atlas.cli --open
 ```
 
-**Windows PowerShell:**
+**Windows PowerShell** (existing snapshots only). For new builds use Linux under WSL with Code Tree.
 
 ```powershell
 python --version
@@ -145,19 +145,18 @@ Language adapters cover C#, Python, Java, JavaScript/TypeScript, Go, C++, Kotlin
 
 Additional semantic engines are optional. Distinguish local discovery, compatibility and actual application to a snapshot; installation alone does not prove enrichment. Semantic search needs a separately prepared local embedding model; the code map and name search work without it. `langgraph-guide` collects facts and `automatic-documentation` formats Markdown; **those mods currently have no connected LLM**.
 
-[Mods and independent Graphify](docs/mods-and-graphify.md) · [Semantic search](docs/semantic-search.md) · [LangGraph workflows](docs/mods-langgraph.md) · [Code health](docs/code-health.md).
+[Atlas mods](docs/mods-and-graphify.md) · [Semantic search](docs/semantic-search.md) · [LangGraph workflows](docs/mods-langgraph.md) · [Code health](docs/code-health.md).
 
 [Atlas Health in CI](plugins/atlas-health/README.en.md) compares readability and documentation scores for edited methods and flags lines for review. The check is advisory. [GitHub Actions](plugins/atlas-health/github/atlas-health.example.yml) · [GitLab CI](plugins/atlas-health/gitlab/local.example.yml)
 
 ## How it works
 
-Atlas is a Python service with a local HTTP API, shared web interface and MCP access. Code Tree or Graphify extracts symbols and relationships. Atlas and its mods add facts and publish saved snapshots. Document parsers create separate structured trees. API/UI/MCP consume these saved facts; health/search may run as background work. Current-source reads have separate provenance and may differ from the snapshot.
+Atlas is a Python service with a local HTTP API, shared web interface and MCP access. Code Tree extracts symbols and relations on macOS and Linux. Atlas queues older registered maps with available sources for a sequential Code Tree rebuild on startup. The last snapshot stays available until the next one is published. Use `trace_value` on CTI019 for C# value flow. Atlas then enriches and publishes the snapshot. Document parsers create separate structured trees. API/UI/MCP consume these saved facts; health/search may run as background work. Current-source reads have separate provenance and may differ from the snapshot.
 
 | Directory | Responsibility |
 | --- | --- |
 | [`atlas/`](atlas/) | CLI, API, storage, analysis, MCP, health and search |
-| [`atlas/code_tree_adapter.py`](atlas/code_tree_adapter.py) | Native graph via C API, streamed source input and incremental index updates |
-| [`atlas/integrations/graphify/`](atlas/integrations/graphify/) | Graphify isolation and normalization |
+| [`atlas/code_tree_adapter.py`](atlas/code_tree_adapter.py) | Native stream and C API |
 | [`atlas/flow_languages/`](atlas/flow_languages/) | Language adapters for method flow |
 | [`atlas/documents/`](atlas/documents/) | Document parsing/storage |
 | [`atlas/research/`](atlas/research/) | LangGraph fact-collection workflows |
@@ -170,7 +169,7 @@ Atlas is a Python service with a local HTTP API, shared web interface and MCP ac
 
 ## Dependencies
 
-Code Tree powers standalone builds on macOS and Linux. Graphify (`graphifyy`) powers the Windows and legacy source profiles. FastAPI/Uvicorn serve local HTTP; the MCP Python SDK exposes agent tools; Tree-sitter/Pygments parse/highlight. NetworkX, local PyGraphistry/igraph provide graph analysis without a Graphistry account or GPU. FastEmbed/LanceDB provide optional semantic indexing; LangGraph manages fact-collection stages. Document libraries include python-docx, python-pptx, pypdf/pdfplumber and openpyxl. Drain3/lnav support logs. Cython/PyInstaller support native distribution; pywebview provides the optional window.
+Code Tree extracts code. FastAPI/Uvicorn serve local HTTP; the MCP Python SDK exposes agent tools; Tree-sitter/Pygments parse/highlight. NetworkX, local PyGraphistry/igraph provide graph analysis without a Graphistry account or GPU. FastEmbed/LanceDB provide optional semantic indexing; LangGraph manages fact-collection stages. Document libraries include python-docx, python-pptx, pypdf/pdfplumber and openpyxl. Drain3/lnav support logs. Cython/PyInstaller support native distribution; pywebview provides the optional window.
 
 [Direct dependencies and native components](docs/third-party.md). Exact source versions: [requirements.lock](requirements.lock); desktop/build extras: [packaging/](packaging/). The official openpyxl upstream is [Heptapod](https://foss.heptapod.net/openpyxl/openpyxl).
 

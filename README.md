@@ -24,8 +24,8 @@ Atlas помогает понять незнакомый проект: найт�
 | Сборка | Движок по умолчанию |
 | --- | --- |
 | Standalone для macOS и Linux из этой ветки | [Code Tree 0.1.0 / CTI019](https://github.com/PonomarevRA/code-tree/tree/74e97333ce01b25d672f1d2afdd2440eaa5870db). В комплект входят CLI и библиотека с C ABI 1. |
-| Standalone для Windows | Graphify. |
-| Запуск из исходников Python | Локальный Code Tree подключается по [инструкции](docs/engineering/code-tree-pilot.md#запуск). Команда запуска без настройки движка использует Graphify. |
+| Windows | Для индексации используйте Linux в WSL. |
+| Запуск из исходников Python | Локальный Code Tree подключается по [инструкции](docs/engineering/code-tree-pilot.md#запуск). |
 
 Сохранённые карты остаются доступными. При обновлении карты Atlas публикует снимок выбранного движка и добавляет структуру проекта, факты включённых языковых и framework-модов, представления графа и поиск через MCP. Фактический охват указан в обзоре карты.
 
@@ -92,7 +92,7 @@ python3 -m venv .venv
 .venv/bin/python -m atlas.cli --open
 ```
 
-**Windows PowerShell:**
+**Windows PowerShell** (просмотр существующих снимков). Для построения карт используйте Linux в WSL с Code Tree.
 
 ```powershell
 python --version
@@ -136,7 +136,6 @@ Linux — QtWebEngine; для Linux также нужны системные GUI
 | ОС | Команда установки |
 | --- | --- |
 | macOS | `sh install-macos.sh "Code Atlas.app"` |
-| Windows PowerShell | `.\install-windows.ps1 -Source .\CodeAtlas` |
 | Linux | `sh install-linux.sh ./CodeAtlas` |
 
 Каталог onedir переносится целиком, вместе с зависимостями. Git устанавливается
@@ -145,7 +144,7 @@ Linux — QtWebEngine; для Linux также нужны системные GUI
 публичного пакета: если пакет не предоставлен, используйте source-запуск или сборку ниже.
 
 Нативная ARM64-сборка и установка проверены на Mac; есть отдельные проверки x64.
-Windows/Linux представлены рецептами и CI-задачами, но их нативные релизные
+Для Linux есть рецепты и CI-задачи, но их нативные релизные
 прогоны в текущей локальной проверке не выполнялись. [Матрица сборок](packaging/BUILD-TARGETS.md).
 
 ## Как пользоваться
@@ -240,11 +239,11 @@ Atlas должен работать на том же компьютере, чт�
 ## Как устроен Atlas
 
 Atlas — Python-сервис с локальным HTTP API, общим веб-интерфейсом и MCP-доступом.
-Code Tree или Graphify извлекает базовые факты о коде. Правила Atlas для обогащения, хранения и представлений работают поверх результата движка.
+На macOS и Linux извлечение выполняет Code Tree. Atlas добавляет собственные факты и публикует общий снимок. При запуске Atlas автоматически ставит старые карты с доступными исходниками в очередь пересборки. [Как обновляются карты](docs/wiki/Data-and-Updates.md) · [Трассировка значений C#](docs/engineering/code-tree-pilot/value-trace.md).
 
 ```mermaid
 flowchart LR
-    Source["Исходники"] --> Provider["Code Tree / Graphify"]
+    Source["Исходники"] --> Provider["Code Tree"]
     Provider --> Facts["Провайдеры и моды Atlas"]
     Facts --> Snapshot["Сохранённый снимок кода"]
     Files["Документы и логи"] --> Readers["Локальные парсеры"]
@@ -263,8 +262,7 @@ flowchart LR
 | Каталог | Ответственность |
 | --- | --- |
 | [`atlas/`](atlas/) | CLI, API, хранилище, анализ, MCP, здоровье и поиск |
-| [`atlas/code_tree_adapter.py`](atlas/code_tree_adapter.py) | Поток исходников, нативный граф через C API и обновление индекса |
-| [`atlas/integrations/graphify/`](atlas/integrations/graphify/) | Изоляция Graphify и нормализация результата |
+| [`atlas/code_tree_adapter.py`](atlas/code_tree_adapter.py) | Потоковая индексация и чтение через C API |
 | [`atlas/flow_languages/`](atlas/flow_languages/) | Языковые адаптеры общего потока метода |
 | [`atlas/documents/`](atlas/documents/) | Парсеры и хранение структур документов |
 | [`atlas/research/`](atlas/research/) | Процессы сбора фактов на LangGraph |
@@ -277,8 +275,7 @@ flowchart LR
 
 | Компонент | Для чего используется |
 | --- | --- |
-| [Code Tree](https://github.com/PonomarevRA/code-tree) | Нативный граф исходников для standalone macOS и Linux |
-| [Graphify](https://github.com/Graphify-Labs/graphify) | Движок Windows и прежнего профиля запуска из исходников, пакет `graphifyy` |
+| [Code Tree](https://github.com/PonomarevRA/code-tree) | Основное извлечение символов и связей на macOS и Linux |
 | [FastAPI](https://github.com/fastapi/fastapi), [Uvicorn](https://github.com/Kludex/uvicorn) | Локальный API и HTTP-сервер |
 | [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) | MCP для клиентов и агентов |
 | [Tree-sitter](https://github.com/tree-sitter/py-tree-sitter), [Pygments](https://github.com/pygments/pygments) | Синтаксический разбор и подсветка исходников |
@@ -376,7 +373,7 @@ Native-релиз дополнительно проверяется `python pack
 - [MCP для агентов](docs/wiki/Agents-and-MCP.md), [здоровье и планирование](docs/code-health.md).
 - [Atlas Health в CI](plugins/atlas-health/README.md) сравнивает читаемость и документацию изменённых методов и отмечает строки для ревью. Проверка рекомендательная. [GitHub Actions](plugins/atlas-health/github/atlas-health.example.yml) · [GitLab CI](plugins/atlas-health/gitlab/local.example.yml) · [Как читать отчёт](docs/wiki/Atlas-Health-CI.md)
 - [Документы и логи](docs/document-maps.md), [семантический поиск](docs/semantic-search.md).
-- [Моды и независимый Graphify](docs/mods-and-graphify.md), [правила анализа](docs/analysis-mods.md).
+- [Моды Atlas](docs/mods-and-graphify.md), [правила анализа](docs/analysis-mods.md).
 - [Обновление установки](packaging/UPDATING.md), [сторонние библиотеки](docs/third-party.md).
 
 Эта страница — точка входа в документацию на GitHub. В приложении руководство

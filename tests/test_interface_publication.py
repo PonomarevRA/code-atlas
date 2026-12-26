@@ -18,7 +18,7 @@ def test_interface_edges_are_published_and_failed_enrichment_preserves_snapshot(
     """Обогащение предшествует публикации; его ошибка сохраняет рабочую ревизию и raw Graphify."""
     monkeypatch.setattr(store, "build_graph", fake_build)
 
-    def local_grouping(graph):
+    def local_grouping(graph, **options):
         """Keep publication metadata while avoiding the unrelated external Graphistry worker."""
         return enrich_graph(graph, provider_override=lambda topology: [set(topology.nodes)])
 
@@ -29,7 +29,7 @@ def test_interface_edges_are_published_and_failed_enrichment_preserves_snapshot(
     monkeypatch.setattr(store, "enrich_graph", local_grouping)
     monkeypatch.setattr("atlas.graphistry_provider._run_worker", unexpected_grouping_worker)
 
-    def resolved_graph(graph, root, *, dotnet_projects=None):
+    def resolved_graph(graph, root, *, dotnet_projects=None, **options):
         """Подменяет анализ типов, чтобы проверить отдельно атомарный контракт хранилища."""
         assert root == source_project
         assert not dotnet_projects  # The fixture has a loose C# file and no project manifest.
@@ -68,7 +68,7 @@ def test_interface_edges_are_published_and_failed_enrichment_preserves_snapshot(
         raw_bytes = raw_path.read_bytes()
         assert json.loads(raw_bytes)["edges"] == []
 
-        def failed_resolution(graph, root, *, dotnet_projects=None):
+        def failed_resolution(graph, root, *, dotnet_projects=None, **options):
             """Воспроизводит ошибку нового анализатора при повторной сборке."""
             raise RuntimeError("interface fixture failure")
 

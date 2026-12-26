@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location('atlas_packaging_graphify_grammars', ROOT / 'packaging/graphify_grammars.py')
+SPEC = importlib.util.spec_from_file_location('atlas_packaging_graphify_grammars', ROOT / 'packaging/atlas_grammars.py')
 grammars = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(grammars)
 
@@ -139,6 +139,7 @@ def test_real_graphify_sql_extraction_when_grammar_available():
     """
     if importlib.util.find_spec('tree_sitter_sql') is None:
         pytest.skip('Target-runtime Graphify SQL qualification runs where the locked grammar is installed')
+    pytest.importorskip('graphify')
     from graphify.extractors.sql import extract_sql
     result = extract_sql(Path('atlas_build_probe.sql'), content=(
         'CREATE TABLE customers (id INTEGER PRIMARY KEY);\n'

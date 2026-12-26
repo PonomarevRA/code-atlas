@@ -1,14 +1,16 @@
-"""Compare cold Atlas publications, search and graph context on public subtrees."""
+"""Measure cold native Atlas publications, search and graph context on public subtrees."""
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
 
-from benchmark_code_tree_pilot import ROOT, fingerprint
+if __package__:
+    from .benchmark_code_tree_pilot import ROOT, fingerprint
+else:
+    from benchmark_code_tree_pilot import ROOT, fingerprint
 
 SCOPES = {
     'nats': ('nats-server/server/avl', 'Insert'),
@@ -59,19 +61,17 @@ def worker(source, query):
 
 
 def compare(base, scopes):
-    """Check input identity before and after each provider. Include all catalog files on disk."""
+    """Check source identity and report only the provider actually used by the worker."""
     for name, (relative, query) in scopes.items():
         source = (base / relative).resolve(strict=True)
         row = dict(path=relative, query=query, input=fingerprint(source))
-        for provider in ('graphify', 'code-tree'):
-            env = dict(os.environ, ATLAS_GRAPH_PROVIDER=provider)
-            if provider == 'code-tree':
-                env['ATLAS_GRAPHIFY_PYTHON'] = '/unavailable-graphify'
-            command = [sys.executable, __file__, '--worker', query, str(source)]
-            output = subprocess.check_output(command, cwd=ROOT, env=env, timeout=900)
-            row[provider] = json.loads(output)
-            if fingerprint(source) != row['input']:
-                raise RuntimeError('Changed benchmark input')
+        command = [sys.executable, __file__, '--worker', query, str(source)]
+        result = json.loads(subprocess.check_output(command, cwd=ROOT, timeout=900))
+        if result['provider'] != 'code-tree':
+            raise RuntimeError('Unexpected Atlas graph provider')
+        if fingerprint(source) != row['input']:
+            raise RuntimeError('Changed benchmark input')
+        row[result['provider']] = result
         print(json.dumps({name: row}), flush=True)
 
 

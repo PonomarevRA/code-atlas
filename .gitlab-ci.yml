@@ -1,6 +1,13 @@
 stages: [build, docs]
 .native:
   stage: build
+  before_script:
+    - git init build/code-tree-source
+    - git -C build/code-tree-source fetch --depth=1 https://github.com/PonomarevRA/code-tree.git 74e97333ce01b25d672f1d2afdd2440eaa5870db
+    - git -C build/code-tree-source checkout --detach FETCH_HEAD
+    - make -C build/code-tree-source -j 2 all api
+    - export ATLAS_BUILD_CODE_TREE_DIR="$CI_PROJECT_DIR/build/code-tree-source/out/native"
+    - export ATLAS_CODE_TREE_BIN="$ATLAS_BUILD_CODE_TREE_DIR/code-tree"
   script:
     - python -m pip install -r requirements.lock -r packaging/requirements-build.txt
     - python -m atlas.architecture_cli check --root . --rules architecture-rules.json
@@ -9,7 +16,7 @@ stages: [build, docs]
     - python packaging/check_native.py
   artifacts:
     name: CodeAtlas-$CI_JOB_NAME-$CI_COMMIT_SHORT_SHA
-    paths: [dist/, packaging/install-macos.sh, packaging/install-linux.sh, packaging/install-windows.ps1, docs/wiki/]
+    paths: [dist/, packaging/install-macos.sh, packaging/install-linux.sh, docs/wiki/]
     expire_in: 14 days
   rules:
     - if: '$CI_COMMIT_TAG'
@@ -24,18 +31,6 @@ macos-arm64:
   tags: [macos, arm64]
   variables:
     ATLAS_BUILD_TARGET: darwin-arm64
-windows-x64:
-  extends: .native
-  tags: [windows, x86_64]
-  variables:
-    ATLAS_BUILD_TARGET: win32-x86_64
-windows-arm64:
-  extends: .native
-  tags: [windows, arm64]
-  variables:
-    ATLAS_BUILD_TARGET: win32-arm64
-  rules:
-    - if: '$ENABLE_WINDOWS_ARM64 == "true" && $CI_PIPELINE_SOURCE == "web"'
 linux-x64:
   extends: .native
   tags: [linux, x86_64]

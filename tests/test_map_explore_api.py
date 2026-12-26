@@ -16,7 +16,7 @@ from test_jobs import add_project, fake_build
 @pytest.fixture
 def maps(tmp_path, monkeypatch):
     """Publish separate snapshots with identical filenames and scope-specific raw IDs."""
-    def sample(root, output):
+    def sample(root, output, **options):
         """Keep provider input tiny while exercising real publication, indexing and scope guards."""
         graph = fake_build(root, output)
         graph['nodes'] = [{'id': f'{root.name}-{i}', 'label': f'Calculate{i}', 'file': 'service.py',

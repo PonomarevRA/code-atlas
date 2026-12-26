@@ -43,11 +43,11 @@ def main():
     explicit_data_dir = args.data_dir is not None
     args.data_dir = (args.data_dir or default_data_dir()).expanduser().absolute()
     if args.native_document_check:
-        from .code_tree_adapter import check_installation, selected_provider
+        from .code_tree_adapter import check_installation
         from .native_documents_check import check_native_documents
         try:
-            provider = selected_provider()
-            engine = check_installation() if provider == 'code-tree' else None
+            provider = 'code-tree'
+            engine = check_installation()
             result = check_native_documents()
             print(json.dumps({**result, 'graphProvider': provider, 'codeTree': engine}, ensure_ascii=False))
         except Exception as error:
@@ -82,13 +82,10 @@ def main():
         except RuntimeError as error:
             raise SystemExit(str(error)) from None
         return
-    if args.agent_mcp_config:
+    if args.agent_mcp_config or args.mcp_config:
         if not 1024 <= args.port <= 65535:
             parser.error("Порт должен быть от 1024 до 65535")
-        export_agent_mcp(args.port, args.project_id)
-        return
-    if args.mcp_config:
-        export_mcp(args.data_dir, args.mcp_config)
+        export_agent_mcp(args.port, args.mcp_config or args.project_id)
         return
     if not 1024 <= args.port <= 65535:
         parser.error("Порт должен быть от 1024 до 65535")
@@ -141,27 +138,6 @@ def export_agent_mcp(port: int, project_id: str | None = None) -> None:
     """Печатает конфигурацию stdio-прокси к уже работающему локальному Atlas."""
     from .agent_setup import agent_mcp_config
     print(json.dumps(agent_mcp_config(port, project_id), indent=2, ensure_ascii=False))
-
-
-def export_mcp(data_dir: Path, project_id: str):
-    """Печатает конфигурацию Graphify MCP для последнего успешного снимка."""
-    from .store import ProjectStore
-    store = ProjectStore(data_dir)
-    try:
-        if store.graph_provider == 'code-tree':
-            raise SystemExit('Code Tree uses Atlas MCP. Use --agent-mcp-config --project-id instead.')
-        graph_path = store.published_mcp_graph(project_id)
-        from .integrations.graphify.runtime import command as provider_command
-        with store.graphify_runtime.activate():
-            command = provider_command("graphify.serve", [str(graph_path)])
-        config = {"mcpServers": {"code-atlas": {
-            "command": command[0],
-            "args": command[1:],
-            "env": {"PYTHONPATH": str(ROOT)},
-        }}}
-        print(json.dumps(config, indent=2, ensure_ascii=False))
-    finally:
-        store.close()
 
 
 if __name__ == "__main__":

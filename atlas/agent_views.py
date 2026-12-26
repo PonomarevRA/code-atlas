@@ -234,7 +234,7 @@ def build_view(project_path: Path, graph: dict, request: dict) -> dict:
         "layout": layout, "metadata": {**metadata, "sourceSnapshotId": request["snapshotId"], "sourceNodeCount": len(graph["nodes"]),
             "sourceEdgeCount": len(graph["edges"]), "selectedNodeCount": len(nodes), "selectedEdgeCount": len(edges),
             "author": "agent", "schemaVersion": "agent-view-v1",
-            "kindFilterWarning": "Фильтр использует сохранённый kind; неразмеченные symbol не классифицируются по имени." if request.get("excludeKinds") and any(node.get("kind") == "symbol" for node in graph["nodes"]) else "", "note": "Пояснения написаны агентом и не являются извлечёнными фактами Graphify."}}
+            "kindFilterWarning": "Фильтр использует сохранённый kind; неразмеченные symbol не классифицируются по имени." if request.get("excludeKinds") and any(node.get("kind") == "symbol" for node in graph["nodes"]) else "", "note": "Пояснения написал агент. Их стоит сверить с исходным кодом."}}
 
 
 class AgentViewStore:

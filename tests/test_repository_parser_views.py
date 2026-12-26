@@ -7,7 +7,7 @@ import tree_sitter_c
 import tree_sitter_scala
 import tree_sitter_typescript
 
-from atlas.graphify_adapter import build_graph
+from comparison_provider import build_graph
 from atlas.parser_compat import compatible_tree
 
 C = b'#include "postgres.h"\nvoid scan(void) {\n foreach(item, items) { consume(item); }\n}\n'

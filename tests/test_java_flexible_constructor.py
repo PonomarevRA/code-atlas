@@ -5,13 +5,12 @@ from pathlib import Path
 import runpy
 
 import pytest
-from graphify.extract import _extract_generic, _JAVA_CONFIG
 from tree_sitter import Language, Parser
 import tree_sitter_java
 
 
 MODULE = runpy.run_path(str(Path(__file__).resolve().parents[1]
-    / 'resources' / 'integrations' / 'graphify' / 'java_flexible_constructor.py'))
+    / 'resources' / 'parser-views' / 'java_flexible_constructor.py'))
 SOURCE = b'''class B {
     B(int input) {
         int value = normalize(input);
@@ -31,6 +30,8 @@ def _parser():
 
 def test_java_constructor_view_preserves_pinned_extraction_without_placeholder(tmp_path):
     """The alias never becomes an edge and all genuine source coordinates are retained."""
+    pytest.importorskip('graphify')
+    from graphify.extract import _extract_generic, _JAVA_CONFIG
     path = tmp_path / 'B.java'
     path.write_bytes(SOURCE)
     previous = sha256(path.read_bytes()).hexdigest()
@@ -76,6 +77,8 @@ def test_java_constructor_view_fails_closed_outside_the_approved_subset(source):
 
 def test_java_view_rejects_extractor_drift(tmp_path):
     """A changed provider cannot quietly add edges or omit source facts through the alias."""
+    pytest.importorskip('graphify')
+    from graphify.extract import _extract_generic, _JAVA_CONFIG
     path = tmp_path / 'B.java'
     path.write_bytes(SOURCE)
     view = MODULE['normalize'](SOURCE, _parser())
@@ -87,7 +90,7 @@ def test_java_view_rejects_extractor_drift(tmp_path):
 
 def test_chunk_build_keeps_java_source_and_never_resolves_delegate_alias(tmp_path):
     """Check graph publication, source evidence and the cross-file alias collision case."""
-    from atlas.graphify_adapter import build_graph
+    from comparison_provider import build_graph
 
     root = tmp_path / 'repo'
     root.mkdir()
@@ -118,7 +121,7 @@ def test_chunk_build_keeps_java_source_and_never_resolves_delegate_alias(tmp_pat
 
 def test_chunk_build_retains_unrelated_java_parse_error(tmp_path):
     """A second genuine syntax error prevents publication of a recovered file."""
-    from atlas.graphify_adapter import build_graph
+    from comparison_provider import build_graph
 
     root = tmp_path / 'repo'
     root.mkdir()

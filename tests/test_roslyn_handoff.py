@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from atlas.integrations.graphify.chunking import read_chunk_report
+from tools.graphify_comparison.chunking import read_chunk_report
 from atlas.roslyn_facts import graphify_facts
 
 
@@ -45,6 +45,7 @@ def _respond(directory, files, payloads):
 @pytest.mark.parametrize('success', [True, False])
 def test_isolated_provider_uses_only_accepted_files(tmp_path, success):
     """Roslyn bypasses both provider passes and vendor cache. Other files stay on Graphify."""
+    pytest.importorskip('graphify')
     root, output = tmp_path.resolve() / 'src', tmp_path.resolve() / 'output'
     root.mkdir()
     output.mkdir()

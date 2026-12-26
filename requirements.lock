@@ -23,7 +23,6 @@ filelock==4.0.10
 flatbuffers==25.12.19
 fsspec==2026.9.0
 gherkin-official==42.0.1
-graphifyy==0.9.85
 graphistry==0.59.0
 h11==0.16.0
 hf-xet==1.6.0

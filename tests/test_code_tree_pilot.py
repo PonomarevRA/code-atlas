@@ -28,17 +28,7 @@ def binary(monkeypatch):
     monkeypatch.setenv('ATLAS_GRAPH_PROVIDER', 'code-tree')
     monkeypatch.setenv('ATLAS_CODE_TREE_BIN', exe)
     monkeypatch.setenv('ATLAS_GRAPHIFY_PYTHON', '/missing-provider')
-    monkeypatch.setattr(store, 'build_graph', lambda *args: pytest.fail('Graphify extraction'))
     return exe
-
-
-def test_default_and_bad_selector(monkeypatch):
-    """An invalid choice must fail instead of silently falling back to Graphify."""
-    monkeypatch.delenv('ATLAS_GRAPH_PROVIDER', raising=False)
-    assert pilot.selected_provider() == 'graphify'
-    monkeypatch.setenv('ATLAS_GRAPH_PROVIDER', 'other')
-    with pytest.raises(ValueError, match='ATLAS_GRAPH_PROVIDER'):
-        pilot.selected_provider()
 
 
 def test_binary_and_output_boundaries(tmp_path, monkeypatch):
@@ -169,7 +159,7 @@ def test_pilot_http_and_failed_rebuild(tmp_path, binary, monkeypatch):
     (root / 'calc.py').write_text('def leaf(): return 1\ndef caller(): return leaf()\n')
     with TestClient(create_app(data_dir=state), base_url='http://127.0.0.1:8765') as client:
         assert client.get('/api/health').json()['graphProvider'] == 'code-tree'
-        assert client.get('/api/integrations/graphify').json()['mode'] == 'disabled'
+        assert client.get('/api/integrations/graphify').status_code == 404
         pid, job = add_project(client, root)
         assert job['status'] == 'completed', job
         base = f'/api/projects/{pid}'
@@ -240,11 +230,12 @@ def test_detect_language(tmp_path, binary, monkeypatch):
         assert any(n['kind'] == 'embedded:sql:table' and n['name'] == 'purchases' for n in graph['nodes'])
 
 
-def test_detector_pilot_only(tmp_path, monkeypatch):
-    """The default Graphify deployment does not register a Code Tree endpoint."""
-    monkeypatch.delenv('ATLAS_GRAPH_PROVIDER', raising=False)
-    app = create_app(data_dir=tmp_path / 'state')
-    assert not any(getattr(route, 'path', '').endswith('/detect-language') for route in app.routes)
+def test_native_routes_ignore_retired_provider(tmp_path, monkeypatch):
+    """Legacy environment variables cannot select another engine or an external Python."""
+    monkeypatch.setenv('ATLAS_GRAPH_PROVIDER', 'graphify')
+    with TestClient(create_app(data_dir=tmp_path / 'state'), base_url='http://127.0.0.1') as client:
+        assert client.get('/api/health').json()['graphProvider'] == 'code-tree'
+        assert any(getattr(r, 'path', '').endswith('/detect-language') for r in client.app.routes)
 
 
 def _program(graph):

@@ -436,14 +436,13 @@ def test_cleanup_failure_retry_is_owned_and_visible(setup, monkeypatch):
     assert manager.list()['sessions'] == []
 
 
-def test_rebuild_runtime_selection_and_unknown_ids(setup):
+def test_rebuild_native_provider_and_unknown_ids(setup):
     """Rebuild selects the private owner; unknown IDs never form disk paths."""
     manager, source, _, _ = setup
-    manager.runtime_python = '/captured/python'
     created = manager.ensure(source, 'owner')
     store = handle(manager, created['sessionId'])
-    assert store.graphify_runtime.selected() == '/captured/python'
-    assert created['runtimeSelection']['python'] == '/captured/python'
+    assert created['graphProvider'] == 'code-tree'
+    assert 'runtimeSelection' not in created
     assert manager.rebuild(created['sessionId'])['job']['id'] == 'rebuild'
     assert store.rebuilds == 1
     for identifier in ('../checkout', '/', 'missing'):
@@ -550,7 +549,7 @@ def test_actual_project_store_builder_drains_before_private_folder_delete(tmp_pa
     original = 'def first():\n    return 1\n'
     (source / 'service.py').write_text(original)
     (data / 'projects.json').write_text('{"canonical":true}')
-    def extracted(checkout, output):
+    def extracted(checkout, output, **options):
         """Write a minimal raw fixture only to the real store's owned output path."""
         began.set()
         assert release.wait(5)

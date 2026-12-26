@@ -160,7 +160,7 @@ def test_runtime_modules_publish_mcp_context_and_respect_catalog_disable(tmp_pat
     """Use real Graphify nodes and builtin activation through normal enrichment and MCP."""
     from atlas.enrichment_pipeline import enrich_snapshot
     from atlas.graph_context import read_graph_node
-    from atlas.graphify_adapter import build_graph
+    from comparison_provider import build_graph
     from atlas.mod_analysis import active_analysis_rules
     from atlas.mod_store import ModStore
     from atlas.project_file_inventory import project_file_inventory

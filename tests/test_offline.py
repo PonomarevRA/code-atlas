@@ -7,7 +7,19 @@ import sys
 import pytest
 
 
-@pytest.mark.parametrize("module", ["graphify", "atlas.graphistry_worker"])
+@pytest.mark.parametrize("module", ["graphify", "graphify.__main__"])
+def test_old_provider_requests_are_rejected(module):
+    """Reject retired entry points before resolving a module in the environment."""
+    result = subprocess.run(
+        [sys.executable, "-m", "atlas.offline_runner", module],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode != 0
+    assert "atlas.graphistry_worker" in result.stderr
+
+
+@pytest.mark.parametrize("module", ["atlas.graphistry_worker"])
 def test_offline_runner_blocks_ip_and_dns_but_allows_local_ipc(module):
     """TCP, UDP и DNS отклоняются до сети; Unix socketpair остаётся рабочим."""
     script = '''

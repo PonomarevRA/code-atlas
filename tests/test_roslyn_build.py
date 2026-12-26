@@ -16,9 +16,22 @@ from atlas.store import ProjectStore, StoreError
 
 
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path, monkeypatch):
     """Keep the live provider and all of its caches inside a throwaway Atlas installation."""
+    pytest.importorskip('graphify')
+    from atlas import roslyn_build
+    from comparison_provider import build_graph
+    from atlas.mod_analysis import active_analysis_rules
+
     instance = ProjectStore(tmp_path / 'state')
+
+    def comparison_build(project, output, *, inventory, previous_raw):
+        """Isolate the historical Roslyn handoff in this comparison fixture."""
+        rules = active_analysis_rules(instance.mods, inventory=inventory)
+        with roslyn_build.activate(project, output, instance.mods, instance.data_dir, inventory, rules):
+            return build_graph(project, output)
+
+    monkeypatch.setattr('atlas.store.build_graph', comparison_build)
     try:
         yield instance
     finally:

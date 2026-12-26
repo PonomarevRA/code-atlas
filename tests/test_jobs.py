@@ -12,7 +12,7 @@ from atlas.server import create_app
 from atlas import store
 
 
-def fake_build(project: Path, output: Path) -> dict:
+def fake_build(project: Path, output: Path, **options) -> dict:
     """Пишет небольшой совместимый снимок без вызова внешнего процесса."""
     raw_path = output / "graphify-out" / "graph.json"
     raw_path.parent.mkdir(parents=True)
@@ -67,7 +67,7 @@ def test_snapshot_survives_restart_and_failed_rebuild(tmp_path, source_project, 
         captured_bytes = snapshot_path.read_bytes()
         assert "rawGraphPath" not in first_graph["metadata"]
 
-        def failing_build(*args):
+        def failing_build(*args, **options):
             """Имитирует ошибку парсера при обновлении существующего снимка."""
             raise RuntimeError("Fixture extraction failure")
 
@@ -90,7 +90,7 @@ def test_concurrent_build_rejected_and_worker_released(tmp_path, source_project,
     """Одновременная сборка не создаёт второй проект и освобождает очередь после ошибки."""
     entered, release = Event(), Event()
 
-    def slow_build(*args):
+    def slow_build(*args, **options):
         """Держит worker до завершения проверки конкурирующего запроса."""
         entered.set()
         assert release.wait(5)

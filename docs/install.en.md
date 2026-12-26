@@ -2,7 +2,7 @@
 
 [Русский](install.ru.md) · [English](install.en.md) · [Overview](../README.en.md) · [Installation by an agent](../INSTALL_AGENT.md#english)
 
-For a self-contained desktop installer, open this repository’s **Releases** tab and choose the download for your OS and CPU. Follow the release notes and verify the accompanying SHA-256. Standalone builds from the current branch bundle Code Tree on macOS and Linux. Windows builds use Graphify. The instructions below install from source.
+For a self-contained desktop installer, open this repository’s **Releases** tab and choose the download for your OS and CPU. Follow the release notes and verify the accompanying SHA-256. Standalone builds from the current branch bundle Code Tree on macOS and Linux. On Windows, use Linux under WSL for code analysis. The instructions below install from source.
 
 ## 1. Choose a directory and Python
 
@@ -53,7 +53,7 @@ If `python` selects a different Windows version, use an installed interpreter ex
 
 Keep that terminal open. Visit **http://127.0.0.1:8765** if the browser did not open. Check **http://127.0.0.1:8765/api/health**: a ready server returns `status: "ok"`. This checks HTTP readiness, not successful analysis of a project. Stop the server with `Ctrl+C` in its terminal.
 
-The source commands above use the existing Graphify environment. To run with a locally built Code Tree pair, follow [Code Tree source setup](engineering/code-tree-pilot.md#запуск).
+For source runs, prepare the CLI and C library as described in [Code Tree source setup](engineering/code-tree-pilot.md#запуск).
 
 For subsequent launches use only the last command. On macOS/Linux, `sh start.sh --open` is a convenience wrapper for the existing `.venv`; it does not install or update packages. Windows uses the Python command above. Do not run `setup-offline.sh` unless you have prepared its wheelhouse.
 
@@ -97,7 +97,7 @@ Reconnect/enable the server in the client, then **start a new chat** to refresh 
 
 The public package includes the web interface for source and data maps. Capturing an open page requires a separately supplied browser extension and AG Privacy SDK. Atlas rejects capture when protection is unavailable. [Browser maps](browser-sessions.md)
 
-The locked source environment includes Graphify and base parsers. Optional language semantic engines improve particular facts; availability depends on compatible local runtimes and enabled mods/settings. In **«Моды»** inspect engine availability, run the selected map's compatibility check, and distinguish **discovered / compatible / actually applied**. Installing the application does not prove an engine enriched a snapshot. [Mods](mods-and-graphify.md).
+Indexing requires the Code Tree CLI and library. On Windows use Linux under WSL. The locked Python environment supplies the base grammars. Optional language semantic engines improve particular facts; availability depends on compatible local runtimes and enabled mods/settings. In **«Моды»** inspect engine availability, run the selected map's compatibility check, and distinguish **discovered / compatible / actually applied**. Installing the application does not prove an engine enriched a snapshot. [Mods](mods-and-graphify.md).
 
 Semantic search needs a separately prepared local embedding model; name search and the code map work without it. Do not download an embedding model or LLM as an installation prerequisite. [Semantic search](semantic-search.md).
 

@@ -119,8 +119,9 @@ def test_cancel_and_limits_are_distinct_from_absent_imports(monkeypatch):
 
 def test_real_graphify_imports_and_reexports(tmp_path):
     """Capture Python and TypeScript files without executing them, using real provider output."""
+    pytest.importorskip('graphify')
     from graphify.extract import extract
-    from atlas.integrations.graphify.adapter import normalize_graph
+    from tools.graphify_comparison.adapter import normalize_graph
 
     sources = {
         'app/main.py': 'from lib.api import run\nimport lib.api\nimport os\nrun()\n',

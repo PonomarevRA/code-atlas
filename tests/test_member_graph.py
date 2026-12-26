@@ -136,8 +136,8 @@ def test_method_docstring_snapshot_and_deferred_accesses(tmp_path):
 def test_private_method_and_data_through_real_graphify_mcp(tmp_path):
     """The actual Graphify extractor and stdio tools retain IDs and print captured dictionary entries."""
     import asyncio
-    from atlas.graphify_adapter import build_graph
-    from atlas.mcp_bridge import describe_node
+    from comparison_provider import build_graph
+    from comparison_provider import describe_node
     project = tmp_path / 'project'; project.mkdir()
     (project / 'C.java').write_text('class C { private int count; private static final java.util.Map<String,Integer> CODES=java.util.Map.of("MOEX",4); private int read(){ count++; return CODES.get("MOEX"); } public void Show(){} }')
     raw = build_graph(project, tmp_path / 'raw')
@@ -177,7 +177,7 @@ def test_cpp_multiple_initializers_and_overloads_stay_distinct(tmp_path):
 def test_printed_graphify_member_data_survive_long_russian_comment(tmp_path):
     """Actual Graphify sorting/ASCII escaping must not push member/data facts beyond its print cap."""
     import asyncio
-    from atlas.mcp_bridge import describe_node
+    from comparison_provider import describe_node
     graph = capture(tmp_path, '.java', 'class C { private static final java.util.Map<String,Integer> CODES=java.util.Map.of("ключ",4); }')
     field = next(n for n in graph['nodes'] if n.get('dataFacts'))
     field['comment'] = 'Выбирает приоритетную бумагу с учётом рынка. ' * 50

@@ -12,8 +12,7 @@ import pytest
 from tree_sitter import Language, Parser
 import tree_sitter_swift
 
-MODULE = runpy.run_path(str(Path(__file__).parents[1] / 'resources' / 'integrations'
-                           / 'graphify' / 'swift_condition_view.py'))
+MODULE = runpy.run_path(str(Path(__file__).parents[1] / 'resources' / 'parser-views' / 'swift_condition_view.py'))
 
 
 @pytest.fixture

@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 from atlas.grouping import enrich_graph
-from atlas.graphify_adapter import normalize_graph
+from tools.graphify_comparison.adapter import normalize_graph
 
 
 def two_modules() -> dict:

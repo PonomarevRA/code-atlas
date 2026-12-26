@@ -18,7 +18,7 @@ from mcp.server.fastmcp import FastMCP
 from atlas.integration_shadow import capture_integration_shadow, load_model
 from atlas.integration_shadow_api import register_integration_shadow_routes
 from atlas.integration_shadow_mcp import register_integration_shadow_tools
-from atlas.integrations.graphify.adapter import build_graph
+from tools.graphify_comparison.adapter import build_graph
 from atlas.snapshot_objects import write_snapshot
 from atlas.store import ProjectStore, StoreError
 import atlas.integration_shadow_reader as reader

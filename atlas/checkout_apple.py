@@ -18,7 +18,7 @@ APPLE = {'.m': _OBJC, '.mm': _OBJC, '.h': _HEADER, '.metal': replace(CPP, name='
 @lru_cache(maxsize=1)
 def _objc_detector():
     """Load the same fixed language detector shipped with the standalone worker."""
-    path = resource_root() / 'resources/integrations/graphify/apple_sources.py'
+    path = resource_root() / 'resources/parser-views/apple_sources.py'
     return runpy.run_path(str(path))['objc_source']
 
 

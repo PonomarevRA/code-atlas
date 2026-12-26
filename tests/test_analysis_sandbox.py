@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from atlas.integrations.graphify import adapter, runtime
+from tools.graphify_comparison import adapter, runtime
 from atlas.semantic_process import analyzer_environment, outside_checkout
 from atlas.semantic_providers import python, typescript
 from atlas import sandbox_launcher as launcher
@@ -173,7 +173,7 @@ def test_seatbelt_denies_loopback_and_foreign_files(tmp_path):
     import socket
     (tmp_path / 'source').mkdir()
     (tmp_path / 'state').mkdir()
-    args, env = launcher.native_command(tmp_path, False)
+    args, env = launcher.native_command(tmp_path, False, checkout=tmp_path / 'source')
     probe = """
 import socket
 import sys
@@ -217,7 +217,9 @@ def test_real_sandbox(tmp_path, backend):
 
     async def scenario():
         """Use only the public stdio interface for the final search."""
-        params = StdioServerParameters(command=sys.executable, args=[*args, '--mcp'])
+        engine = {key: os.environ[key] for key in ('ATLAS_CODE_TREE_BIN', 'ATLAS_CODE_TREE_LIB')
+                  if key in os.environ}
+        params = StdioServerParameters(command=sys.executable, args=[*args, '--mcp'], env=engine)
         async with stdio_client(params) as (r, w), ClientSession(r, w) as session:
             await session.initialize()
 
@@ -265,3 +267,30 @@ def test_strict_worker_starts_once_and_fails_closed(tmp_path, monkeypatch, mcp):
     assert launcher.run(tmp_path, mcp, 'docker', True) == 1
     assert len(launched) == 1 and '--check' not in launched[0]
     assert ('--mcp' in launched[0]) == mcp
+
+def test_native_graph_worker_receives_only_the_checked_pair(tmp_path, monkeypatch):
+    """Reject source and staging tools, keep unrelated artifact workers on the base profile."""
+    from atlas.sandbox_macos import command
+    private = tmp_path / 'private'
+    source = tmp_path / 'checkout'
+    for directory in (private, source):
+        directory.mkdir()
+    binary = tmp_path / 'code-tree'
+    binary.touch(mode=0o755)
+    library = tmp_path / 'libcodetree.dylib'
+    library.touch()
+    monkeypatch.setenv('ATLAS_CODE_TREE_BIN', str(binary))
+    monkeypatch.setenv('ATLAS_CODE_TREE_LIB', str(library))
+    monkeypatch.setenv('ATLAS_SECRET_TEST', 'secret')
+    args, env = launcher.native_command(private, False, checkout=source)
+    assert 'ATLAS_SECRET_TEST' not in env
+    assert f'-DTREE_BIN={binary.resolve()}' in args
+    assert f'-DTREE_LIB={library.resolve()}' in args
+    base = command(source, private, ['python'])
+    assert not any('TREE_BIN' in arg or 'TREE_LIB' in arg for arg in base)
+    for folder in (private, source):
+        untrusted = folder / 'library'
+        untrusted.touch()
+        monkeypatch.setenv('ATLAS_CODE_TREE_LIB', str(untrusted))
+        with pytest.raises(SystemExit, match='trusted Code Tree'):
+            launcher.native_command(private, False, checkout=source)

@@ -11,7 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from .api_models import AgentSearchInput
+from .api_models import AgentSearchInput, ValueTraceInput
 from .test_coverage_mcp import project_test_coverage, validate_coverage_query
 from .node_comments import COMMENT_FIELDS
 from .data_mcp import register_data_tools
@@ -277,6 +277,23 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
         if cursor is not None:
             body['cursor'] = cursor
         return await request("POST", f"/api/projects/{quote(projectId, safe='')}/graph-neighbors", body)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def trace_value(snapshotId: str, points: Annotated[list[str], Field(min_length=1, max_length=64)],
+                          projectId: str | None = None,
+                          direction: Literal["backward", "forward", "both"] = "backward",
+                          budget: Annotated[int, Field(strict=True, ge=1, le=2000)] = 250) -> dict:
+        """Trace C# values and null guards in a published Code Tree snapshot.
+
+        Use 1–64 project-relative file.cs:line:column positions (one-based UTF-16).
+        backward finds sources, forward follows uses. Inspect trace.status and
+        trace.roots[].coverage. Only resolved calls are covered, even for guarded paths.
+        """
+        if data_map_id is not None:
+            raise ValueError("Трассировка значений доступна только для карты кода.")
+        selected = selected_project(projectId)
+        body = ValueTraceInput(snapshotId=snapshotId, points=points, direction=direction, budget=budget)
+        return await request('POST', f'/api/projects/{quote(selected, safe="")}/trace-value', body.model_dump())
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def open_analysis_context(snapshotId: str, projectId: str | None = None) -> dict:

@@ -8,9 +8,9 @@ import subprocess
 import tempfile
 import time
 
-from ...runtime_paths import worker_creation_flags
-from ...semantic_process import analyzer_environment
-from ... import roslyn_build
+from atlas.runtime_paths import worker_creation_flags
+from atlas.semantic_process import analyzer_environment
+from atlas import roslyn_build
 from .runtime import command as provider_command, current_info
 
 MAX_RELATION_ISSUES = 12
@@ -179,7 +179,7 @@ def _checkpoint(path: Path) -> tuple[int, int]:
         if not count.isdecimal():
             return (0, 0)
         stage = STAGES.index(name)
-        from ...build_progress import active_progress
+        from atlas.build_progress import active_progress
         reporter = active_progress()
         current = (stage, int(count))
         if reporter is not None:
@@ -325,9 +325,9 @@ def _read_result(output_parent: Path, chunked: bool, project_path: Path) -> dict
                 graph['metadata']['parserAdaptations'] = graph['metadata']['chunkAnalysis']['parserAdaptations']
             diagnostics = graph['metadata']['chunkAnalysis'].get('analysisDiagnostics')
             if diagnostics is not None:
-                from ...analysis_diagnostics import attach_diagnostics
+                from atlas.analysis_diagnostics import attach_diagnostics
                 if graph['metadata']['chunkAnalysis'].get('parseErrorIndices'):
-                    from ...c_partial_declarations import recover_c_definitions
+                    from atlas.c_partial_declarations import recover_c_definitions
                     recover_c_definitions(graph, project_path)
                 attach_diagnostics(graph, diagnostics)
         except (OSError, ValueError, TypeError) as error:

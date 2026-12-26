@@ -56,7 +56,7 @@ def worker(provider, source, work):
     """Isolate provider imports, output and caches in one child process per build."""
     sys.path.insert(0, str(ROOT))
     if provider == 'graphify':
-        from atlas.graphify_adapter import build_graph
+        from tools.graphify_comparison.adapter import build_graph
     else:
         from atlas.code_tree_adapter import build_graph
     output = work / 'build'

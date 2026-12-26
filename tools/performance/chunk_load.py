@@ -136,7 +136,7 @@ def make_corpus(root, language, count):
 
 def provider_case(language, count):
     """Run actual provider subprocesses and require exact raw node/edge parity."""
-    from atlas.integrations.graphify.adapter import build_graph
+    from tools.graphify_comparison.adapter import build_graph
     with tempfile.TemporaryDirectory(prefix='atlas-load-provider-') as folder:
         base = Path(folder)
         corpus = base / 'corpus'
@@ -172,7 +172,7 @@ def provider_case(language, count):
 
 def provider_cache_case(language, count):
     """Require warm reuse and complete fresh resolution after source/config changes."""
-    from atlas.integrations.graphify.adapter import build_graph
+    from tools.graphify_comparison.adapter import build_graph
     with tempfile.TemporaryDirectory(prefix='atlas-load-provider-cache-') as folder:
         base = Path(folder)
         corpus = base / 'corpus'

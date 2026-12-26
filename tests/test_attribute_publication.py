@@ -9,14 +9,14 @@ from fastapi.testclient import TestClient
 
 from atlas import store, enrichment_pipeline
 from atlas.mcp_graph import build_mcp_graph
-from atlas.mcp_bridge import describe_node, query_graph
+from comparison_provider import describe_node, query_graph
 from atlas.node_description import build_node_description
 from atlas.server import create_app
 from atlas.grouping import enrich_graph
 from test_jobs import add_project, fake_build, wait_for_job
 
 
-def attribute_snapshot(graph, root):
+def attribute_snapshot(graph, root, **options):
     """Создаёт фиксированные факты для проверки публикации, независимо от AST-сканера."""
     result = deepcopy(graph)
     attribute = {'id': 'attr:example', 'label': 'HttpPost("calculate")', 'name': 'HttpPost',
@@ -35,7 +35,7 @@ def attribute_snapshot(graph, root):
 
 def test_attributes_publish_atomically_and_survive_source_changes(tmp_path, monkeypatch):
     """Lazy MCP читает каноническую карту; ошибка производной не меняет факты и raw bytes."""
-    def local_grouping(graph):
+    def local_grouping(graph, **options):
         """Publication is independent of the separately tested external Graphistry worker."""
         return enrich_graph(graph, provider_override=lambda topology: [set(topology.nodes)])
 
@@ -102,6 +102,7 @@ def test_attributes_publish_atomically_and_survive_source_changes(tmp_path, monk
 
 def test_mcp_export_preserves_parallel_relations_and_graphify_reads_attributes(tmp_path):
     """Настоящий Graphify MCP находит synthetic attribute и его исходного владельца."""
+    pytest.importorskip('graphify')
     from graphify.serve import _load_graph
     graph = attribute_snapshot({'nodes': [{'id': 'first', 'label': 'Controller', 'file': 'Controller.cs', 'line': 4}],
                                 'edges': [], 'metadata': {}}, tmp_path)
@@ -141,6 +142,7 @@ def test_graphify_projection_distinguishes_unknown_from_empty(tmp_path):
         attributes = node['attributes']
         assert attributes['atlas.attributesStatus'] == node['id']
         assert attributes['atlas.attributesTruncated'] == (node['id'] != 'parsed')
+    pytest.importorskip('graphify')
     path = tmp_path / 'mcp-graph.json'
     store.write_json(path, projected)
     for status in ('unavailable', 'parsed', 'partial'):

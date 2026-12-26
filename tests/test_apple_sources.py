@@ -4,7 +4,7 @@ from hashlib import sha256
 import pytest
 
 from atlas.build_progress import early_search_capabilities
-from atlas.graphify_adapter import build_graph
+from comparison_provider import build_graph
 from test_checkout_file_search import running_checkout
 from test_checkout_web_search import _proxy_search
 

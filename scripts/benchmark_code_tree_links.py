@@ -15,7 +15,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
-from atlas import code_tree_adapter, graphify_adapter
+from atlas import code_tree_adapter
+from tools.graphify_comparison import adapter as graphify_adapter
 from scripts.benchmark_code_tree_pilot import fingerprint, source_keys
 
 

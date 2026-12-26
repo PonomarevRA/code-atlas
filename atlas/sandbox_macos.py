@@ -45,7 +45,15 @@ INTEL_PROFILE = """
 """
 
 
-def command(source, state, worker):
+# Only the graph worker may execute the pinned CLI. Other sandboxes keep the base policy.
+CODE_TREE_PROFILE = """
+(allow process-exec (literal (param "TREE_BIN")))
+(allow file-read* file-map-executable
+    (literal (param "TREE_BIN")) (literal (param "TREE_LIB")))
+"""
+
+
+def command(source, state, worker, *, code_tree=None):
     """Read only the staged source, installed runtime, bundled data and required system libraries."""
     resources = resource_root()
     runtime = Path(sys.prefix).resolve()
@@ -59,6 +67,9 @@ def command(source, state, worker):
              'BASE': base, 'RUNTIME': runtime, 'APP': resources / 'atlas',
              'MODS': resources / 'mods', 'RESOURCES': resources / 'resources'}
     profile = PROFILE
+    if code_tree is not None:
+        paths['TREE_BIN'], paths['TREE_LIB'] = code_tree
+        profile += CODE_TREE_PROFILE
     if os.uname().machine == 'x86_64':
         profile += INTEL_PROFILE
     elif base.is_relative_to('/opt/homebrew/Cellar'):

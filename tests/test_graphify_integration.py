@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from atlas.graphify_adapter import GraphifyError, build_graph, normalize_graph
-from atlas.mcp_bridge import _call_tools, describe_node, query_graph
+from comparison_provider import GraphifyError, build_graph, normalize_graph
+from comparison_provider import _call_tools, describe_node, query_graph
 from conftest import source_snapshot
 
 
@@ -102,8 +102,8 @@ def test_corrupt_graph_is_rejected(raw, tmp_path):
         normalize_graph(raw, tmp_path / "graph.json")
 
 
-def test_api_build_and_description_use_real_local_graphify(source_project, tmp_path):
-    """Проходит пользовательский путь HTTP → worker → Graphify → stdio MCP."""
+def test_api_build_and_description_use_code_tree(source_project, tmp_path):
+    """Проходит пользовательский путь HTTP → Code Tree → описание и поиск по снимку."""
     from fastapi.testclient import TestClient
     from atlas.server import create_app
     from test_jobs import add_project
@@ -118,13 +118,13 @@ def test_api_build_and_description_use_real_local_graphify(source_project, tmp_p
         node = next(node for node in graph["nodes"] if "normalize" in node["label"].lower())
         response = client.post(f"/api/projects/{project_id}/describe", json={"nodeId": node["id"], "snapshotId": graph["metadata"]["snapshotId"]})
         assert response.status_code == 200, response.text
-        assert response.json()["provider"] == "Graphify MCP"
+        assert response.json()["provider"] == "Atlas · Code Tree"
         assert "normalize" in response.json()["text"].lower()
         missing = client.post(f"/api/projects/{project_id}/describe", json={"nodeId": "does-not-exist", "snapshotId": graph["metadata"]["snapshotId"]})
         assert missing.status_code == 404
         query = client.post(f"/api/projects/{project_id}/query", json={"question": "normalize", "snapshotId": graph["metadata"]["snapshotId"]})
         assert query.status_code == 200, query.text
-        assert query.json()["tools"] == ["query_graph"]
+        assert query.json()["tools"] == ["search_nodes"]
     assert source_snapshot(source_project) == before
 
 

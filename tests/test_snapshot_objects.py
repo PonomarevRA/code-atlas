@@ -361,7 +361,7 @@ def test_actual_store_rebuild_interns_measured_health_times(tmp_path, monkeypatc
     root.mkdir()
     (root / 'a.py').write_text('def run():\n    return 42\n')
 
-    def provider(project, output):
+    def provider(project, output, **options):
         """
         Keep extraction deterministic while the actual Atlas enrichment runs normally.
         """

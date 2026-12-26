@@ -1,3 +1,2 @@
-# Development/bundled installation; runtime selections can use a separate provider venv.
+# Atlas application and native distribution dependencies.
 -r requirements-core.in
--r resources/integrations/graphify/requirements.in

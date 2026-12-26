@@ -18,7 +18,7 @@ GitLab pipeline содержит соответствующие jobs с platform
 или быстрее. Инструкции установки и технические детали ведите отдельно.
 
 Основная проверка: `python -m pytest -q`. Кроме тестов, релиз проверяется реальным
-запуском standalone, Graphify extraction, MCP handshake, PNG и повторной
+запуском standalone, Code Tree extraction, MCP handshake, PNG и повторной
 установкой с неизменной базой. Результат одной ОС не доказывает остальные.
 
 Отдельный Git нужен только для clone/diff/wiki. Иконка создана для Code Atlas;

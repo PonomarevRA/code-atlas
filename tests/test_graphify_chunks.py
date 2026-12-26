@@ -11,9 +11,9 @@ import sys
 
 import pytest
 
-from atlas.graphify_adapter import GraphifyError, build_graph
-from atlas.integrations.graphify.chunking import read_chunk_report
-from atlas.integrations.graphify.runtime import GraphifyRuntime
+from comparison_provider import GraphifyError, build_graph
+from tools.graphify_comparison.chunking import read_chunk_report
+from tools.graphify_comparison.runtime import GraphifyRuntime
 from atlas.member_graph import enrich_member_graph
 from atlas.attribute_graph import enrich_attribute_graph
 
@@ -194,6 +194,7 @@ def test_independent_runtime_uses_same_chunk_protocol(tmp_path):
     """
     The external interpreter runs the standalone worker with no Atlas import.
     """
+    pytest.importorskip("graphify", reason="Historical interpreter comparison only")
     root = tmp_path / 'source'
     root.mkdir()
     for filename, content in SOURCES['python'].items():
@@ -250,6 +251,7 @@ def test_changed_source_during_provider_work_is_not_published(tmp_path, monkeypa
     """
     The source fence rejects facts assembled from different file revisions.
     """
+    pytest.importorskip('graphify')
     import graphify.extract as provider
     worker = worker_module()
     root, output = tmp_path / 'source', tmp_path / 'output'
@@ -286,6 +288,7 @@ def test_configuration_mutation_during_global_resolution_is_rejected(tmp_path, m
     """
     The report and persistent cache are published only for one configuration revision.
     """
+    pytest.importorskip('graphify')
     import graphify.extract as provider
     worker = worker_module()
     root, output = tmp_path / 'source', tmp_path / 'output'
@@ -455,6 +458,7 @@ def test_diagnostic_replay_does_not_bypass_final_source_fence(tmp_path, monkeypa
     Returns:
         None; assertions verify the documented contract or raise on a mismatch.
     """
+    pytest.importorskip('graphify')
     import graphify.extract as provider
     worker = worker_module()
     root, output = tmp_path / 'source', tmp_path / 'output'

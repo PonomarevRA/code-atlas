@@ -3,10 +3,9 @@ from copy import deepcopy
 from pathlib import Path
 import runpy
 
-import graphify.extract as provider
 import pytest
 
-from atlas.graphify_adapter import normalize_graph
+from tools.graphify_comparison.adapter import normalize_graph
 from atlas.roslyn_facts import graphify_facts
 
 
@@ -56,6 +55,7 @@ def test_variant_merge_keeps_stable_declarations_and_repeated_sites(tmp_path):
                                                          ('', False, False), (None, False, False)])
 def test_provider_global_binding_has_no_bare_or_overload_guess(tmp_path, monkeypatch, receiver, overload, expected):
     """Resolve explicit receiver evidence via Graphify, keeping unsupported sites unresolved."""
+    provider = pytest.importorskip('graphify.extract')
     root = tmp_path / 'source'
     root.mkdir()
     rows = [source('A', 'Run'), source('B', 'Value', overload=overload)]
@@ -98,6 +98,7 @@ def test_mixed_success_or_foreign_variant_requires_fallback(tmp_path):
 def test_global_member_calls_require_visible_target_and_arity(tmp_path, monkeypatch, project, framework,
                                                            refs, count, expected):
     """Reproduce the 1.0 name-only edge in the provider and check Atlas's final correction."""
+    provider = pytest.importorskip('graphify.extract')
     worker = Path(__file__).parents[1] / 'resources/integrations/graphify/chunk_worker.py'
     guard = runpy.run_path(str(worker))['_CallEvidence']()
     caller, target = source('A', 'Run'), source('B', 'Value')

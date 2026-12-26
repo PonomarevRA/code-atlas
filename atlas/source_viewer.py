@@ -1,5 +1,6 @@
 """Ограниченное чтение исходного файла узла из текущей рабочей директории."""
 
+from collections.abc import Callable
 import errno
 import hashlib
 import os
@@ -45,11 +46,15 @@ def _source_path(project_path: Path, node: dict) -> tuple[Path, Path]:
     return root, relative
 
 
-def _read_regular_file(root: Path, relative: Path, max_bytes: int = MAX_SOURCE_BYTES) -> bytes:
+def _read_regular_file(
+    root: Path, relative: Path, max_bytes: int = MAX_SOURCE_BYTES, *,
+    observe: Callable[[os.stat_result, os.stat_result], None] | None = None,
+) -> bytes:
     """Открывает путь без symlink с заданным внутренним бюджетом; исходник ограничен 1 МиБ.
 
     Проверка каждого сегмента через dir_fd не позволяет подменить промежуточный
     каталог ссылкой после проверки границ. O_NONBLOCK исключает зависание на FIFO.
+    При успешном чтении POSIX observe получает метаданные того же дескриптора до и после.
     """
     if os.name == "nt":
         from .windows_source import read_windows_file
@@ -77,6 +82,8 @@ def _read_regular_file(root: Path, relative: Path, max_bytes: int = MAX_SOURCE_B
         while len(content) <= max_bytes:
             chunk = os.read(file_fd, min(65536, max_bytes + 1 - len(content)))
             if not chunk:
+                if observe is not None:
+                    observe(info, os.fstat(file_fd))
                 return bytes(content)
             content.extend(chunk)
         raise SourceError(size_message, 413)

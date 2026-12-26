@@ -5,7 +5,7 @@ from hashlib import sha256
 from atlas.enrichment_pipeline import enrich_snapshot
 from atlas.execution_path import build_execution_path
 from atlas.graph_context import read_graph_node
-from atlas.graphify_adapter import build_graph
+from comparison_provider import build_graph
 from atlas.mod_analysis import active_analysis_rules
 from atlas.mod_store import ModStore
 from atlas.project_file_inventory import project_file_inventory

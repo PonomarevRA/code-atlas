@@ -64,7 +64,7 @@ SKILLS = {
 }
 TOOLS = ["list_projects", "get_map_progress", "search_task", "search_stream", "search_nodes", "get_node", "get_neighbors", "describe_node",
          "open_analysis_context", "close_analysis_context", "get_analysis_section",
-         "get_method_flow_chunk", "get_semantic_engine_status", *ENGINE_TOOLS,
+         "get_method_flow_chunk", "trace_value", "get_semantic_engine_status", *ENGINE_TOOLS,
          "get_test_coverage", "search_documentation", "index_documentation",
          "get_documentation_index", "create_view", "get_view", *DATA_TOOLS, *DOCUMENT_TOOLS,
          *DOCUMENT_SEARCH_TOOLS, *REFERENCE_TOOLS, *LIBRARY_TOOLS, *HEALTH_TOOLS, *TEST_DATA_TOOLS, *HTML_TOOLS, *BROWSER_TOOLS, *ARCHITECTURE_TOOLS,
@@ -196,7 +196,7 @@ def agent_guide(payload: dict) -> str:
         '```json', '{"mode":"patch","paths":{"enginePath":"/absolute/path"}}', '```',
         "Use the allowed field names returned by discovery; enginePath is an example and is not valid for every language.",
         'Restore one field with {"mode":"patch","paths":{"enginePath":""}}; restore the whole mod with {"mode":"replace","paths":{}}.',
-        "These preferences are host-global across maps; editing them does not enable an Off mod or rebuild Graphify.",
+        "These preferences are host-global across maps; editing them does not enable an Off mod or rebuild a code map.",
         "The page offers per-field automatic reset, all-profile reset, candidate fill and explicit Save paths. Filling is not saving.",
         "After saving, use the selected map compatibility check; settings.configuration documents the pinned HTTP recheck operation.",
         "MCP equivalents: inspect_semantic_engine_settings and set_semantic_engine_paths. Inspecting a page is not permission to mutate settings.",

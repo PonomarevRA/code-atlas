@@ -14,12 +14,10 @@ python -m pip install -r requirements.lock -r packaging/requirements-build.txt
 python packaging/build.py
 ```
 
-The official macOS and Linux workflow builds the pinned Code Tree CLI and C API from the same revision and passes the absolute native output directory as `ATLAS_BUILD_CODE_TREE_DIR`. For a local Code Tree build, use the [same setup](../docs/engineering/code-tree-pilot.md#сборка-приложения-с-code-tree). A manual build without that directory uses Graphify. Windows uses Graphify.
-
-PyInstaller onedir includes Python, the selected graph provider, grammars, Graphistry/igraph, Pillow, web assets, skill and wiki. Build does not install packages itself. Put the licensed Noto font/license and icon variants in `packaging/assets` before building. Root CI owns signing/publishing; unsigned local macOS builds are not notarized.
+PyInstaller includes Python, grammars, Graphistry/igraph, Pillow, web assets, skills and the wiki. macOS and Linux bundle the Code Tree CLI and C API. Use the [qualified Code Tree revision](../docs/engineering/code-tree-pilot.md#сборка-приложения-с-code-tree) and set `ATLAS_BUILD_CODE_TREE_DIR` to its build directory if it is outside the adjacent `../code-tree/out/native` or `PATH`. Code Tree requires POSIX memory mapping. Build on macOS or Linux. Windows users can run the Linux service in WSL. Put the licensed Noto font/license and icon variants in `packaging/assets` before building. Root CI owns signing/publishing; unsigned local macOS builds are not notarized.
 
 Offline grammar checks parse SQL, Erlang, R and Terraform fixtures before compilation.
-Graphify uses `tree-sitter-language-pack==0.11.0` for Erlang and R. Only these
+Atlas uses `tree-sitter-language-pack==0.11.0` for Erlang and R. Only these
 two bindings from the pack are bundled. The build includes the four grammar wheels' license files
 and separate notices for [Erlang](https://github.com/WhatsApp/tree-sitter-erlang)
 and [R](https://github.com/r-lib/tree-sitter-r).

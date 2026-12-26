@@ -3,6 +3,6 @@
 !atlas/**/*.py
 !atlas/semantic_providers/*.cjs
 !mods/**/mod.json
-!resources/integrations/graphify/*.py
+!resources/parser-views/*.py
 !resources/code-health/**/*.json
 !resources/code-patterns/*.json

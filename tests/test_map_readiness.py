@@ -9,7 +9,7 @@ import pytest
 
 from atlas import agent_mcp, store
 from atlas.build_progress import BuildProgress, track_build
-from atlas.integrations.graphify.adapter import _checkpoint
+from tools.graphify_comparison.adapter import _checkpoint
 from atlas.map_readiness import build_readiness, documentation_progress
 from atlas.mcp_transport import _pending_progress
 from atlas.server import create_app
@@ -62,7 +62,7 @@ def test_project_progress_tracks_rebuild_and_failure_without_graph_reads(tmp_pat
     """A previous snapshot remains distinguishable while a replacement builds or fails."""
     started, release = Event(), Event()
 
-    def extracting(root, output):
+    def extracting(root, output, **options):
         started.set()
         assert release.wait(10)
         graph = fake_build(root, output)
@@ -102,7 +102,7 @@ def test_project_progress_tracks_rebuild_and_failure_without_graph_reads(tmp_pat
         started.clear()
         release.clear()
 
-        def fail(*args):
+        def fail(*args, **options):
             started.set()
             assert release.wait(10)
             raise RuntimeError('failed replacement')

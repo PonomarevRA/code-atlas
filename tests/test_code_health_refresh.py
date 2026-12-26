@@ -105,7 +105,7 @@ def test_health_failure_does_not_fail_map_and_retry_is_explicit(tmp_path,source_
 def test_refresh_never_turns_unknown_dependencies_into_health_score(tmp_path,source_project,monkeypatch):
     """Completed means job completion, while unresolved calls still produce an unknown H."""
     from atlas.code_health_source import parse_health_source
-    def build(root,output):
+    def build(root,output, **options):
         """Capture a real Python declaration with an unresolved external call."""
         graph=fake_build(root,output)
         graph['nodes']=parse_health_source('a.py',b'def run():\n    return unknown_client.send()\n')['methods']

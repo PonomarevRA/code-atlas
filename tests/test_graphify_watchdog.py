@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from atlas.integrations.graphify import adapter
+from tools.graphify_comparison import adapter
 
 
 class ClockedWorker:

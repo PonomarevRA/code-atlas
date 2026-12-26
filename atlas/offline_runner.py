@@ -42,9 +42,8 @@ def main():
     """
     Выполняет только согласованные модули анализа без доступа к сети.
     """
-    allowed = {"graphify", "graphify.serve", "atlas.graphistry_worker", "graphify-chunks"}
-    if len(sys.argv) < 2 or sys.argv[1] not in allowed:
-        raise SystemExit("Ожидается модуль graphify, graphify.serve или atlas.graphistry_worker")
+    if len(sys.argv) < 2 or sys.argv[1] != 'atlas.graphistry_worker':
+        raise SystemExit("Ожидается модуль atlas.graphistry_worker")
     module = sys.argv[1]
     sys.argv = sys.argv[1:]
     socket.socket = OfflineSocket
@@ -52,12 +51,7 @@ def main():
     socket.getaddrinfo = deny_network
     socket.gethostbyname = deny_network
     socket.gethostbyname_ex = deny_network
-    if module == 'graphify-chunks':
-        from .runtime_paths import resource_root
-        script = resource_root() / 'resources' / 'integrations' / 'graphify' / 'chunk_worker.py'
-        runpy.run_path(str(script), run_name='__main__')
-    else:
-        runpy.run_module(module, run_name="__main__", alter_sys=True)
+    runpy.run_module(module, run_name="__main__", alter_sys=True)
 
 
 if __name__ == "__main__":

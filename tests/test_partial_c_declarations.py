@@ -6,8 +6,8 @@ import pytest
 from atlas.agent_views import search_nodes
 from atlas.analysis_diagnostics import diagnostic_summary
 from atlas.c_partial_declarations import recover_c_definitions
-from atlas.graphify_adapter import build_graph
-from atlas.integrations.graphify.chunking import _validate_parse_indices
+from comparison_provider import build_graph
+from tools.graphify_comparison.chunking import _validate_parse_indices
 
 SOURCE = b'int *useful(void) { return 0; }\nint damaged(void) { return +; }\n'
 

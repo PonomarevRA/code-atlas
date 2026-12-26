@@ -25,6 +25,35 @@ class NodeInput(BaseModel):
     snapshotId: str = Field(min_length=1, max_length=128)
 
 
+class ValueTraceInput(BaseModel):
+    """C# positions use project-relative paths and one-based UTF-16 coordinates."""
+
+    snapshotId: str = Field(min_length=1, max_length=128)
+    points: list[Annotated[str, Field(min_length=6, max_length=4118)]] = Field(min_length=1, max_length=64)
+    direction: Literal["backward", "forward", "both"] = "backward"
+    budget: int = Field(default=250, strict=True, ge=1, le=2000)
+    model_config = {"extra": "forbid"}
+
+    @model_validator(mode="after")
+    def validate_points(self):
+        """Reject ambiguous paths and values that could be truncated by the C interface."""
+        for point in self.points:
+            path, separator, coordinates = point.partition(":")
+            if not separator or not path.endswith(".cs") or len(path.encode()) > 4096:
+                raise ValueError("Expected relative file.cs:line:column")
+            if "\\" in path or any(ord(char) < 32 for char in path):
+                raise ValueError("Invalid path")
+            if any(part in ("", ".", "..") for part in path.split("/")):
+                raise ValueError("Expected a canonical project-relative path")
+            parts = coordinates.split(":")
+            if len(parts) != 2:
+                raise ValueError("Expected line:column")
+            for value in parts:
+                if not value.isascii() or not value.isdigit() or len(value) > 10 or not 1 <= int(value) < 2**32 - 1:
+                    raise ValueError("Expected positive UTF-16 coordinates")
+        return self
+
+
 class FragmentInput(BaseModel):
     """Decoded text stays on stdin. Only an optional API identifier can enter argv."""
     fragment: str = Field(max_length=16384, strict=True)

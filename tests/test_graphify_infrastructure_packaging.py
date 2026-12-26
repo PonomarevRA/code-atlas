@@ -7,14 +7,14 @@ from types import SimpleNamespace
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location('atlas_grammar_probe', ROOT / 'packaging/graphify_grammars.py')
+SPEC = importlib.util.spec_from_file_location('atlas_grammar_probe', ROOT / 'packaging/atlas_grammars.py')
 grammars = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(grammars)
 
 
 def test_offline_grammar_build_contract():
     """Ensure all provider pins are locked and PyInstaller limits the pack to Erlang and R."""
-    for path in ('requirements.lock', 'resources/integrations/graphify/requirements.in'):
+    for path in ('requirements.lock', 'requirements-core.in'):
         requirements = (ROOT / path).read_text().splitlines()
         for name, version in grammars.INFRASTRUCTURE_PINS.items():
             assert f'{name}=={version}' in requirements

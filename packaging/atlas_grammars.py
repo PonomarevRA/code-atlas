@@ -1,4 +1,4 @@
-"""Fail before native packaging if a required offline Graphify grammar cannot parse."""
+"""Fail before native packaging if a required offline Atlas grammar cannot parse."""
 
 from importlib import import_module, metadata
 
@@ -31,7 +31,7 @@ def _check_pin(distribution, expected):
 
 
 def _check_grammar(name, distribution, version, source):
-    """Parse source bytes via Graphify's binding and return the distribution and version.
+    """Parse source bytes via the pinned binding and return the distribution and version.
 
     Raise RuntimeError if the exact pin is missing, the ABI is incompatible or the
     fixture yields a syntax error or an empty tree. No project files are opened.

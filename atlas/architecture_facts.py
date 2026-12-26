@@ -109,6 +109,11 @@ def _module_name(file: str, python_root: str = '.') -> str | None:
 def _python_imports(file: str, text: str, modules: dict, python_root: str) -> list[tuple[str, int]]:
     """Извлекает все AST import, включая вложенные; динамический runtime вне контракта."""
     tree = ast.parse(text, filename=file)
+    return resolve_python_imports(python_import_names(file, tree, python_root), file, modules)
+
+
+def python_import_names(file, tree, python_root='.'):
+    """Return lexical module names and lines without binding them to one snapshot."""
     name = _module_name(file, python_root)
     if name is None:
         raise ValueError('source outside configured Python root')
@@ -127,13 +132,20 @@ def _python_imports(file: str, text: str, modules: dict, python_root: str) -> li
             base = '.'.join(prefix + ([node.module] if node.module else []))
             names = [base]
             names.extend((base + '.' if base else '') + alias.name for alias in node.names if alias.name != '*')
-        for name in names:
-            # Лексический import включает пакеты-предки; это не утверждение runtime binding.
-            pieces = name.split('.')
-            for end in range(1, len(pieces) + 1):
-                target = modules.get('.'.join(pieces[:end]))
-                if target and target != file:
-                    result.add((target, node.lineno))
+        for imported in names:
+            result.add((imported, node.lineno))
+    return result
+
+
+def resolve_python_imports(names, file, modules):
+    """Resolve package ancestors and leaves only against known, unambiguous project paths."""
+    result = set()
+    for name, line in names:
+        pieces = name.split('.')
+        for end in range(1, len(pieces) + 1):
+            target = modules.get('.'.join(pieces[:end]))
+            if target and target != file:
+                result.add((target, line))
     return sorted(result)
 
 

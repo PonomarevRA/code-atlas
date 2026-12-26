@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from atlas import file_language_context as contexts
 from atlas.enrichment_pipeline import enrich_snapshot
 from atlas.graph_context import read_graph_node
-from atlas.graphify_adapter import build_graph
+from atlas.code_tree_adapter import build_graph
 from atlas.mod_analysis import active_analysis_rules
 from atlas.mod_analysis_models import AnalysisProjectRule
 from atlas.mod_store import ModStore
@@ -160,7 +160,7 @@ def test_checkout_honors_host_off_without_sharing_custom_mods(tmp_path):
     host = ModStore(data)
     host.enable('language-erlang', None, False)
     manager = CheckoutMaps(data)
-    store, _ = manager._new_store(tmp_path / 'private', None)
+    store, _ = manager._new_store(tmp_path / 'private')
     try:
         rules = _rules(store.mods, root)
         assert {r['language'] for r in rules['projectRules']} == {'lua', 'hcl'}

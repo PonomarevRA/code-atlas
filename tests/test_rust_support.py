@@ -182,7 +182,7 @@ def test_rust_working_tree_planning_and_measurement_use_the_same_method_identity
 
 def test_graphify_rust_cargo_and_atlas_mcp_pipeline_do_not_execute_the_project(tmp_path):
     """Настоящее извлечение публикует Cargo/Rust-факты, не вызывая cargo, build.rs или Rust-программу."""
-    from atlas.graphify_adapter import build_graph
+    from comparison_provider import build_graph
     from atlas.enrichment_pipeline import enrich_snapshot
     from atlas.grouping import enrich_graph
 

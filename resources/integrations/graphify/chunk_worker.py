@@ -329,7 +329,11 @@ def _support(filename):
     """
     Load a fixed reviewed sibling script in either provider interpreter.
     """
-    return runpy.run_path(str(Path(__file__).with_name(filename)))
+    local = Path(__file__).with_name(filename)
+    if filename in ('apple_sources.py', 'parser_views.py', 'v8_cpp_parser_view.py',
+                    'csharp_parser_view.py', 'java_flexible_constructor.py'):
+        local = local.parents[2] / 'parser-views' / filename
+    return runpy.run_path(str(local))
 
 
 def _persistent_tier(project, output, records, configuration, cache_module):

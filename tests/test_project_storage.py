@@ -124,7 +124,7 @@ def build_fixture(tmp_path, monkeypatch):
     source = tmp_path / 'repo'
     source.mkdir()
 
-    def extracted(project, output):
+    def extracted(project, output, **options):
         graph = fake_build(project, output)
         cache = output / 'graphify-out/cache/ast'
         cache.mkdir(parents=True)
@@ -134,7 +134,7 @@ def build_fixture(tmp_path, monkeypatch):
 
     monkeypatch.setattr(store, 'build_graph', extracted)
     monkeypatch.setattr(store, 'enrich_snapshot', lambda graph, root, **kwargs: graph)
-    monkeypatch.setattr(store, 'enrich_graph', lambda graph: graph)
+    monkeypatch.setattr(store, 'enrich_graph', lambda graph, **kwargs: graph)
     result = state.add(str(source))
     state.executor.shutdown(wait=True)
     return state, result['project']['id']

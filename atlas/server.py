@@ -25,7 +25,6 @@ from .progressive_map_api import register_progressive_map_routes
 from .pattern_map_api import register_pattern_map_routes
 from .api_models import ProjectInput, RemoteRepositoryInput, NodeInput, QueryInput, AgentViewInput, AgentSearchInput
 
-from .mcp_bridge import describe_node, query_graph
 from .git_compare import compare_graph
 from .grouping_providers import DEFAULT_ALGORITHM, list_grouping_algorithms
 from .store import ProjectStore, StoreError
@@ -138,9 +137,11 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     browser_sessions = BrowserSessions()
     from .analysis_contexts import AnalysisContexts
     analysis_contexts = AnalysisContexts()
-    pilot = store.graph_provider == 'code-tree'
-    runtime_selector = (lambda: None) if pilot else store.graphify_runtime.selected
-    checkout_maps = create_checkout_maps(store.data_dir, runtime_selector)
+    from .value_trace import ValueTraces
+    traces = ValueTraces(store)
+    from .code_tree_upgrade import CodeTreeUpgrade
+    upgrades = CodeTreeUpgrade(store)
+    checkout_maps = create_checkout_maps(store.data_dir)
     from .artifacts.api import register_artifact_routes
     from .artifacts.service import ArtifactService
     artifacts = ArtifactService(store, checkout_maps)
@@ -196,12 +197,14 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
         release_updates.start()
         try:
             await asyncio.to_thread(references.start_initial_indexing)
+            upgrades.start()
             yield
         finally:
+            upgrades.close()
             http_state.request_stop()
             release_updates.close()
             failure = None
-            shutdown_services = (("search streams", streams), ("artifact readers", artifacts), ("temporary checkout maps", checkout_maps), ("map cleanup", cleanup), ("temporary analysis contexts", analysis_contexts), ("temporary browser sessions", browser_sessions), ("optional semantic engines", engine_enrichment), ("agent activity", activity), ("health refresh", health_refresh), ("research workflows", research), ("remote repositories", remote_repositories),
+            shutdown_services = (("value traces", traces), ("search streams", streams), ("artifact readers", artifacts), ("temporary checkout maps", checkout_maps), ("map cleanup", cleanup), ("temporary analysis contexts", analysis_contexts), ("temporary browser sessions", browser_sessions), ("optional semantic engines", engine_enrichment), ("agent activity", activity), ("health refresh", health_refresh), ("research workflows", research), ("remote repositories", remote_repositories),
                                   ("document search", document_search), ("documents", documents), ("project store", store), ("semantic index", semantic), ("data maps", data_maps),
                                   ("language references", references), ("library documentation", libraries), ("technical logs", technical_logs))
             if module_generations is not None:
@@ -293,7 +296,6 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     app.state.remote_repositories = remote_repositories
     agent_views = AgentViewStore(store.data_dir)
     app.state.agent_views = agent_views
-    mcp_slots = asyncio.Semaphore(2)
     documentation_config = DocumentationConfig(store.data_dir)
     app.state.documentation_config = documentation_config
     # Обёртки сохраняют заменяемость адаптеров в существующих интеграционных тестах,
@@ -414,9 +416,7 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     @app.get("/api/health")
     def health():
         """Показывает установленную версию и режим исполнения."""
-        if pilot:
-            return {"status": "ok", "graphProvider": "code-tree", "graphifyVersion": None, "offline": True}
-        return {"status": "ok", "graphifyVersion": store.graphify_runtime.info().get("version"), "offline": True}
+        return {"status": "ok", "graphProvider": "code-tree", "offline": True}
 
     @app.get("/api/grouping-algorithms")
     def grouping_algorithms():
@@ -449,19 +449,19 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
         from .map_readiness import project_progress
         return project_progress(store, semantic, health_refresh, engine_enrichment, project_id)
 
-    if pilot:
-        from .api_models import FragmentInput
-        from .code_tree_adapter import CodeTreeError, detect_language
+    from .api_models import FragmentInput
+    from .code_tree_adapter import CodeTreeError, detect_language
+    app.post("/api/projects/{project_id}/trace-value")(traces.run)
 
-        @app.post("/api/projects/{project_id}/detect-language")
-        def recognize_fragment(project_id: str, body: FragmentInput):
-            """Resolve the trusted worker against this project and keep its graph untouched."""
-            with store.lock:
-                root = Path(store._project(project_id)['path'])
-            try:
-                return detect_language(root, body.fragment, body.context)
-            except (CodeTreeError, OSError, ValueError):
-                return JSONResponse({'error': 'Распознавание Code Tree недоступно'}, status_code=503)
+    @app.post("/api/projects/{project_id}/detect-language")
+    def recognize_fragment(project_id: str, body: FragmentInput):
+        """Resolve the trusted worker against this project and keep its graph untouched."""
+        with store.lock:
+            root = Path(store._project(project_id)['path'])
+        try:
+            return detect_language(root, body.fragment, body.context)
+        except (CodeTreeError, OSError, ValueError):
+            return JSONResponse({'error': 'Распознавание Code Tree недоступно'}, status_code=503)
 
     @app.post("/api/projects/{project_id}/rebuild", status_code=202)
     def rebuild(project_id: str):
@@ -484,29 +484,13 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
         return Response(content=payload, media_type="application/json")
 
     async def mcp_request(project_id, snapshot_id, question=None, node_id=None):
-        """Ограничивает число MCP-процессов и возвращает проверяемое происхождение ответа."""
-        if pilot:
-            from .code_tree_adapter import query_snapshot
-            return await asyncio.to_thread(query_snapshot, store, project_id, snapshot_id, question, node_id)
-        graph_path = await asyncio.to_thread(store.mcp_snapshot, project_id, snapshot_id, node_id)
-        try:
-            async with asyncio.timeout(45):
-                async with mcp_slots:
-                    if node_id is not None:
-                        with store.graphify_runtime.activate():
-                            result = await describe_node(graph_path, node_id)
-                    else:
-                        with store.graphify_runtime.activate():
-                            result = await query_graph(graph_path, question)
-                    return {**result, "snapshotId": snapshot_id}
-        except TimeoutError as error:
-            raise StoreError("Локальный MCP не ответил вовремя", 504) from error
-        except Exception as error:
-            raise StoreError(f"Ошибка локального MCP: {str(error)[:1000]}", 502) from error
+        """Read the pinned Atlas snapshot directly, including previously published maps."""
+        from .code_tree_adapter import query_snapshot
+        return await asyncio.to_thread(query_snapshot, store, project_id, snapshot_id, question, node_id)
 
     @app.post("/api/projects/{project_id}/describe")
     async def describe(project_id: str, body: NodeInput):
-        """Запрашивает узел и соседей через настоящий stdio MCP Graphify."""
+        """Запрашивает узел и соседей из выбранного снимка Atlas."""
         return await mcp_request(project_id, body.snapshotId, node_id=body.nodeId)
 
     @app.post("/api/projects/{project_id}/query")

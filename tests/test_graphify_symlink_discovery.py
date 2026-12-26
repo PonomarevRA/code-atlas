@@ -6,7 +6,7 @@ import runpy
 
 import pytest
 
-from atlas.graphify_adapter import build_graph
+from comparison_provider import build_graph
 
 
 def _link(alias, target):
@@ -48,6 +48,7 @@ def test_aliases_never_replace_or_duplicate_source(tmp_path):
 @pytest.mark.parametrize('replace_parent', [False, True])
 def test_alias_added_after_extraction_cannot_pass_hash_fence(tmp_path, monkeypatch, replace_parent):
     """Reject a replaced file even when a new external target has identical bytes."""
+    pytest.importorskip('graphify')
     import graphify.detect as detector
     import graphify.extract as provider
 

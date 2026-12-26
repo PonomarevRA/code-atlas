@@ -10,7 +10,7 @@ from tree_sitter import Language, Parser
 import tree_sitter_c
 
 
-_PATH = Path(__file__).resolve().parents[1] / 'resources/integrations/graphify/c_atomic_compat.py'
+_PATH = Path(__file__).resolve().parents[1] / 'resources/parser-views/c_atomic_compat.py'
 _SPEC = importlib.util.spec_from_file_location('atlas_test_c_atomic_compat', _PATH)
 _COMPAT = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_COMPAT)

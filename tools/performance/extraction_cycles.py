@@ -116,10 +116,10 @@ def worker(label):
         CPU covers process startup/imports through build_graph completion,
         including waited children, excluding later graph serialization.
     """
-    from atlas.graphify_adapter import build_graph
+    from tools.graphify_comparison.adapter import build_graph
     phase=OUT/label
     if PROVIDER_RESOURCES is not None:
-        from atlas.integrations.graphify import runtime
+        from tools.graphify_comparison import runtime
         runtime.resource_root=lambda: PROVIDER_RESOURCES
         runtime._ACTIVE.set(sys.executable)
     started=time.perf_counter()

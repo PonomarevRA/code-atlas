@@ -133,7 +133,7 @@ def confirm_unconfined(root):
         return False
 
 
-def native_command(private, mcp):
+def native_command(private, mcp, *, checkout):
     """Build the Seatbelt command using the same interpreter or bundled executable as Atlas."""
     from atlas.sandbox_macos import command as seatbelt
     state = private / 'state'
@@ -144,7 +144,20 @@ def native_command(private, mcp):
     worker = [*python, '-m', 'atlas.sandbox_worker']
     env = {'HOME': str(state), 'TMPDIR': str(state), 'PATH': '/usr/bin:/bin',
            'LANG': 'en_US.UTF-8', 'PYTHONPATH': str(ROOT), 'PYTHONNOUSERSITE': '1'}
-    args = seatbelt(private / 'source', state, worker)
+    from atlas.code_tree_adapter import CodeTreeError, executable
+    from atlas.code_tree_native import library_path
+    from atlas.semantic_process import outside_checkout
+
+    # Check the original checkout as well as its staged copy before allowing a host binary.
+    try:
+        binary = executable(checkout)
+        library = library_path(binary, checkout)
+        if not all(outside_checkout(asset, private) for asset in (binary, library)):
+            raise ValueError('Code Tree cannot run from temporary staging')
+    except (ValueError, CodeTreeError) as error:
+        raise SystemExit(f'Atlas: native analysis requires a trusted Code Tree installation. {error}') from None
+    env.update(ATLAS_CODE_TREE_BIN=binary, ATLAS_CODE_TREE_LIB=str(library))
+    args = seatbelt(private / 'source', state, worker, code_tree=(binary, library))
     return args + (['--mcp'] if mcp else []), env
 
 
@@ -163,7 +176,7 @@ def run(root, mcp, backend, require_isolation):
         print(f'Atlas: {count} staged files. Only this copy is covered.', file=sys.stderr)
         try:
             if backend == 'seatbelt' and sys.platform == 'darwin':
-                args, env = native_command(private, mcp)
+                args, env = native_command(private, mcp, checkout=root)
             elif backend == 'docker':
                 docker = local_docker(root)
                 config = private / 'config'

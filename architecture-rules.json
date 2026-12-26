@@ -9,9 +9,11 @@
       ]
     },
     {
-      "id": "graphify-adapter",
+      "id": "code-tree-adapter",
       "paths": [
-        "atlas/integrations/graphify/adapter.py"
+        "atlas/code_tree_adapter.py",
+        "atlas/code_tree_flow.py",
+        "atlas/code_tree_files.py"
       ]
     },
     {
@@ -48,10 +50,10 @@
       ]
     },
     {
-      "id": "graphify-no-transport",
+      "id": "code-tree-no-transport",
       "kind": "forbidden",
       "layers": [
-        "graphify-adapter"
+        "code-tree-adapter"
       ],
       "target": [
         "transport"

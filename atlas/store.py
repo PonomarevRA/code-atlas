@@ -11,15 +11,13 @@ from pathlib import Path
 from threading import Lock, RLock
 from uuid import uuid4
 
-from .graphify_adapter import build_graph
-from . import code_tree_adapter
+from .code_tree_adapter import build_graph
 from .code_tree_compact import CompactContext
 from .build_progress import BuildProgress, inventory_outline, track_build
 from .map_readiness import build_readiness
-from . import early_declarations, roslyn_build
+from . import early_declarations
 from .language_analysis.build import preview
 from .language_analysis.runtime import AnalysisCache
-from .integrations.graphify.runtime import GraphifyRuntime
 from .enrichment_pipeline import enrich_snapshot
 from .mod_analysis import active_analysis_rules, assert_analysis_rules_current
 from .project_file_inventory import project_file_inventory
@@ -95,8 +93,7 @@ class ProjectStore:
         from .usage_metrics import UsageMetrics
         self.usage = UsageMetrics()
         self.mods = ModStore(self.data_dir, usage=self.usage)
-        self.graph_provider = code_tree_adapter.selected_provider()
-        self.graphify_runtime = GraphifyRuntime(self.data_dir)
+        self.graph_provider = 'code-tree'
         self.executor = guard_executor(ThreadPoolExecutor(max_workers=1, thread_name_prefix=self.graph_provider), self.maintenance)
         self.projects = self._load_projects()
         self.preview_refresh = PreviewRefresh(self.maintenance)
@@ -204,13 +201,18 @@ class ProjectStore:
                 raise StoreError("Дождитесь завершения текущей сборки", 409)
             return {"job": self._submit(project_id)}
 
+    def _persist_update(self, project: dict, **changes) -> None:
+        """Under the store lock, persist a candidate revision before exposing it to readers."""
+        candidate = {**project, **changes}
+        write_json(self.registry, {**self.projects, project['id']: candidate})
+        project.update(changes)
+
     def _submit(self, project_id: str) -> dict:
         """Сохраняет состояние перед постановкой задачи в единственный worker."""
         job_id = uuid4().hex
         job = {"id": job_id, "projectId": project_id, "status": "queued"}
         project = self.projects[project_id]
-        project.update(status="queued", error=None)
-        write_json(self.registry, self.projects)
+        self._persist_update(project, status="queued", error=None)
         self.jobs[job_id] = job
         self.active_job = job_id
         self._progress = BuildProgress(project_id)
@@ -239,22 +241,17 @@ class ProjectStore:
             provenance = capture(project_path) if capture else None
             output = snapshot_directory(self.data_dir, project['id'], job_id)
             snapshot_started = datetime.now(timezone.utc).isoformat()
-            inventory = (project_file_inventory(project_path, large=True) if self.graph_provider == 'code-tree'
-                         else project_file_inventory(project_path))
+            inventory = project_file_inventory(project_path, large=True)
             outline = inventory_outline(inventory)
             with self.lock:
                 self._progress.outline = outline
                 self._progress.stage = 'extraction'
             analysis_rules = active_analysis_rules(self.mods, inventory=inventory)
-            with (track_build(self._progress), preview(project_path, output, inventory, analysis_rules, self.language_cache,
+            with (track_build(self._progress), temporary_extraction_cache(output),
+                  preview(project_path, output, inventory, analysis_rules, self.language_cache,
                           progress=self._progress) as local):
-                if self.graph_provider == 'code-tree':
-                    graph = code_tree_adapter.build_graph(project_path, output, inventory=inventory,
-                                                          previous_raw=project.get('_rawGraph'))
-                else:
-                    with (temporary_extraction_cache(output), self.graphify_runtime.activate(),
-                          roslyn_build.activate(project_path, output, self.mods, self.data_dir, inventory, analysis_rules)):
-                        graph = build_graph(project_path, output)
+                graph = build_graph(project_path, output, inventory=inventory,
+                                    previous_raw=project.get('_rawGraph'))
             with self.lock:
                 self._progress.stage = 'enrichment'
             if local is not None:
@@ -262,10 +259,8 @@ class ProjectStore:
             from .usage_metrics import observe
             for mod in analysis_rules.get('mods', []):
                 observe(self.usage, 'rule_pass', mod['id'])
-            # Only the unpublished native projection grants exclusive ownership of its rows.
-            ownership = {'consume': True} if self.graph_provider == 'code-tree' else {}
             graph = enrich_snapshot(graph, project_path, analysis_rules=analysis_rules, file_inventory=inventory,
-                                    progress=self._progress, **ownership)
+                                    progress=self._progress, consume=True)
             graph = enrich_graph(graph)
             if capture:
                 if capture(project_path) != provenance:
@@ -277,16 +272,13 @@ class ProjectStore:
                 self._progress.stage = 'publication'
             graph_path = output / "atlas-graph.json"
             mcp_path = output / "mcp-graph.json"
-            # The canonical graph contains every fact. Graphify's larger compatible
-            # projection is derived only when an actual Graphify client requests it.
             write_snapshot(graph_path, encode_health_payloads(graph))
             publish_progressive_map(self.data_dir, graph_path, graph)
             with self.lock:
                 # Неуспешная сборка сюда не попадает и не сбрасывает прошлый разбор.
                 assert_analysis_rules_current(self.mods, analysis_rules, inventory=inventory)
-                self._published_graph.pop(project["id"], None)
-                project.update(
-                    status="completed", error=None,
+                self._persist_update(
+                    project, status="completed", error=None,
                     **{key: graph.get('metadata', {}).get('analysisDiagnostics', {}).get(key, default)
                        for key, default in (('analysisStatus', 'unknown'), ('errorCount', 0),
                                             ('failedFileCount', None), ('excludedDataCount', None),
@@ -298,6 +290,7 @@ class ProjectStore:
                     _graph=str(graph_path), _rawGraph=graph["metadata"]["rawGraphPath"],
                     _mcpGraph=str(mcp_path), _mcpGraphLazy=True,
                 )
+                self._published_graph.pop(project["id"], None)
                 job["status"] = "completed"
                 job['analysisStatus'] = project['analysisStatus']
                 job['errorCount'] = project['errorCount']
@@ -312,7 +305,8 @@ class ProjectStore:
                 early_declarations.cleanup(output)
             with self.lock:
                 try:
-                    write_json(self.registry, self.projects)
+                    if job["status"] != "completed":
+                        write_json(self.registry, self.projects)
                 except OSError as error:
                     message = f"Не удалось сохранить реестр: {error}"
                     project.update(status="failed", error=message)
@@ -546,7 +540,7 @@ class ProjectStore:
 
     @map_operation
     def raw_graph(self, project_id: str) -> Path:
-        """Возвращает неизменённый исходный результат извлечения Graphify."""
+        """Возвращает неизменённый исходный результат извлечения кода."""
         return self._snapshot_path(project_id, "_rawGraph")
 
     @map_operation

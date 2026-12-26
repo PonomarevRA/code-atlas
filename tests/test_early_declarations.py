@@ -36,7 +36,7 @@ def building(tmp_path, monkeypatch):
     root.mkdir()
     (root / 'service.py').write_text('def first(): return 42\n')
 
-    def blocked_build(project, output):
+    def blocked_build(project, output, **options):
         """Publish the early index before the controlled final graph becomes available."""
         assert early.publish(output, records())
         published.set()

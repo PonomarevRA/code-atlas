@@ -23,7 +23,7 @@ const UI = Object.freeze({
 const LOCALE = Object.freeze({locale: 'ru', availableLocales: ['ru'], fallback: 'ru'});
 const examples = {
   Architecture: [['Приложение: create_app', 'atlas_server_create_app'], ['Хранилище: ProjectStore._build', 'atlas_store_projectstore_build'], ['MCP: create_mcp', 'atlas_agent_mcp_create_mcp']],
-  'Walkthrough-Map': [['Публикация: ProjectStore._build', 'atlas_store_projectstore_build'], ['Адаптер: build_graph', 'atlas_integrations_graphify_adapter_build_graph']],
+  'Walkthrough-Map': [['Публикация: ProjectStore._build', 'atlas_store_projectstore_build'], ['Адаптер: build_graph', 'atlas_code_tree_adapter_build_graph']],
   'Walkthrough-Agents': [['Инструменты: create_mcp', 'atlas_agent_mcp_create_mcp'], ['Документ: WikiService.document', 'atlas_wiki_service_wikiservice_document']],
   'Walkthrough-Tests': [['Контракт: test_dataset_page.py', 'atlas_test_dataset_page']],
 };

@@ -112,7 +112,7 @@ globalThis.document={createElementNS:(_,tag)=>new SvgElement(tag)};
 const view=Object.create(GraphView.prototype);
 Object.assign(view,{viewport:new SvgElement('g'),nodeElements:new Map(),communityElements:new Map(),svg:{clientWidth:1000,clientHeight:800},onCommunity:id=>{view.clicked=id;}});
 view.renderOverview(result.communities,result.communityEdges,null,graph.codeProjects);
-assert.equal(view.viewport.children.filter(child=>child.tag==='path').length,result.communityEdges.length);
+assert.equal(view.viewport.children.filter(child=>child.tag==='path' && child.attributes.class==='community-edge').length,result.communityEdges.length);
 assert.equal(view.containers.length,3);
 for(const block of view.viewport.children.filter(child=>child.attributes.class==='project-block')){
   assert.equal(block.querySelector('.project-block-box').tag,'ellipse');

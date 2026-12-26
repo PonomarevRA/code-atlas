@@ -1779,7 +1779,7 @@ async function requestAnswer(type, body) {
   try {
     const answer = await api(`/projects/${encodeURIComponent(projectId)}/${type}`, { ...body, snapshotId: state.graph.metadata?.snapshotId });
     if (revision !== state.answerRevision) return;
-    const provider = el('span', String(answer.provider || 'Graphify MCP'), 'pill');
+    const provider = el('span', String(answer.provider || 'Atlas MCP'), 'pill');
     const output = el('pre', String(answer.text || 'MCP не вернул текст.'));
     $('answer').replaceChildren(provider, output);
     if (answer.tools?.length) $('answer').append(el('p', `Инструменты: ${answer.tools.join(', ')}`, 'small muted'));
@@ -2108,7 +2108,7 @@ async function initialize() {
   view.setShowLabels($('show-labels').checked);
   try {
     const health = await api('/health');
-    const provider = health.graphProvider === 'code-tree' ? 'Code Tree · пилот' : `Graphify ${health.graphifyVersion || ''}`;
+    const provider = 'Code Tree';
     $('graph-provider').textContent = provider;
     $('health').textContent = health.offline ? `Локальный режим · ${provider}` : 'Локальный сервер';
     const algorithms = await api('/grouping-algorithms');

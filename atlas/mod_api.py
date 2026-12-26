@@ -25,14 +25,8 @@ class AnalysisAutoPolicy(BaseModel):
     model_config = {'extra': 'forbid'}
 
 
-class RuntimeSelection(BaseModel):
-    """An absolute interpreter path selects an already installed provider; this endpoint never downloads."""
-    python: str | None = Field(default=None, max_length=4096)
-    model_config = {'extra':'forbid'}
-
-
 def register_mod_routes(app: FastAPI, store):
-    """Serve only active mod assets, their grouping catalog and independent Graphify settings."""
+    """Serve only active mod assets, their grouping catalog and local analysis settings."""
     @app.exception_handler(ModError)
     async def mod_error(request,error):
         return JSONResponse({'error':str(error)},status_code=400)
@@ -115,18 +109,3 @@ def register_mod_routes(app: FastAPI, store):
         if sys.platform=='win32': os.startfile(str(path))
         else: subprocess.Popen(['open' if sys.platform=='darwin' else 'xdg-open',str(path)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         return {'directory':str(path)}
-
-    @app.get('/api/integrations/graphify')
-    def graphify_runtime():
-        """Read current vendor/runtime version without executing extraction or touching source projects."""
-        if store.graph_provider == 'code-tree':
-            return {'available': False, 'mode': 'disabled', 'graphProvider': 'code-tree'}
-        return store.graphify_runtime.info()
-
-    @app.post('/api/integrations/graphify/runtime')
-    def select_runtime(body: RuntimeSelection):
-        """Validate a separate installed Graphify runtime, then atomically update local settings."""
-        if store.graph_provider == 'code-tree':
-            raise ModError('Пилот Code Tree не использует настройки Graphify.')
-        try: return store.graphify_runtime.set(body.python)
-        except ValueError as error: raise ModError(str(error)) from error

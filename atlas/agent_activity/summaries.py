@@ -7,7 +7,7 @@ from .events import text
 
 RESULT_FIELDS = ("nodes", "results", "items", "matches", "projects", "documents")
 TOOLS = {"search-stream": "search_stream", "search-task": "search_task", "search-nodes": "search_nodes", "graph-node": "get_node", "node-description": "describe_node",
-         "graph-neighbors": "get_neighbors"}
+         "graph-neighbors": "get_neighbors", "trace-value": "trace_value"}
 
 
 def request_summary(path, context):

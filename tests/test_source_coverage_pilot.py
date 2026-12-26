@@ -80,8 +80,8 @@ def test_code_continuation_requires_full_mode_and_source_revision():
 def test_extraction_report_pins_all_source_hashes_and_rejects_tampering(tmp_path):
     """The worker certifies source bytes even if no member-enrichment pass visits them."""
     import json
-    from atlas.integrations.graphify.adapter import build_graph
-    from atlas.integrations.graphify.chunking import read_chunk_report
+    from comparison_provider import build_graph
+    from tools.graphify_comparison.chunking import read_chunk_report
     root = tmp_path / 'repo'
     root.mkdir()
     text = 'export function value(): number { return 1; }\n'

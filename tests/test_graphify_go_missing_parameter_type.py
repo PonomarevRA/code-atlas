@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from atlas.analysis_diagnostics import attach_diagnostics, diagnostic_summary
-from atlas.graphify_adapter import GraphifyError, build_graph, normalize_graph
+from comparison_provider import GraphifyError, build_graph, normalize_graph
 
 
 FILE = 'probe.go'

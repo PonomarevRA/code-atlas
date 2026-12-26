@@ -24,7 +24,7 @@ from .source_viewer import SourceError, _read_regular_file
 _SUFFIXES = frozenset("""
 c h cc cpp cxx hpp hxx hh inc m mm metal cs fs fsx vb java kt kts scala groovy dart
 go rs swift py pyi rb php pl pm lua luau erl hrl ex exs jl r clj cljs scm rkt lisp
-js jsx mjs cjs ts tsx mts cts vue svelte css scss html htm sh bash zsh ps1 sql graphql
+js jsx mjs cjs ts tsx mts cts vue svelte css scss html htm sh bash zsh ps1 sql graphql tf hcl
 gql abap bsl os 1c asm s nasm masm ll llvm il cil ilasm wat wast zig nim v sv svh vhd vhdl ino pio dts dtsi
 lean agda idr rt mlir dasm jit jitasm jitdisasm
 sol vy move cairo tact fc tex latex ltx sty cls bib typ adoc rst org md mdx yaml yml toml xml xslt
@@ -39,14 +39,6 @@ _TIMEOUT = 600
 
 class CodeTreeError(RuntimeError):
     """Extraction failed before a complete Atlas snapshot could be published."""
-
-
-def selected_provider() -> str:
-    """Capture the host selection once when opening a project store."""
-    choice = os.environ.get('ATLAS_GRAPH_PROVIDER', 'graphify')
-    if choice not in ('graphify', 'code-tree'):
-        raise ValueError('ATLAS_GRAPH_PROVIDER must be graphify or code-tree')
-    return choice
 
 
 def executable(root: Path) -> str:
@@ -292,6 +284,8 @@ def build_graph(project_path: Path, output_parent: Path, *, inventory=None, prev
         graph['metadata'].update(rawGraphPath=str(target), sourceFileHashes=hashes, integration=integration,
                                  inventoryTruncated=inventory['truncated'], inventoryFiles=len(inventory['files']))
         _check_coverage(graph, hashes, diagnostics)
+        from .code_tree_files import complete_file_facts
+        complete_file_facts(graph, root, hashes)
         enrich_java_overloads(graph, root, hashes, java_sites)
         enrich_csharp_generics(graph, root, hashes, csharp_sites)
         enrich_go_factories(graph, root, hashes, diagnostics.pop('goFactoryFiles'))

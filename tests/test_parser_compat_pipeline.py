@@ -5,8 +5,8 @@ from hashlib import sha256
 import json
 
 import pytest
-from atlas.integrations.graphify.adapter import build_graph
-from atlas.integrations.graphify.chunking import read_chunk_report
+from comparison_provider import build_graph
+from tools.graphify_comparison.chunking import read_chunk_report
 from atlas.member_graph import enrich_member_graph
 from atlas.parser_compat import compatible_tree
 from atlas.interface_source import walk
