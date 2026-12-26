@@ -1,9 +1,12 @@
 """Provider isolation, evidence and Atlas publication contracts for the Code Tree pilot."""
+from contextlib import nullcontext
 from hashlib import sha256
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import subprocess
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 import pytest
@@ -57,6 +60,53 @@ def test_coverage_rejects_extra_inputs():
     for files in ({}, {'own.go': 'abc'}):
         with pytest.raises(pilot.CodeTreeError):
             pilot._check_coverage(graph, files, {})
+
+
+@pytest.mark.parametrize('index, abi, supported', [
+    ('CTI014', 1, True), ('CTI019', 1, True), ('CTI020', 1, False),
+    ('CTI019', 2, False), ('CTI019', True, False),
+])
+def test_native_index_contract(tmp_path, monkeypatch, index, abi, supported):
+    """Keep the existing provider usable and reject unqualified formats before extraction."""
+    info = {'version': '0.1.0', 'index': index, 'abi': abi}
+
+    def version_process(command, folder, **kwargs):
+        """Return the CLI version response through the same bounded reader as a real process."""
+        assert command == ['code-tree', '--version']
+        return nullcontext(SimpleNamespace(stdout=BytesIO(json.dumps(info).encode())))
+
+    monkeypatch.setattr(pilot, '_worker', version_process)
+    if supported:
+        assert pilot._version('code-tree', tmp_path) == info
+    else:
+        with pytest.raises(pilot.CodeTreeError, match='Unsupported Code Tree executable'):
+            pilot._version('code-tree', tmp_path)
+
+
+def test_proof_and_ir_inputs(binary, tmp_path):
+    """Check native provider routing without treating general text or logs as source code."""
+    if pilot.check_installation()['index'] != 'CTI019':
+        pytest.skip('Requires the CTI019 language providers')
+    root = tmp_path / 'src'
+    root.mkdir()
+    sources = {
+        'Proof.lean': 'def answer : Nat := 42\n',
+        'Proof.agda': 'module Proof where\n',
+        'Proof.idr': 'module Proof\n',
+        'example.mlir': 'module {\n  func.func @example() {\n    return\n  }\n}\n',
+        'example.jit.txt': '; Assembly listing for method App:Main():int (FullOpts)\nG_M000_IG01:\n    ret\n',
+    }
+    for name, content in sources.items():
+        (root / name).write_text(content)
+    (root / 'notes.txt').write_text('unrelated text')
+    (root / 'example.log').write_text(sources['example.jit.txt'])
+    graph = pilot.build_graph(root, tmp_path / 'out')
+    meta = graph['metadata']
+    assert meta['sourceFileHashes'].keys() == sources.keys()
+    providers = meta['codeTree']['providers']
+    for language in ('lean', 'agda', 'idris', 'mlir', 'jit'):
+        assert providers['native-' + language] == {'files': 1, 'errors': 0}
+    assert any(node['file'] == 'Proof.lean' and node['label'] == 'answer' for node in graph['nodes'])
 
 
 def test_stream_and_evidence(binary, tmp_path):

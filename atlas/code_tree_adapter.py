@@ -25,12 +25,14 @@ _SUFFIXES = frozenset("""
 c h cc cpp cxx hpp hxx hh inc m mm metal cs fs fsx vb java kt kts scala groovy dart
 go rs swift py pyi rb php pl pm lua luau erl hrl ex exs jl r clj cljs scm rkt lisp
 js jsx mjs cjs ts tsx mts cts vue svelte css scss html htm sh bash zsh ps1 sql graphql
-gql abap bsl os 1c asm s ll il wat zig nim v sv svh vhd vhdl ino pio dts dtsi
-sol vy move cairo tact fc tex bib typ adoc rst org md mdx yaml yml toml xml xslt
+gql abap bsl os 1c asm s nasm masm ll llvm il cil ilasm wat wast zig nim v sv svh vhd vhdl ino pio dts dtsi
+lean agda idr rt mlir dasm jit jitasm jitdisasm
+sol vy move cairo tact fc tex latex ltx sty cls bib typ adoc rst org md mdx yaml yml toml xml xslt
 xsl xq xquery g4 y l lex peg lark ebnf liquid jinja jinja2 hbs antt rattle regex
 csproj fsproj vbproj vcxproj props targets proj cmake gradle sln
 """.split())
 _NAMES = {'CMakeLists.txt', 'tsconfig.json', 'compile_commands.json', 'platformio.ini', 'APKBUILD'}
+_SUPPORTED_INDEXES = ('CTI010', 'CTI014', 'CTI019')
 _MAX_FILE = 16 * 1024 * 1024
 _TIMEOUT = 600
 
@@ -73,8 +75,20 @@ def _read_input(root: Path, path: Path) -> bytes:
     return data
 
 
+def _is_source(path: Path) -> bool:
+    """Return whether the inventory path names an eligible Code Tree source.
+
+    Only the compound suffix .jit.txt opts a text file into JIT analysis.
+    """
+    return path.name in _NAMES or path.suffix.lower()[1:] in _SUFFIXES or path.name.endswith('.jit.txt')
+
+
 def _send_files(stream, root: Path, inventory: dict, previous=None) -> tuple[dict, dict]:
-    """Send project settings first and replay dependent sources when settings change."""
+    """Write inventory changes under root to the CLI stream and return the source manifest and diagnostics.
+
+    Send settings first. If they changed since the previous manifest, replay dependent
+    sources even when their own contents are unchanged.
+    """
     previous = previous or {}
     sent = total = 0
     configs = {name for name in inventory['files'] if project_frame(name)}
@@ -89,7 +103,7 @@ def _send_files(stream, root: Path, inventory: dict, previous=None) -> tuple[dic
         _delete(stream, name)
     for name in sorted(inventory['files'], key=lambda item: item not in configs):
         path = Path(name)
-        if name not in configs and path.name not in _NAMES and path.suffix.lower()[1:] not in _SUFFIXES:
+        if name not in configs and not _is_source(path):
             continue
         if path.is_absolute() or '..' in path.parts or path.as_posix() != name:
             raise CodeTreeError('Invalid source inventory')
@@ -201,14 +215,18 @@ def _extract(binary: str, root: Path, folder: Path, inventory: dict, base=None, 
 
 
 def _version(binary: str, folder: Path) -> dict:
-    """Identify the selected executable without trusting a path or a hard-coded version."""
+    """Probe the CLI in the isolated folder and return its version, ABI and index format.
+
+    Raise CodeTreeError before sending source files if the reported format is unsupported.
+    """
     with _worker([binary, '--version'], folder, stdout=subprocess.PIPE, timeout=10) as child:
         payload = child.stdout.read(4097)
         if len(payload) > 4096:
             raise CodeTreeError('Invalid Code Tree version output')
     info = json.loads(payload)
-    if (not isinstance(info, dict) or (info.get('version'), info.get('abi')) != ('0.1.0', 1)
-            or info.get('index') not in ('CTI010', 'CTI014')):
+    if not isinstance(info, dict) or type(info.get('abi')) is not int:
+        raise CodeTreeError('Unsupported Code Tree executable')
+    if (info.get('version'), info['abi']) != ('0.1.0', 1) or info.get('index') not in _SUPPORTED_INDEXES:
         raise CodeTreeError('Unsupported Code Tree executable')
     return {'version': info['version'], 'abi': info['abi'], 'index': info.get('index')}
 

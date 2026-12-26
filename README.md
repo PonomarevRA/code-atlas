@@ -23,7 +23,7 @@ Atlas помогает понять незнакомый проект: найт�
 
 | Сборка | Движок по умолчанию |
 | --- | --- |
-| Standalone для macOS и Linux из этой ветки | [Code Tree 0.1.0 / CTI014](https://github.com/PonomarevRA/code-tree/tree/c4c05018d4cc9ee6881bc122d8e87cc47ca626bf). В комплект входят CLI и библиотека с C ABI 1. |
+| Standalone для macOS и Linux из этой ветки | [Code Tree 0.1.0 / CTI019](https://github.com/PonomarevRA/code-tree/tree/74e97333ce01b25d672f1d2afdd2440eaa5870db). В комплект входят CLI и библиотека с C ABI 1. |
 | Standalone для Windows | Graphify. |
 | Запуск из исходников Python | Локальный Code Tree подключается по [инструкции](docs/engineering/code-tree-pilot.md#запуск). Команда запуска без настройки движка использует Graphify. |
 
