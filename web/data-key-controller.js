@@ -16,7 +16,7 @@ export class DataKeyExplorer {
   /** Поздние ответы предыдущей карты/поля не меняют текущую сцену. */
   reset() {
     this.revision++; this.key = null; this.value = null; this.values = []; this.path = null; this.isolated = false;
-    this.keyCursor = null; this.valueCursor = null;
+    this.keyCursor = null; this.valueCursor = null; this.keyNode = null;
     this.controls.select.replaceChildren(new Option('Структура файлов', ''));
     this.controls.bar.hidden = true;
     for (const name of ['moreKeys', 'moreValues', 'isolate', 'moreRows']) this.controls[name].hidden = true;
@@ -36,26 +36,39 @@ export class DataKeyExplorer {
   }
   /** Выбор поля раскрывает одну колонку значений; пустой выбор возвращает структуру. */
   async chooseKey() {
-    this.revision++; this.values = []; this.path = null; this.value = null; this.isolated = false;
-    this.showRows(null);
+    this.revision++;
     this.key = this.controls.select.value;
-    this.controls.moreRows.hidden = true; this.controls.isolate.hidden = true; this.controls.moreValues.hidden = true;
-    if (!this.key) { this.controls.info.textContent = ''; await this.restore(); return; }
+    this.keyNode = null;
+    this.values = [];
+    this.valueCursor = null;
+    this.isolated = false;
+    this.controls.moreValues.hidden = true;
+    this.scene.setGraph([], []);
+    if (!this.key) { this.clearPath(); await this.restore(); return; }
     await this.loadValues();
+  }
+  /** Старые строки и их курсор недоступны и во время запроса, и после его ошибки. */
+  clearPath() {
+    this.path = null; this.value = null;
+    this.controls.moreRows.hidden = true;
+    this.controls.isolate.hidden = true;
+    this.controls.info.textContent = '';
+    this.showRows(null);
   }
   /** Страница заменяет значения, чтобы граф не рос вместе с числом строк файла. */
   async loadValues(cursor = null) {
     const revision = ++this.revision, keyId = this.key;
+    this.clearPath();
     const result = await this.query('key-values', { keyId, limit: 20, cursor });
     if (revision !== this.revision) return;
-    this.keyNode = result.key; this.values = result.items; this.path = null; this.value = null; this.isolated = false;
-    this.showRows(null);
+    this.keyNode = result.key; this.values = result.items; this.isolated = false;
     this.valueCursor = result.nextCursor; this.controls.moreValues.hidden = !this.valueCursor;
     this.draw();
   }
   /** Выбранное значение показывает строки и далее только достижимые связи. */
   async chooseValue(value, cursor = null) {
     const revision = ++this.revision;
+    this.clearPath();
     const result = await this.query('key-path', { keyId: this.key, valueRecordId: value.valueRecordId,
       limit: 20, maxNodes: 60, maxDepth: 2, cursor });
     if (revision !== this.revision) return;
@@ -82,10 +95,16 @@ export class DataKeyExplorer {
       ? `${this.isolated ? 'Изолирован путь' : 'Выбрано значение'}: ${this.value.label} (${this.value.valueType}) · строк: ${this.path.matchedRecords}${this.path.truncated ? ' · показана часть связей' : ''}`
       : 'Ключ → значения по частоте → строки → связи. Нажмите на значение.';
   }
-  /** Перехватывает карточки нового вида, оставляя сценарии и структуру странице. */
-  async select(node) {
-    if (node.kind === 'data-value') { await this.chooseValue(node); return true; }
-    if (node.kind === 'data-key') { await this.loadValues(); return true; }
+  /** Возвращает Promise с true для ключа или сразу false, чтобы выбор обычной карточки не откладывался. */
+  select(node) {
+    // Карточка может получить отложенное событие после смены ключа.
+    if (node.kind === 'data-value') {
+      const current = this.values.find(item => item.id === node.id && item.valueRecordId === node.valueRecordId);
+      return current ? this.chooseValue(current).then(() => true) : Promise.resolve(true);
+    }
+    if (node.kind === 'data-key') {
+      return node.id === this.keyNode?.id ? this.loadValues().then(() => true) : Promise.resolve(true);
+    }
     return false;
   }
 }

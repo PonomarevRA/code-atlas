@@ -68,6 +68,8 @@ class LocalHTTPBoundary:
                 maximum = 262_144
         if scope["path"] == "/api/artifacts/import":
             maximum = 23 * 1024 * 1024  # 16 MiB combined image and PDB after base64 decoding.
+        if scope["path"].startswith("/api/projects/") and scope["path"].endswith("/reports/import"):
+            maximum = 32 * 1024 * 1024  # Raw, local SARIF or Graphify JSON only.
         if scope["path"] == "/api/browser-sessions":
             maximum = 16 * 1024 * 1024  # Only bounded capture ingestion accepts source payloads.
         if scope["path"] == "/api/map-export":

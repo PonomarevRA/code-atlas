@@ -14,6 +14,7 @@ import { WorkspacePanels } from './workspace-panels.js';
 import { ActivitySidebar } from './activity-sidebar.js';
 import { AgentActivity } from './agent-activity.js';
 import { mountWorkspaceLayout, bindProjectPicker } from './workspace-layout.js';
+import { LocalProjectPicker } from './project-picker.js';
 import { MapFindbar } from './map-findbar.js';
 import { createMapFindScene } from './map-find-scene.js';
 import { MapChrome } from './map-chrome.js';
@@ -64,6 +65,7 @@ import { createIngressController } from './ingress-controller.js';
 import { progressiveIngressScope } from './ingress.js';
 import { renderTestClassOverview, testsForContainer } from './test-class-overview.js';
 import { requestJson } from './bounded-request.js';
+import { createReportLayers } from './report-layers.js';
 import { beginLoading } from './loading-state.js';
 import { mountLoadingStatus } from './loading-status.js';
 import { projectColor } from './colors.js';
@@ -75,7 +77,7 @@ import { projectCommunityId } from './project-blocks.js';
 import { RegexSearch } from './regex-search.js';
 import { markChangedNodes, markChangedCommunities } from './changes.js';
 import { codeProjectId } from './filters.js';
-import { mapOverviewGraph, mapPartPath } from './progressive-map.js';
+import { mapOverviewGraph, mapPartPath, needsFullMap } from './progressive-map.js';
 import { createProgressiveMapView } from './progressive-map-view.js';
 import { observeSummaryViewport } from './summary-viewport.js';
 import { bindPatternMapLink, patternMapURL } from './pattern-map-link.js';
@@ -136,10 +138,15 @@ activitySidebar = new ActivitySidebar({ root: activityLayout.rail, roots: [activ
     if (id === 'search') { mapChrome.setOpen('search', true, { focus: options.remember, remember: options.remember }); discoveryShell.openForMode(); }
     mapChrome.updateHeight();
   } });
-const releaseProjectPicker = bindProjectPicker(activityLayout.projectPicker, () => {
+/** Показывает раздел проектов, сохраняя открытый снимок и локальный черновик. */
+function revealProjects() {
   returnFromExtension();
   activitySidebar.reveal('repository');
-}, $('projects'));
+}
+const releaseProjectPicker = bindProjectPicker(activityLayout.projectPicker, revealProjects, $('projects'));
+const projectPicker = new LocalProjectPicker({
+  projects: () => state.projects, reveal: revealProjects, report: message => status(message, true),
+});
 window.addEventListener('pagehide', releaseProjectPicker, {once:true});
 const wikiViewer = new WikiViewer($('wiki-viewer'), {
   getScope: () => ({ projectId: state.project?.id, snapshotId: state.graph.metadata?.snapshotId }),
@@ -415,6 +422,7 @@ const view = new GraphView($('graph'), id => {
 const keyNodeMap = createKeyNodeMap({
   panel: $('key-node-map'), settingsToggle: $('key-map-full-setting'),
   inspector: $('selection'), caption: $('visible-count'), view, request: api,
+  onViewSaved: () => savedViewsPanel.refresh(),
   openSource: node => openSourceRecord(node, node.line), revealDetails: () => activitySidebar.reveal('details'),
 });
 const agentActivity = new AgentActivity({ view,
@@ -640,6 +648,19 @@ const searchNavigation = createSearchNavigation({
   getNode: id => state.nodes.get(id), ensureGraph: ensureSearchGraph,
   navigate: navigateSearchNode, onError: message => status(message, true),
 });
+const reportLayers = createReportLayers({
+  api, view,
+  navigate: id => {
+    // A visible caller needs no layout change or full-graph reload.
+    if (view.nodeElements?.get(id)?.group?.isConnected) {
+      selectNode(id);
+      if (state.selected === id) return true;
+    }
+    return selectSemanticNode(id);
+  },
+  scope: () => ({projectId: state.project?.id, snapshotId: state.graph.metadata?.snapshotId,
+    file: state.nodes.get(state.selected)?.file, selected: state.selected}),
+});
 /** Поиск остаётся в одном месте, запрос каждого способа сохраняется при переключении. */
 function updateDiscovery(load = false) {
   if (load) activitySidebar.reveal('search');
@@ -847,6 +868,7 @@ function coverageCallable(node) {
 }
 /** Синхронизирует доступность действий с выбранным проектом и активной индексацией. */
 function controls() {
+  reportLayers.sync();
   patternMapLink.sync(state.project,state.graph.metadata?.snapshotId,state.loading);
   syncProjectOverview();
   const systemMode = isSystemMode($('view-mode').value);
@@ -890,7 +912,7 @@ function controls() {
   }
   $('expand-node').disabled = !state.selected || Boolean(state.progressiveMap);
   $('open-node-file').disabled = !state.selected;
-  $('source-open').disabled = !state.selected || state.loading;
+  $('source-open').disabled = !state.selected || state.loading || String(state.selected).startsWith('xlsx:');
   sourceViewer.sync();
   $('build').disabled = Boolean(state.job) || state.submitting;
   $('remote-submit').disabled = Boolean(state.job) || state.submitting;
@@ -974,10 +996,9 @@ function commitProjectContext(project, preserveFilters) {
   $('answer').replaceChildren(el('p', 'Запросы MCP относятся ко всему репозиторию; фильтры ограничивают карту.', 'small muted'));
   $('selection').replaceChildren(el('h2', 'Взгляд изнутри'), el('p', 'Выберите узел, чтобы увидеть путь к исходнику и связи.', 'muted'));
   $('project-name').textContent = project?.name || 'Карта проекта';
+  projectPicker.sync(project);
   if (project) {
-    $('repository-add').open = false;
     try { localStorage.setItem('code-atlas-project', project.id); } catch { /* Хранение выбора необязательно. */ }
-    $('project-path').value = project.path;
   }
 }
 
@@ -1031,6 +1052,17 @@ function commitMapLoad(request, graph, preserveFilters) {
     : request.progressive ? 'Обзор карты открыт. Выберите группу для загрузки деталей.'
       : `Карта загружена: ${graph.nodes.length.toLocaleString('ru-RU')} узлов · ${definition?.label || request.algorithm}.`);
   draw(true);
+}
+
+/** Обзор не содержит узлов для фильтрации. Пустой список проектов означает «Ни одного». */
+function preservedFiltersNeedFullMap() {
+  return needsFullMap({
+    filters: {
+      search: $('search').value, kind: $('kind').value, relation: $('relation').value,
+      codeProjectIds: state.codeProjectIds, preset: $('architecture-preset').value,
+    },
+    searchContext: {codeQuery: $('navigation-search').value},
+  });
 }
 
 /**
@@ -1091,11 +1123,19 @@ async function openProject(id, preserveFilters = false, options = {}) {
     if (request.snapshotOnly) graph = {nodes: [], edges: [], metadata: {snapshotId: project.snapshotId}, codeProjects: []};
     else if (project) {
       const scope = {projectId:project.id, snapshotId:project.snapshotId, algorithm:request.algorithm};
-      if (request.algorithm === 'graphistry' && !options.full && project.snapshotAvailable !== false && !isSnapshotView(request.viewMode)) {
+      const canUseOverview = () => !preserveFilters || !preservedFiltersNeedFullMap();
+      if (request.algorithm === 'graphistry' && !options.full && project.snapshotAvailable !== false
+          && !isSnapshotView(request.viewMode) && canUseOverview()) {
         try {
-          graph = mapOverviewGraph(await api(mapPartPath(scope, 'map-overview'), undefined, {signal:controller.signal}), scope);
-          request.progressive = true;
+          const overview = await api(mapPartPath(scope, 'map-overview'), undefined, {signal:controller.signal});
+          if (!current()) return false;
+          // Пока был виден прежний снимок, пользователь мог включить фильтр.
+          if (canUseOverview()) {
+            graph = mapOverviewGraph(overview, scope);
+            request.progressive = true;
+          }
         } catch (error) {
+          if (!current()) return false;
           // Old servers and unavailable previews can still serve the full map.
           if (error.code !== 'MAP_PREVIEW_UNAVAILABLE' && (error.status !== 404 || error.code)) throw error;
         }
@@ -1788,10 +1828,11 @@ async function requestAnswer(type, body) {
 /**
  * Следит за одной серверной задачей; ошибка сети не выдаётся за ошибку индексации.
  * @param {object} job Реальная задача с id/projectId и опциональным intent восстановления выбранной карты.
+ * @param {Function} [onPublished] Подтверждает отправку формы после успешной публикации и обновления каталога.
  * @returns {Promise<void>} Завершается при terminal-состоянии или замене; finally освобождает loader.
  * Неудача обновляет регистрацию, сохраняя её последний пригодный snapshot и committed граф.
  */
-async function watchJob(job) {
+async function watchJob(job, onPublished) {
   jobLoadingRelease?.();
   const revision = ++jobLoadingRevision;
   const release = beginLoading('Построение карты…');
@@ -1819,6 +1860,7 @@ async function watchJob(job) {
             await openCompletedMap({ state, job, projectId: current.projectId, refreshProjects, openProject,
               hasActivePath: () => Boolean(state.pathOnGraph || pathViewer.opened), status,
               isCurrent: () => revision === jobLoadingRevision });
+            if (revision === jobLoadingRevision) onPublished?.();
           } catch (error) {
             if (revision !== jobLoadingRevision) return;
             status(`Индекс построен, но список не обновлён: ${error.message}`, true);
@@ -1839,11 +1881,14 @@ $('project-form').addEventListener('submit', async event => {
   state.submitting = true;
   controls();
   try {
-    const result = await api('/projects', { path: $('project-path').value.trim() });
+    const revision = projectPicker.revision;
+    const result = await api('/projects', {
+      path: $('project-path').value, includeExcel: $('project-excel').checked,
+    });
     await refreshProjects();
     await openProject(result.project.id);
     state.submitting = false;
-    await watchJob(result.job);
+    await watchJob(result.job, () => projectPicker.published(revision, state.project));
   } catch (error) { status(error.message, true); }
   finally { state.submitting = false; controls(); }
 });

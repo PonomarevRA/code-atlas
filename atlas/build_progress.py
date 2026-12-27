@@ -8,7 +8,7 @@ from threading import Lock
 from time import monotonic
 
 from .language_analysis.runtime import SUFFIXES
-from .map_readiness import build_readiness, ratio
+from .map_readiness import IDLE_LIMIT_MS, build_readiness, ratio
 
 # Only aggregate durations survive temporary session cleanup. Keys contain no paths or owners.
 _recent = OrderedDict()
@@ -69,34 +69,115 @@ class BuildProgress:
     """Track one build. The store serializes phase transitions with its own status reads."""
 
     def __init__(self, project_id):
-        """Start the clock at submission, including the wait for the worker."""
+        """
+        Start timing at submission, including the wait for the worker.
+
+        Args:
+            project_id: Key for the last successful duration of this project.
+        """
         self.project_id = project_id
         self.start = monotonic()
-        self.stage = 'queued'
+        # Worker checkpoints can arrive outside the store lock during a status read.
+        self._checkpoint_lock = Lock()
+        self._last_change = self._stage_started = self.start
+        self._stage = 'queued'
         self.outline = None
         self.language_preview = {}
-        self.extraction = ('start', 0, None)
-        self.analysis = ('pending', 0, 0)
+        self._extraction = ('start', 0, None)
+        self._analysis = ('pending', 0, 0)
         self.declarations = {}
         self.roslyn = None
         self.compiler_high_water = 0
         with _lock:
             self.previous = _recent.get(project_id)
 
+    @property
+    def stage(self):
+        """
+        Return the current build stage, including the initial queue wait.
+        """
+        return self._stage
+
+    @stage.setter
+    def stage(self, value):
+        """
+        Reset stage and activity clocks when the worker changes stage.
+
+        Args:
+            value: New stage name. Repeating the current stage leaves both clocks intact.
+        """
+        with self._checkpoint_lock:
+            if self._stage != value:
+                self._stage = value
+                self._last_change = self._stage_started = monotonic()
+
+    @property
+    def extraction(self):
+        """
+        Return the extraction phase, completed units and optional total as a tuple.
+        """
+        return self._extraction
+
+    @extraction.setter
+    def extraction(self, value):
+        """
+        Record extraction work even when its rounded percentage stays flat.
+
+        Args:
+            value: Phase, completed units and optional total from the extraction worker.
+        """
+        with self._checkpoint_lock:
+            if self._extraction != value:
+                self._extraction = value
+                self._last_change = monotonic()
+
+    @property
+    def analysis(self):
+        """
+        Return the analysis phase, completed stages and total stages as a tuple.
+        """
+        return self._analysis
+
+    @analysis.setter
+    def analysis(self, value):
+        """
+        Record phase changes as well as increments in the completed stage count.
+
+        Args:
+            value: Phase, completed stages and total stages from the analysis pipeline.
+        """
+        with self._checkpoint_lock:
+            if self._analysis != value:
+                self._analysis = value
+                self._last_change = monotonic()
+
     def record_index(self, name, done, total, status='building'):
-        """Publish one immutable counter set; provisional rows are searchable only after commit."""
+        """
+        Publish index counters and refresh activity only when the worker reports a change.
+
+        Args:
+            name: Index being built, either roslyn or declarations.
+            done: Files indexed so far.
+            total: Number of selected files.
+            status: Building by default, or the final preview status after publication.
+        """
         percent = ratio(done, total)
         if status == 'unavailable':
             percent = None
         if status == 'building' and percent is not None:
             percent = min(99, percent)
         row = {'status': status, 'percent': percent, 'indexedFiles': done, 'selectedFiles': total}
-        if name == 'roslyn':
-            # Falling back to Graphify invalidates the preview, but work already done still counts.
-            self.compiler_high_water = max(self.compiler_high_water, percent or 0)
-            self.roslyn = row
-        else:
-            self.declarations = row
+        with self._checkpoint_lock:
+            if name == 'roslyn':
+                # Graphify fallback invalidates the preview, but compiler work still counts.
+                self.compiler_high_water = max(self.compiler_high_water, percent or 0)
+                previous = self.roslyn
+                self.roslyn = row
+            else:
+                previous = self.declarations
+                self.declarations = row
+            if row != previous:
+                self._last_change = monotonic()
 
     def _extraction_percent(self, phase, done, total):
         """Estimate milestones, interpolating measured chunk and compiler counts within each phase."""
@@ -141,10 +222,20 @@ class BuildProgress:
                              'completedStages': finished, 'totalStages': steps or None}}
 
     def finish(self, project):
-        """Freeze final counters without retaining provisional readers or exposing an expired ETA."""
+        """
+        Freeze terminal counters and discard all estimates and clocks for active work.
+
+        Args:
+            project: Public project metadata after publication or failure.
+        Returns:
+            Final readiness and total elapsed time without provisional readers.
+        """
         result = self.snapshot()
         result.update(eta=None, stage=project['status'])
+        result.pop('stageElapsedMs')
+        result.pop('idleMs')
         result.pop('earlySearch', None)
+        # Only publication confirms a complete map. Preserve partial counters on failure.
         if project['status'] == 'completed':
             ready = build_readiness(project)
             result['readiness'] = {key: ready[key] for key in ('map', 'analysis', 'indexes')}
@@ -157,8 +248,10 @@ class BuildProgress:
         return result
 
     def complete(self):
-        """Learn only from successful builds, keeping at most one observation per checkout."""
-        if self.outline is None:
+        """
+        Remember one successful duration per project when the inventory is comparable.
+        """
+        if not self._has_inventory():
             return
         with _lock:
             _recent[self.project_id] = (self.outline['inventoryFiles'], monotonic() - self.start)
@@ -166,30 +259,79 @@ class BuildProgress:
             if len(_recent) > 128:
                 _recent.popitem(last=False)
 
+    def _has_inventory(self):
+        """
+        Return whether a complete inventory contains at least one source candidate.
+        """
+        return bool(self.outline and not self.outline['inventoryTruncated'] and self.outline['sourceCandidates'])
+
+    def _eta(self, elapsed, idle, percent):
+        """
+        Estimate time left, anchoring each forecast to work reported by the worker.
+
+        Args:
+            elapsed: Seconds since submission.
+            idle: Seconds since the last changed checkpoint.
+            percent: Weighted map progress, independent of measured source coverage.
+        Returns:
+            Approximate range in whole seconds, or None when stale or unsupported.
+        """
+        if idle * 1000 >= IDLE_LIMIT_MS:
+            return None
+        if self.outline is not None and not self._has_inventory():
+            return None
+        # Before inventory completes, the last successful build is the only available hint.
+        count = self.outline and self.outline['inventoryFiles']
+        comparable = self.previous is not None
+        if comparable and count is not None:
+            comparable = abs(self.previous[0] - count) <= count * .25
+        if comparable:
+            duration = self.previous[1]
+            low, high, basis = duration * .5, duration * 2, 'previous-build'
+        elif count:
+            fast_build = 1 + count / 50
+            # Ignore startup bursts. Sampling at poll time would stretch a quiet forecast.
+            observed = self._last_change - self.start
+            if observed >= 2 and 20 <= percent < 100:
+                remaining = observed * (100 - percent) / percent
+                # Fast extraction can hide expensive later passes. Keep even a fast
+                # inventory-based finish within the upper bound of the forecast.
+                low = observed + remaining * .5
+                high = max(fast_build, observed + remaining * 6)
+                basis = 'stage-progress'
+            else:
+                low, high, basis = fast_build, 10 + count / 3, 'inventory-heuristic'
+        else:
+            return None
+        if high <= elapsed:
+            return None
+        return {'minSeconds': max(0, int(low - elapsed)), 'maxSeconds': ceil(high - elapsed),
+                'basis': basis}
+
     def snapshot(self):
-        """Estimate a range, withhold stale, overrun or unsupported estimates instead of counting to zero."""
-        elapsed = max(0, monotonic() - self.start)
-        result = {'stage': self.stage, 'elapsedMs': int(elapsed * 1000), 'eta': None,
-                  'readiness': self.readiness()}
+        """
+        Read progress without recording a checkpoint or refreshing the activity clock.
+
+        Returns:
+            Readiness, job and stage durations, and time since a worker change in
+            milliseconds. The optional ETA describes remaining time in seconds.
+        """
+        with self._checkpoint_lock:
+            now = monotonic()
+            elapsed = max(0, now - self.start)
+            idle = max(0, now - self._last_change)
+            stage_elapsed = max(0, now - self._stage_started)
+            readiness = self.readiness()
+            result = {'stage': self.stage, 'elapsedMs': int(elapsed * 1000),
+                      'stageElapsedMs': int(stage_elapsed * 1000), 'idleMs': int(idle * 1000),
+                      'eta': self._eta(elapsed, idle, readiness['map']['percent']),
+                      'readiness': readiness}
         if self.outline is not None:
             readers = self.outline.get('fileReaders', {})
             result['outline'] = {k: v for k, v in self.outline.items() if k != 'fileReaders'}
             preview = self.language_preview
             result['earlySearch'] = {name: {**reader, **preview.get(name, {})}
                                      for name, reader in readers.items()}
-        count = self.outline and self.outline['inventoryFiles']
-        if self.previous and (count is None or abs(self.previous[0] - count) <= count * .25):
-            duration = self.previous[1]
-            basis = 'previous-build'
-            low, high = duration * .5, duration * 2
-        elif count and not self.outline['inventoryTruncated'] and self.outline['sourceCandidates']:
-            # Deliberately broad cold-start heuristic. File size and enabled engines are unknown.
-            low, high, basis = 1 + count / 50, 10 + count / 3, 'inventory-heuristic'
-        else:
-            return result
-        if high > elapsed:
-            result['eta'] = {'minSeconds': max(0, int(low - elapsed)),
-                             'maxSeconds': ceil(high - elapsed), 'basis': basis}
         return result
 
 

@@ -4,6 +4,9 @@ from typing import Literal
 from fastapi import Query
 
 from .grouping_providers import DEFAULT_ALGORITHM
+from .key_map_dependencies import DependencyDirection
+from .key_map_capture import JourneyInput, save_journey
+from .key_map_walk import MAX_DEPTH
 from .key_map_view import KeyMapView
 from .key_node_map import read_key_node_map
 from .progressive_map import ProgressiveMap
@@ -55,11 +58,39 @@ def register_progressive_map_routes(app, store):
         """Prepare the complete spatial index and return its bounds for camera fitting."""
         return key_map.read(project_id, snapshotId)
 
+    @app.get('/api/projects/{project_id}/map-key-path')
+    def map_key_path(
+        project_id: str, snapshotId: str = Query(min_length=1, max_length=128),
+        dependencyRoot: int = Query(ge=0, le=2**53-1),
+        dependencyTarget: int = Query(ge=0, le=2**53-1),
+        dependencyDirection: DependencyDirection = 'outgoing',
+        dependencyDepth: int | None = Query(default=None, ge=0, le=MAX_DEPTH),
+    ):
+        """Find a shortest directed chain within the view limit, including offscreen nodes."""
+        return key_map.read(project_id, snapshotId, root=dependencyRoot, direction=dependencyDirection,
+                            depth=dependencyDepth, target=dependencyTarget)
+
+    @app.post('/api/projects/{project_id}/map-key-view')
+    def map_key_view(project_id: str, body: JourneyInput):
+        """Save an independently readable chain or neighborhood from a current snapshot."""
+        return {'view': save_journey(store, app.state.agent_views, key_map, project_id, body)}
+
     @app.get('/api/projects/{project_id}/map-key-pattern')
-    def map_key_pattern(project_id: str, snapshotId: str = Query(min_length=1, max_length=128),
-                        dependencyRoot: int | None = Query(default=None, ge=0, le=2**53-1)):
-        """Read the pattern scene or project outgoing reachability onto its current particles."""
-        return key_map.read(project_id, snapshotId, pattern=True, root=dependencyRoot)
+    def map_key_pattern(
+        project_id: str, snapshotId: str = Query(min_length=1, max_length=128),
+        dependencyRoot: int | None = Query(default=None, ge=0, le=2**53-1),
+        dependencyDirection: DependencyDirection = 'outgoing',
+        dependencyDepth: int | None = Query(default=None, ge=0, le=MAX_DEPTH),
+        dependencyTarget: int | None = Query(default=None, ge=0, le=2**53-1),
+    ):
+        """
+        Return the file scene for project_id at snapshotId, or focus its existing particles.
+
+        With a dependencyRoot ordinal, dependencyDirection selects outgoing dependencies
+        or incoming dependents. The count excludes the root. A stale snapshot returns 409.
+        """
+        return key_map.read(project_id, snapshotId, pattern=True, root=dependencyRoot, direction=dependencyDirection,
+                            depth=dependencyDepth, target=dependencyTarget)
 
     @app.get('/api/projects/{project_id}/map-key-window')
     def map_key_window(
@@ -69,15 +100,29 @@ def register_progressive_map_routes(app, store):
         right: float = Query(ge=-1e9, le=1e9), bottom: float = Query(ge=-1e9, le=1e9),
         cards: bool = False,
         dependencyRoot: int | None = Query(default=None, ge=0, le=2**53-1),
+        dependencyDirection: DependencyDirection = 'outgoing',
+        dependencyDepth: int | None = Query(default=None, ge=0, le=MAX_DEPTH),
+        dependencyTarget: int | None = Query(default=None, ge=0, le=2**53-1),
     ):
-        """Return the bounded projection intersecting the current world-coordinate window."""
+        """
+        Return one level of project_id at snapshotId within (x, y, right, bottom) in world units.
+
+        Set cards to include overlapping symbols. With a dependencyRoot ordinal,
+        dependencyDirection selects outgoing dependencies or incoming dependents
+        across the entire snapshot. Invalid bounds return 400 and a stale snapshot returns 409.
+        """
         if right - x < 1e-4 or bottom - y < 1e-4:
             raise StoreError('Некорректная область карты.', 400)
         return key_map.read(project_id, snapshotId, level=level, window=(x, y, right, bottom),
-                            cards=cards, root=dependencyRoot)
+                            cards=cards, root=dependencyRoot, direction=dependencyDirection,
+                            depth=dependencyDepth, target=dependencyTarget)
 
     @app.get('/api/projects/{project_id}/map-key-neighbors')
     def map_key_neighbors(project_id: str, snapshotId: str = Query(min_length=1, max_length=128),
                           ordinal: int = Query(ge=0, le=2**53-1)):
-        """Read a bounded list of direct links from the saved preview."""
+        """
+        Return up to 40 direct links per direction for ordinal in project_id at snapshotId.
+
+        truncatedDirections names the sides with more rows. A stale snapshot returns 409.
+        """
         return key_map.read(project_id, snapshotId, ordinal=ordinal)

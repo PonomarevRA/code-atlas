@@ -9,6 +9,7 @@ from .execution_path_limits import MAX_PATH_NODES
 class ProjectInput(BaseModel):
     """Абсолютный локальный путь без команды оболочки."""
     path: str = Field(min_length=1, max_length=4096)
+    includeExcel: bool | None = Field(default=None, strict=True)
 
 
 class RemoteRepositoryInput(BaseModel):

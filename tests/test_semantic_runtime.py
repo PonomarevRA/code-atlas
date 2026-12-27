@@ -328,7 +328,6 @@ def test_cancellation_terminates_running_engine(tmp_path):
 
 
 def test_restricted_process_monitor_has_stable_error_and_stops_engine(tmp_path, monkeypatch):
-    import psutil
     import atlas.semantic_process as processes
     launched = []
     original_popen = processes.subprocess.Popen
@@ -339,15 +338,31 @@ def test_restricted_process_monitor_has_stable_error_and_stops_engine(tmp_path, 
         launched.append(process)
         return process
 
-    def denied_children(self, recursive=False):
+    def denied_children(process, psutil):
         """macOS may expose built-in PermissionError rather than psutil.AccessDenied."""
         raise PermissionError('restricted process observation')
 
     monkeypatch.setattr(processes.subprocess, 'Popen', record_process)
-    monkeypatch.setattr(psutil.Process, 'children', denied_children)
+    monkeypatch.setattr(processes, 'descendants', denied_children)
     with pytest.raises(SemanticProcessError, match='process-monitor-unavailable'):
         run_bounded([sys.executable, '-I', '-c', 'import time;time.sleep(10)'], cwd=tmp_path)
     assert launched and launched[0].poll() is not None
+
+
+@pytest.mark.skipif(sys.platform != 'darwin', reason='Requires the native Darwin child query')
+def test_darwin_process_monitor_works_without_process_table_access(tmp_path, monkeypatch):
+    """Run a bounded host tool when the global psutil process table is unavailable."""
+    import psutil
+
+    def denied_children(*args, **kwargs):
+        """Model the permission error from an all-PID process table scan."""
+        raise PermissionError('restricted process observation')
+
+    monkeypatch.setattr(psutil.Process, 'children', denied_children)
+    command = [sys.executable, '-I', '-c', 'import time; time.sleep(.15); print("ready")']
+    result = run_bounded(command, cwd=tmp_path)
+    assert result.returncode == 0
+    assert result.stdout.strip() == b'ready'
 
 
 def test_off_during_final_asset_validation_cannot_publish_result(setup_runtime, monkeypatch):

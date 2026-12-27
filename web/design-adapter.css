@@ -11,6 +11,13 @@
 .activity-block :is(input:not([type=checkbox]):not([type=radio]),select,textarea) { padding:6px 9px; }
 .activity-block button { padding:5px 10px; }
 .activity-block label { font-size:var(--ag-label-size); line-height:1.5; }
+#project-form { overflow-wrap:anywhere; }
+#project-form button { width:100%; margin-top:var(--ag-space-2); white-space:normal; }
+#project-form #build { padding-inline:var(--ag-space-1); }
+#project-form :is(#project-path, #project-browse) { border-color:var(--atlas-cardBorder, #5f7d70); }
+#project-form .project-excel-option { display:flex; align-items:center; gap:var(--ag-space-2); min-height:var(--ag-control-height); margin-bottom:0; }
+#project-excel { flex:none; width:24px; height:24px; margin:0; accent-color:var(--accent); }
+#project-excel-note { margin:0; }
 .activity-shell .workspace-history button { width:32px; height:32px; min-height:32px; }
 .activity-shell .workspace-history button svg { width:20px; height:20px; }
 .activity-shell .map-find-open { width:32px; height:32px; min-height:32px; }

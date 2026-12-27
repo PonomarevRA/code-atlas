@@ -151,6 +151,17 @@ def header_contains_line(node, line):
     return binding_anchor(node).start_point.row + 1 <= line <= end + 1
 
 
+def _matches_column(node, raw, column):
+    """Code Tree may use the identifier token, paired with its own source line."""
+    if binding_anchor(node).start_point.column + 1 == column:
+        return True
+    if raw.get('provider') != 'native-typescript':
+        return False
+    name = node.child_by_field_name('name')
+    return (name is not None and name.start_point.row + 1 == raw.get('line')
+            and name.start_point.column + 1 == column)
+
+
 def select(nodes, raw, content, filename=''):
     """Use name, exact line/range, parameters and owner; stale or ambiguous facts fail closed."""
     if raw.get('kind') in {'class', 'interface', 'file', 'struct', 'enum'} or raw.get('_callable_class'):
@@ -178,7 +189,7 @@ def select(nodes, raw, content, filename=''):
             declaration_signature(n, content)}]
     column = raw.get('column')
     if isinstance(column, int):
-        candidates = [n for n in candidates if binding_anchor(n).start_point.column + 1 == column]
+        candidates = [n for n in candidates if _matches_column(n, raw, column)]
     # Explicit endpoints constrain a candidate even when its name is otherwise unique.
     for field, coordinate in (
         ('startByte', lambda n: binding_anchor(n).start_byte),

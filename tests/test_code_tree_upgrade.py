@@ -45,22 +45,22 @@ def wait_until(predicate):
 
 @pytest.fixture
 def native(monkeypatch):
-    """Exercise the real CTI019 provider even when retired variables survive a desktop upgrade."""
+    """Use the current provider even when retired variables survive a desktop upgrade."""
     default = Path(__file__).resolve().parents[2] / 'code-tree/out/native/code-tree'
     if 'ATLAS_CODE_TREE_BIN' not in os.environ and not default.exists():
         pytest.skip('Set ATLAS_CODE_TREE_BIN for native upgrade tests')
     monkeypatch.setenv('ATLAS_CODE_TREE_BIN', os.getenv('ATLAS_CODE_TREE_BIN', str(default)))
     monkeypatch.setenv('ATLAS_GRAPH_PROVIDER', 'graphify')
     monkeypatch.setenv('ATLAS_GRAPHIFY_PYTHON', '/missing')
-    if code_tree_adapter.check_installation()['index'] != 'CTI019':
-        pytest.skip('Upgrade requires CTI019')
+    if code_tree_adapter.check_installation()['index'] != code_tree_adapter.CURRENT_INDEX:
+        pytest.skip('Upgrade requires the current Code Tree writer')
 
 
 def test_automatic_upgrade_fifo_failure_and_restart(tmp_path, native, monkeypatch):
     """A failed first map retains its reader, the second migrates and a restart retries only the first."""
     data = tmp_path / 'state'
     old = legacy(data, tmp_path / 'older')
-    cti = legacy(data, tmp_path / 'previous', 'CTI014')
+    cti = legacy(data, tmp_path / 'previous', 'CTI020')
     unavailable = legacy(data, tmp_path / 'missing')
     (tmp_path / 'missing').rename(tmp_path / 'offline')
     rows = [old, unavailable, cti]
@@ -98,6 +98,8 @@ def test_automatic_upgrade_fifo_failure_and_restart(tmp_path, native, monkeypatc
         assert state.projects[unavailable['id']]['_graph'] == unavailable['_graph']
         current = state.projects[cti['id']]
         assert current['status'] == 'completed' and current['_graph'] != cti['_graph']
+        with Path(current['_rawGraph']).with_name('facts.cti').open('rb') as facts:
+            assert facts.read(10) == b'\x08\0\0\0CTI021'
         pin = Path(current['_graph']).parent.name
         endpoint = f"/api/projects/{cti['id']}/trace-value"
         assert client.post(endpoint, json={'snapshotId': 'a' * 32, 'points': [POINT]}).status_code == 409
@@ -114,8 +116,9 @@ def test_automatic_upgrade_fifo_failure_and_restart(tmp_path, native, monkeypatc
     assert all(p.read_bytes() == content for p, content in original.items())
 
 
-@pytest.mark.parametrize('kind,expected', [('graphify', True), ('CTI014', True), ('CTI019', False),
-                                            ('CTI020', False), ('bad', False)])
+@pytest.mark.parametrize('kind,expected', [('graphify', True), ('CTI014', True), ('CTI019', True),
+                                            ('CTI020', True), ('CTI021', False), ('CTI022', False), ('CTI01', False),
+                                            ('CTI000', False), ('bad', False)])
 def test_owned_layout_and_header_only(tmp_path, kind, expected):
     """Unknown and future indexes, arbitrary paths and data-map directories must not queue work."""
     data = tmp_path / 'state'

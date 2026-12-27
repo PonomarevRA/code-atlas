@@ -72,7 +72,18 @@ function clusterOutline(group, points) {
     height: bottom - top + 2 * padding, anchor};
 }
 
-/** Draw the stable viewport. Every visible dot opens its file, including unnamed groups. */
+/**
+ * Draw a stable pattern viewport with the exact projected file pairs for a shortest path.
+ * @param {SVGGElement} layer Shared SVG container for the active map.
+ * @param {object} data Sampled file blocks and aggregate edges.
+ * @param {object} frame Positions after the last simulation step.
+ * @param {object} area Visible world bounds.
+ * @param {number} scale World-to-screen scale.
+ * @param {Function} selectFile Activate a file through a dot or its label.
+ * @param {object|null} focus Highlighted file IDs and optional exact path edge keys.
+ * @param {boolean} fileLabels Include non-landmark file names at higher zoom.
+ * @returns {number} Number of visible file dots.
+ */
 export function paintPatternOverview(layer, data, frame, area, scale, selectFile, focus, fileLabels = false) {
   const points = data.files.map((file, index) => ({file, index, x: frame.x[index] * PATTERN_UNIT,
     y: frame.y[index] * PATTERN_UNIT, width: 0, height: 0}));
@@ -106,7 +117,9 @@ export function paintPatternOverview(layer, data, frame, area, scale, selectFile
     const sourceVisible = inView.has(source), targetVisible = inView.has(target);
     if (!sourceVisible && !targetVisible) continue;
     const from = points[source], to = points[target];
-    const reached = isReached(from, focus) && isReached(to, focus);
+    // File edges in the pattern are undirected aggregates. A path may touch both ends of a shortcut.
+    const reached = focus?.edges ? focus.edges.has(fileEdgeKey(from.file.block.id, to.file.block.id))
+      : isReached(from, focus) && isReached(to, focus);
     const continuation = sourceVisible && targetVisible ? '' : ' key-map-continuation';
     drawConnection(content, from, to, weight, scale,
       'key-map-pattern-edge' + traceClass(focus, reached) + continuation);
@@ -128,6 +141,16 @@ export function paintPatternOverview(layer, data, frame, area, scale, selectFile
   paintLabels(content, visible, anchors, area, scale, selectFile, focus, fileLabels);
   layer.replaceChildren(content);
   return visible.length;
+}
+
+/**
+ * Match either direction of an aggregate to a reported path step.
+ * @param {number} source ID of the first file block.
+ * @param {number} target ID of the second file block.
+ * @returns {string} Stable unordered pair, independent of the displayed file indices.
+ */
+export function fileEdgeKey(source, target) {
+  return Math.min(source, target) + ':' + Math.max(source, target);
 }
 
 /** Test reachability of a file particle against the current focus projection. */

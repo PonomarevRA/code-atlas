@@ -26,6 +26,7 @@
 .coverage-scope-row p { flex: 1; overflow-wrap: anywhere; }
 #coverage-analyze { background: var(--atlas-accent, #245f49); color: var(--atlas-onAccent, #fff); border-color: var(--atlas-accent, #245f49); }
 .coverage-summary { display: flex; flex-wrap: wrap; gap: 10px; margin: 20px 0 12px; }
+.coverage-evidence { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 16px; overflow-wrap: anywhere; }
 .coverage-stat { padding: 9px 13px; background: var(--atlas-surface, #fff); border: 1px solid var(--atlas-border, #d4e0da); border-radius: 7px; }
 .coverage-warnings { color: var(--atlas-string, #76521d); }
 .coverage-warnings p { padding: 8px 12px; background: var(--atlas-warningSoft, #fff7e8); border-radius: 5px; }

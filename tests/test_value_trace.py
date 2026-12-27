@@ -60,11 +60,11 @@ def case(tmp_path, monkeypatch):
     """Publish a real Atlas map, including its original Code Tree sidecars."""
     default = Path(__file__).resolve().parents[2] / 'code-tree/out/native/code-tree'
     if 'ATLAS_CODE_TREE_BIN' not in os.environ and not default.exists():
-        pytest.skip('Set ATLAS_CODE_TREE_BIN to run the CTI019 integration')
+        pytest.skip('Set ATLAS_CODE_TREE_BIN to run the native integration')
     monkeypatch.setenv('ATLAS_CODE_TREE_BIN', os.getenv('ATLAS_CODE_TREE_BIN', str(default)))
     monkeypatch.setenv('ATLAS_GRAPH_PROVIDER', 'code-tree')
-    if code_tree_adapter.check_installation()['index'] != 'CTI019':
-        pytest.skip('C# flow requires CTI019')
+    if code_tree_adapter.check_installation()['index'] not in ('CTI019', 'CTI020', 'CTI021'):
+        pytest.skip('C# flow requires CTI019–CTI021')
     root = tmp_path / 'src'
     root.mkdir()
     for name, source in [('Example', EXAMPLE), ('Controller', CONTROLLER), ('Service', SERVICE), ('Reader', GUARD)]:

@@ -3,13 +3,14 @@
 from array import array
 from bisect import bisect_left
 from mmap import mmap
+from zlib import crc32
 
 _MISSING = 0xffffffff
 
 
 def _tag(node_id):
-    """Use process-local hash bits only to locate candidates. Always compare full IDs."""
-    return hash(node_id) & 0xffffffff
+    """Locate candidates with a stable tag. Always compare full IDs."""
+    return crc32(node_id.encode('utf-8'))
 
 
 class _Topology:
@@ -50,7 +51,7 @@ class _Topology:
             if source != target:
                 yield target, row, source
 
-    def pack(self, *, paged):
+    def pack(self, *, paged, offset=0, allocate=None):
         """Map sorted node rows, adjacency offsets and (edge, peer) pairs as unsigned words.
 
         For paged graphs add sorted tags before the row table, so binary search
@@ -62,24 +63,29 @@ class _Topology:
         rows = count if paged else 0
         offsets = rows + count
         start = offsets + self.size + 1
-        region = mmap(-1, 4 * (start + 4 * len(order)))
-        with memoryview(region).cast('I') as words:
-            for slot, key in enumerate(sorted(self.by_id, key=_tag if paged else None)):
-                if paged:
-                    words[slot] = _tag(key)
-                words[rows + slot] = self.by_id[key]
-            # Turn degrees into end offsets, then fill backwards to preserve snapshot order.
-            for node, _, _ in self.incidences(order):
-                words[offsets + node] += 2
-            end = start
-            for slot in range(offsets, start):
-                end += words[slot]
-                words[slot] = end
-            for node, edge, peer in self.incidences(reversed(order)):
-                words[offsets + node] -= 2
-                pos = words[offsets + node]
-                words[pos] = edge
-                words[pos + 1] = peer
+        size = offset + 4 * (start + 4 * len(order))
+        region = mmap(-1, size) if allocate is None else allocate(size)
+        try:
+            with memoryview(region)[offset:].cast('I') as words:
+                for slot, key in enumerate(sorted(self.by_id, key=_tag if paged else None)):
+                    if paged:
+                        words[slot] = _tag(key)
+                    words[rows + slot] = self.by_id[key]
+                # Turn degrees into end offsets, then fill backwards to preserve snapshot order.
+                for node, _, _ in self.incidences(order):
+                    words[offsets + node] += 2
+                end = start
+                for slot in range(offsets, start):
+                    end += words[slot]
+                    words[slot] = end
+                for node, edge, peer in self.incidences(reversed(order)):
+                    words[offsets + node] -= 2
+                    pos = words[offsets + node]
+                    words[pos] = edge
+                    words[pos + 1] = peer
+        except BaseException:
+            region.close()
+            raise
         return region, count
 
 
@@ -90,13 +96,14 @@ class CompactContext:
         """Start cold without retaining any graph, strings from nodes or mapped pages."""
         self._stamp = self._revision = self._pages = None
         self._region = None
-        self._count = 0
+        self._count = self._offset = 0
 
     def clear(self):
         """Release mapped pages on replacement or store shutdown."""
         if self._region is not None:
             self._region.close()
         self._stamp = self._revision = self._region = self._pages = None
+        self._offset = 0
 
     def select(self, path, retained, graph, node_id, *, neighbors):
         """Narrow a retained graph, keeping the exact context readers and response budgets.
@@ -149,29 +156,36 @@ class CompactContext:
     def paged(self, path, node_id, *, neighbors, stamp, budget):
         """Read a large immutable base by page. Defer overlays and other formats to the store."""
         from .code_tree_context_pages import PageDirectory, UnsupportedLayout, is_paged
+        from .code_tree_topology_storage import index_revision, open_topology
+        from .health_snapshot_overlay import apply_overlay
 
         if not isinstance(node_id, str) or not is_paged(path):
             return None
         before = stamp(path)
-        # The canonical reader must apply both health and semantic sidecars.
-        health_stamp, semantic_stamp = before[2:4], before[4]
-        if before[1] <= budget or health_stamp != (0, 0) or semantic_stamp != (0, 0):
+        # A semantic sidecar can add edges. A health sidecar updates only selected rows.
+        if before[0] is None or before[1] <= budget or before[4] != (0, 0):
             return None
-        key = path, before
+        index = index_revision(path)
+        key = path, before, index
         try:
             if self._revision != key:
                 self.clear()
-                topology = _Topology()
-                pages = PageDirectory(path, topology)
-                self._region, self._count = topology.pack(paged=True)
-                del topology
-                self._pages = pages
-            with memoryview(self._region).cast('I') as words:
+                saved = open_topology(path, before[:2]) if index is not None else None
+                if saved is None:
+                    topology = _Topology()
+                    self._pages = PageDirectory(path, topology)
+                    self._region, self._count = topology.pack(paged=True)
+                else:
+                    self._region, self._count, self._offset, manifest = saved
+                    self._pages = PageDirectory(path, manifest=manifest)
+            with memoryview(self._region)[self._offset:].cast('I') as words:
                 result = self._read_pages(words, node_id, neighbors)
+            if before[2:4] != (0, 0):
+                apply_overlay(result, path)
         except (UnsupportedLayout, MemoryError, OSError, OverflowError):
             self.clear()
             return None
-        if before != stamp(path):
+        if before != stamp(path) or index != index_revision(path):
             self.clear()
             raise ValueError('Snapshot changed during page selection')
         self._revision = key

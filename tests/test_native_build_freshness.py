@@ -26,6 +26,15 @@ def test_ordinary_release_build_refreshes_preserved_mtime_source(tmp_path, monke
         (packaging / 'assets' / filename).write_text('fixture')
     installer = {'darwin': 'install-macos.sh', 'win32': 'install-windows.ps1'}.get(sys.platform, 'install-linux.sh')
     (packaging / installer).write_text('fixture installer')
+    monkeypatch.delenv('ATLAS_BUILD_CODE_TREE_DIR', raising=False)
+    monkeypatch.delenv('ATLAS_BUILD_GRAPH_PROVIDER', raising=False)
+    if sys.platform in ('darwin', 'linux'):
+        native = tmp_path / 'code-tree-native'
+        native.mkdir()
+        library = 'libcodetree.dylib' if sys.platform == 'darwin' else 'libcodetree.so'
+        for filename in ('code-tree', library):
+            (native / filename).write_text('fixture native resource')
+        monkeypatch.setenv('ATLAS_BUILD_CODE_TREE_DIR', str(native))
     source = tmp_path / 'fixture.py'
     source.write_text("VALUE = 'old snapshot'\n")
     original_stamp = source.stat().st_mtime_ns

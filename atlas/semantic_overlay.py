@@ -6,6 +6,7 @@ from hashlib import sha256
 from itertools import islice
 import json
 from pathlib import Path
+from threading import Lock
 from uuid import uuid4
 
 from .health_snapshot_overlay import file_stamp, snapshot_hash
@@ -226,40 +227,68 @@ def _validate_overlay(overlay, ids):
 class SemanticOverlayReader:
     """Retain two bounded deltas and shallow projections; unchanged graph facts remain shared internally."""
     def __init__(self):
-        """Initialize a small cache owned and synchronized by ProjectStore."""
+        """
+        Protect both bounded dictionaries independently of the project registry.
+        """
+        self._lock = Lock()
         self.cache = OrderedDict()
         self.deltas = OrderedDict()
 
     def project(self, graph, snapshot, mods):
-        """Return the effective graph or the identical baseline when optional evidence is unavailable."""
+        """
+        Return the projected graph, or the original when optional evidence is unavailable.
+
+        Args:
+            graph: Read-only graph pinned by the caller.
+            snapshot: Canonical graph path.
+            mods: Reader for the current semantic providers.
+        Returns:
+            A shallow projection or the original graph. File reads and projection
+            work run outside the lock protecting the two retained entries.
+        """
         stamp = semantic_stamp(snapshot, mods)
         if stamp == (0, 0):
             return graph
         source_revision = tuple(snapshot_source_stamp(snapshot))
         key = str(snapshot), source_revision, id(graph), stamp
-        if key in self.cache:
-            self.cache.move_to_end(key)
-            base, projected = self.cache[key]
-            if base is graph:
-                return projected
+        with self._lock:
+            if key in self.cache:
+                self.cache.move_to_end(key)
+                base, projected = self.cache[key]
+                if base is graph:
+                    return projected
         result = self._project(graph, snapshot, mods, stamp)
         # A large source stays available to this request without extending retention.
         if source_revision[1] <= 64 * 1024 * 1024:
             # An integer id alone can be recycled after an owned response dies.
             # Retain the exact base identity within the same two-entry budget.
-            self.cache[key] = (graph, result)
-            while len(self.cache) > 2:
-                self.cache.popitem(last=False)
+            with self._lock:
+                self.cache[key] = (graph, result)
+                while len(self.cache) > 2:
+                    self.cache.popitem(last=False)
         return result
 
     def _validated_delta(self, graph, snapshot, mods, stamp):
-        """Cache at most two validated deltas independently of freshly decoded layout identities."""
+        """
+        Reuse validated semantic deltas across layouts without locking file or provider reads.
+
+        Args:
+            graph: Current layout supplying files and valid node IDs.
+            snapshot: Graph whose sidecar is being validated.
+            mods: Source of active provider rules.
+            stamp: Pinned revision of the sidecar and providers.
+        Returns:
+            A matching overlay or None if optional evidence is missing or inapplicable.
+        """
         files = tuple(sorted({node.get('file') for node in graph['nodes'] if node.get('file')}))
         key = str(snapshot), tuple(snapshot_source_stamp(snapshot)), stamp, files
         ids = {node['id'] for node in graph['nodes']}
-        if key in self.deltas:
-            self.deltas.move_to_end(key)
-            cached = self.deltas[key]
+        with self._lock:
+            hit = key in self.deltas
+            if hit:
+                self.deltas.move_to_end(key)
+                cached = self.deltas[key]
+        if hit:
             if cached is None:
                 return None
             overlay, required_ids = cached
@@ -282,9 +311,10 @@ class SemanticOverlayReader:
                             if target.get('graph_node_id') is not None:
                                 required.add(target['graph_node_id'])
                     selected = overlay, required
-        self.deltas[key] = selected
-        while len(self.deltas) > 2:
-            self.deltas.popitem(last=False)
+        with self._lock:
+            self.deltas[key] = selected
+            while len(self.deltas) > 2:
+                self.deltas.popitem(last=False)
         return selected[0] if selected else None
 
     def _project(self, graph, snapshot, mods, stamp):

@@ -119,8 +119,12 @@ def guide_next_calls(result: dict, suffix: str, session_id: str | None, body: di
         return _append(result, 'read_checkout_module_blocks', scope, 'inspect-import-boundaries')
     if suffix == '/module-blocks':
         if body.get('blockId') and body.get('collection') == 'blocks':
-            args = {**scope, 'collection': 'imports', 'depth': body['depth'],
+            item = (result.get('items') or [{}])[0]
+            headers = item.get('incomingIncludesCount') or item.get('outgoingIncludesCount')
+            collection = 'includes' if headers and not (item.get('incomingCount') or item.get('outgoingCount')) else 'imports'
+            args = {**scope, 'collection': collection, 'depth': body['depth'],
                     'grouping': body.get('grouping', 'functional'), 'blockId': body['blockId']}
-            return _append(result, 'read_checkout_module_blocks', args, 'verify-import-evidence')
+            reason = 'verify-header-evidence' if collection == 'includes' else 'verify-import-evidence'
+            return _append(result, 'read_checkout_module_blocks', args, reason)
         return result
     return _describe(result, scope, body) if suffix == '/search' else _impact(result, scope, body)

@@ -6,6 +6,7 @@ from pathlib import Path
 from .test_coverage_sources import SourceBudget, scan_csharp, stable_id
 from .test_coverage_gherkin import scan_gherkin, bind_steps
 from .test_coverage_reports import load_reports, apply_runtime
+from .test_coverage_evidence import candidate_summary, record_candidate, runtime_summary
 
 LIMITS = {"maxSourceFiles": 500, "maxSourceBytes": 32 * 1024 * 1024, "maxMethods": 3000,
     "maxConditions": 10000, "maxTests": 2000, "maxFeatureFiles": 100, "maxAstNodes": 1500000,
@@ -64,15 +65,20 @@ def graph_index(graph: dict, limits: dict) -> dict:
     """Only original raw IDs/call relations enter paths; attribute edges are never calls."""
     raw_nodes, raw_edges = graph.get("nodes", []), graph.get("edges", [])
     nodes = {node["id"]: node for node in raw_nodes[:limits["maxGraphNodes"]] if isinstance(node, dict) and isinstance(node.get("id"), str)}
-    adjacency = defaultdict(list)
+    adjacency, candidates = defaultdict(list), {}
     for edge in raw_edges[:limits["maxGraphEdges"]]:
-        if not isinstance(edge, dict) or edge.get("relation") not in {"calls", "dispatches_to"}:
+        if not isinstance(edge, dict) or edge.get("relation") not in {"calls", "dispatches_to", "test_case"}:
             continue
-        if edge.get("source") in nodes and edge.get("target") in nodes:
+        if edge.get("source") not in nodes or edge.get("target") not in nodes:
+            continue
+        if edge["relation"] == "test_case":
+            record_candidate(candidates, edge, nodes[edge["source"]])
+        else:
             adjacency[edge["source"]].append(edge)
     for edges in adjacency.values():
         edges.sort(key=lambda edge: (edge["target"], edge["relation"], str(edge.get("confidence") or "")))
-    return {"nodes": nodes, "adjacency": adjacency, "truncated": len(raw_nodes) > len(nodes) or len(raw_edges) > limits["maxGraphEdges"]}
+    return {"nodes": nodes, "adjacency": adjacency, "staticCandidates": candidate_summary(candidates, graph),
+            "truncated": len(raw_nodes) > len(nodes) or len(raw_edges) > limits["maxGraphEdges"]}
 
 
 def walk_calls(start: str, index: dict, limits: dict, work: dict) -> tuple[dict, bool]:
@@ -272,11 +278,19 @@ def build_test_coverage(root: Path, graph: dict, snapshot_id: str, node_id: str 
         "Только буквальное сопоставление шагов; регулярные выражения и подстановки сценариев не вычисляются."] + budget.warnings[:100]
     if any(truncation.values()):
         warnings.append("Inventory ограничен бюджетом; отсутствующие элементы не означают отсутствие тестов или ветвей.")
+    summary = inventory_summary(tests, methods, conditions, namespaces, report_data["reports"])
+    summary["inventoryScope"] = {"unit": "C#", "gherkin": "Gherkin"}
+    summary["staticCandidates"] = index["staticCandidates"]
+    incomplete_search = report_data["truncated"] or (not report_paths and catalogue["truncated"])
+    summary["runtime"] = runtime_summary(report_data["reports"], conditions, incomplete_search)
+    if index["staticCandidates"]["mapStatus"] == "partial":
+        warnings.append("Карта неполная. Часть статических кандидатов может отсутствовать.")
+    partial = any(truncation.values()) or bool(budget.warnings) or index["staticCandidates"]["mapStatus"] == "partial"
     result = {"schemaVersion": 1, "analyzerVersion": "test-coverage-v1", "snapshotId": snapshot_id,
         "sourceKind": "working-tree-and-snapshot", "scope": {"nodeId": node_id, "mode": "node-chain" if node_id else "repository"},
-        "status": "partial" if any(truncation.values()) or budget.warnings or any(method["sourceStatus"] != "parsed" for method in methods) else "ready",
+        "status": "partial" if partial or any(method["sourceStatus"] != "parsed" for method in methods) else "ready",
         "namespaces": namespaces, "tests": tests, "methods": methods, "conditions": conditions, "reports": report_data["reports"],
-        "summary": inventory_summary(tests, methods, conditions, namespaces, report_data["reports"]), "limits": limits,
+        "summary": summary, "limits": limits,
         "truncation": truncation, "warnings": warnings,
         "sourceFacts": [{"file": file, **fact} for file, fact in sorted(source["fileFacts"].items())],
         "stats": {"sourceFiles": len(budget.files), "sourceBytes": budget.bytes,

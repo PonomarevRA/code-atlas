@@ -1,6 +1,6 @@
 # Агенты и MCP
 
-Для опубликованной карты кода с Code Tree CTI019 используйте [`trace_value`](../engineering/code-tree-pilot/value-trace.md). Он отслеживает значение C# между методами. Для просмотра соседей узла используйте `get_neighbors`, для разбора тела метода — `get_method_flow_chunk`.
+Для опубликованной карты кода с Code Tree CTI021 используйте [`trace_value`](../engineering/code-tree-pilot/value-trace.md). Он отслеживает значение C# между методами. Для просмотра соседей узла используйте `get_neighbors`, для разбора тела метода — `get_method_flow_chunk`.
 
 [Справочник паттернов](Code-Patterns.md) помогает выбрать границы классов/папок и
 контракты. Сначала прочитайте [как выбирать паттерн](Pattern-Selection.md).

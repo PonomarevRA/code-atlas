@@ -2,6 +2,7 @@
 
 from concurrent.futures import Future, ThreadPoolExecutor
 from collections import OrderedDict
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -11,20 +12,24 @@ from pathlib import Path
 from threading import Lock, RLock
 from uuid import uuid4
 
-from .code_tree_adapter import build_graph
+from .code_tree_adapter import build_graph, has_code_inputs
 from .code_tree_compact import CompactContext
+from .enrichment_chunks import EnrichmentTrees
 from .build_progress import BuildProgress, inventory_outline, track_build
 from .map_readiness import build_readiness
 from . import early_declarations
 from .language_analysis.build import preview
 from .language_analysis.runtime import AnalysisCache
 from .enrichment_pipeline import enrich_snapshot
+from .source_viewer import pin_source_reads
 from .mod_analysis import active_analysis_rules, assert_analysis_rules_current
 from .project_file_inventory import project_file_inventory
 from .health_snapshot_overlay import apply_overlay, overlay_stamp
 from .mod_store import ModStore, ModError
 from .mod_grouping import resolve as mod_grouping_provider
 from .grouping import GROUPING_VERSION, enrich_graph
+from .grouping_reuse import GroupingReuse
+from .snapshot_object_store import VerifiedSnapshotObjects
 from .grouping_providers import DEFAULT_ALGORITHM, get_provider
 from .graphistry_provider import GraphistryError
 from .grouping_cache import cache_path, read_cached_graph, source_stamp
@@ -32,7 +37,7 @@ from .health_payload_codec import encode_health_payloads, decode_health_payloads
 from .health_snapshot_overlay import rebase_health
 from .mcp_graph import build_mcp_graph
 from .graph_context import read_graph_node, read_graph_neighbors
-from .project_storage import snapshot_directory, temporary_extraction_cache
+from .project_storage import historical_graph, published_snapshots, snapshot_directory, temporary_extraction_cache
 from .semantic_overlay import SemanticOverlayReader, semantic_stamp
 from .search_pages import SearchPages
 from .interactive_snapshot import InteractiveSnapshot, MAX_RETAINED_SOURCE_BYTES
@@ -101,6 +106,9 @@ class ProjectStore:
         # чтобы перезапись той же ревизии не отдавала старый разбор.
         self._published_graph: OrderedDict[str, tuple[str, list[int], dict]] = OrderedDict()
         self._code_tree_context = CompactContext()
+        self._enrichment_trees = EnrichmentTrees()
+        self._grouping_reuse = GroupingReuse()
+        self._verified_objects = VerifiedSnapshotObjects()
         self.language_cache = AnalysisCache()
         self._search_pages = SearchPages()
         self._search_facts_key = None
@@ -170,8 +178,8 @@ class ProjectStore:
         return None
 
     @map_operation
-    def add(self, path_text: str) -> dict:
-        """Регистрирует абсолютный путь и запускает первый анализ в фоне."""
+    def add(self, path_text: str, *, include_excel: bool | None = None) -> dict:
+        """Queue a folder. Omitted Excel preference reuses the last successful selection."""
         path = Path(path_text).expanduser()
         if not path.is_absolute():
             raise StoreError("Укажите абсолютный путь к каталогу проекта")
@@ -189,8 +197,11 @@ class ProjectStore:
                     "id": project_id, "name": path.name, "path": str(path),
                     "status": "queued", "nodeCount": 0, "edgeCount": 0,
                 }
-            job = self._submit(project_id)
-            return {"project": self._public(self.projects[project_id]), "job": job}
+            job = self._submit(project_id, include_excel=include_excel)
+            public = self._public(self.projects[project_id])
+            if include_excel is not None:
+                public['includeExcel'] = include_excel
+            return {"project": public, "job": job}
 
     @map_operation
     def rebuild(self, project_id: str) -> dict:
@@ -207,11 +218,13 @@ class ProjectStore:
         write_json(self.registry, {**self.projects, project['id']: candidate})
         project.update(changes)
 
-    def _submit(self, project_id: str) -> dict:
-        """Сохраняет состояние перед постановкой задачи в единственный worker."""
+    def _submit(self, project_id: str, *, include_excel: bool | None = None) -> dict:
+        """Pin the input choice on the job until its snapshot has been published."""
         job_id = uuid4().hex
         job = {"id": job_id, "projectId": project_id, "status": "queued"}
         project = self.projects[project_id]
+        if include_excel is not None or 'includeExcel' in project:
+            job['includeExcel'] = project.get('includeExcel', False) if include_excel is None else include_excel
         self._persist_update(project, status="queued", error=None)
         self.jobs[job_id] = job
         self.active_job = job_id
@@ -221,7 +234,7 @@ class ProjectStore:
 
     def _build(self, job_id: str):
         """
-        Собирает отдельную ревизию, затем атомарно публикует только успешную.
+        Собирает ревизию и одной записью реестра меняет текущий снимок и историю.
 
         Args:
             job_id: ID уже зарегистрированной задачи текущего worker.
@@ -250,8 +263,18 @@ class ProjectStore:
             with (track_build(self._progress), temporary_extraction_cache(output),
                   preview(project_path, output, inventory, analysis_rules, self.language_cache,
                           progress=self._progress) as local):
-                graph = build_graph(project_path, output, inventory=inventory,
-                                    previous_raw=project.get('_rawGraph'))
+                if job.get('includeExcel') and not has_code_inputs(inventory):
+                    if output.is_relative_to(project_path):
+                        raise StoreError('Каталог снимков должен находиться вне проекта.')
+                    output.mkdir(parents=True, exist_ok=True)
+                    from .excel_map import workbook_graph
+                    graph = workbook_graph(inventory)
+                else:
+                    graph = build_graph(project_path, output, inventory=inventory,
+                                        previous_raw=project.get('_rawGraph'))
+            if job.get('includeExcel'):
+                from .excel_map import add_workbooks
+                add_workbooks(graph, project_path, inventory)
             with self.lock:
                 self._progress.stage = 'enrichment'
             if local is not None:
@@ -259,9 +282,14 @@ class ProjectStore:
             from .usage_metrics import observe
             for mod in analysis_rules.get('mods', []):
                 observe(self.usage, 'rule_pass', mod['id'])
-            graph = enrich_snapshot(graph, project_path, analysis_rules=analysis_rules, file_inventory=inventory,
-                                    progress=self._progress, consume=True)
-            graph = enrich_graph(graph)
+            self._enrichment_trees.start(project_path)
+            # A standalone provider may report partial results for stale inputs.
+            # Publication must reject any read that crossed the extracted revision.
+            with pin_source_reads(project_path, graph['metadata'].get('sourceFileHashes')):
+                graph = enrich_snapshot(graph, project_path, analysis_rules=analysis_rules,
+                                        file_inventory=inventory, progress=self._progress,
+                                        consume=True, trees=self._enrichment_trees)
+            graph = enrich_graph(graph, reuse=self._grouping_reuse)
             if capture:
                 if capture(project_path) != provenance:
                     raise StoreError("Shared base source changed during the build.", 409)
@@ -272,13 +300,22 @@ class ProjectStore:
                 self._progress.stage = 'publication'
             graph_path = output / "atlas-graph.json"
             mcp_path = output / "mcp-graph.json"
-            write_snapshot(graph_path, encode_health_payloads(graph))
+            payload = encode_health_payloads(graph)
+            from .code_tree_topology_storage import publish_topology
+            self._verified_objects.start()
+            manifest = write_snapshot(graph_path, payload, verified=self._verified_objects)
+            publish_topology(graph_path, payload, manifest, budget=MAX_PUBLISHED_SOURCE_BYTES)
+            job['snapshotObjects'] = {'reused': self._verified_objects.hits,
+                                      'verified': self._verified_objects.checked,
+                                      'written': self._verified_objects.written}
+            del payload
             publish_progressive_map(self.data_dir, graph_path, graph)
             with self.lock:
                 # Неуспешная сборка сюда не попадает и не сбрасывает прошлый разбор.
                 assert_analysis_rules_current(self.mods, analysis_rules, inventory=inventory)
                 self._persist_update(
                     project, status="completed", error=None,
+                    **({'includeExcel': job['includeExcel']} if 'includeExcel' in job else {}),
                     **{key: graph.get('metadata', {}).get('analysisDiagnostics', {}).get(key, default)
                        for key, default in (('analysisStatus', 'unknown'), ('errorCount', 0),
                                             ('failedFileCount', None), ('excludedDataCount', None),
@@ -287,6 +324,7 @@ class ProjectStore:
                     diagnosticNodeCount=graph.get('metadata', {}).get('diagnosticNodeCount', 0),
                     nodeCount=len(graph["nodes"]), edgeCount=len(graph["edges"]),
                     snapshotStartedAt=snapshot_started, updatedAt=datetime.now(timezone.utc).isoformat(),
+                    _publishedSnapshots=published_snapshots(self.data_dir, project, graph_path),
                     _graph=str(graph_path), _rawGraph=graph["metadata"]["rawGraphPath"],
                     _mcpGraph=str(mcp_path), _mcpGraphLazy=True,
                 )
@@ -352,10 +390,32 @@ class ProjectStore:
             return build_readiness(project, job)
 
     def _snapshot_path(self, project_id: str, field: str) -> Path:
-        """Проверяет наличие снимка и границу каталога перед чтением."""
+        """
+        Select a registry pointer under lock and verify its file after releasing the lock.
+
+        Args:
+            project_id: Registered project.
+            field: Registry field for the requested snapshot artifact.
+        Returns:
+            A resolved file within the Atlas data directory.
+        Raises:
+            StoreError: The project is unknown or its artifact is unavailable.
+        """
         with self.lock:
-            project = self._project(project_id)
-            value = project.get(field)
+            value = self._project(project_id).get(field)
+        return self._resolve_snapshot_path(value)
+
+    def _resolve_snapshot_path(self, value) -> Path:
+        """
+        Validate the exact pointer selected by the caller without consulting the registry.
+
+        Args:
+            value: Snapshot artifact path recorded when the caller selected the project.
+        Returns:
+            The canonical path to the registered file.
+        Raises:
+            StoreError: The pointer is empty, missing or outside the data directory.
+        """
         if not value:
             raise StoreError("Карта ещё не построена", 409)
         path = Path(value).resolve()
@@ -764,10 +824,9 @@ class ProjectStore:
                     health = node.get('health')
                     if isinstance(health, dict):
                         node['health'] = {key: health[key] for key in ('sourceKind', 'sourceHash') if key in health}
-            with self.lock:
-                # Enrichment must see original declarations, never its own inferred edges.
-                view.base_graph = graph
-                view.graph = self.semantic_overlay.project(graph, path, self.mods)
+            # Enrichment must see original declarations, never its own inferred edges.
+            view.base_graph = graph
+            view.graph = self.semantic_overlay.project(graph, path, self.mods)
             if self._search_stamp(path) != stamp:
                 raise StoreError('Карта изменилась во время загрузки. Повторите запрос.', 409)
             return view
@@ -905,10 +964,25 @@ class ProjectStore:
     def health_snapshot(self, project_id: str, snapshot_id: str | None = None,
                         node_ids: list[str] | None = None, files: list[str] | None = None,
                         limit: int = 120, offset: int = 0, order: str | None = None) -> tuple[Path, dict]:
-        """Копирует topology и выбранные health facts без дублирования тяжёлого полного графа.
+        """
+        Копирует структуру графа и выбранные показатели качества кода.
 
-        Сохранённая историческая ревизия читается отдельно; текущие исходники не
-        проверяются и не перестраиваются этим запросом.
+        Исторические ревизии доступны только по записи о публикации в реестре.
+        Запрос не проверяет текущие исходники и не перестраивает карту.
+
+        Args:
+            project_id: Зарегистрированный проект.
+            snapshot_id: Опубликованная ревизия или None для текущего снимка.
+            node_ids: Узлы, определяющие область оценки вместе со своими файлами.
+            files: Дополнительные файлы проекта.
+            limit: Максимум методов с подробными показателями на странице.
+            offset: Число пропускаемых методов после сортировки.
+            order: Сортировка по документации, общей оценке или None для порядка графа.
+        Returns:
+            Путь проекта и копия данных для отчёта или сравнительной оценки.
+        Raises:
+            StoreError: Некорректный ID, неизвестная ревизия, недоступный граф
+                или отсутствующий в выбранной ревизии узел.
         """
         with self.lock:
             project = self._project(project_id)
@@ -917,8 +991,8 @@ class ProjectStore:
             if snapshot_id and snapshot_id != current.parent.name:
                 if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", snapshot_id):
                     raise StoreError("Invalid snapshot ID", 400)
-                path = current.parent.parent / snapshot_id / current.name
-                if not path.is_file() or path.is_symlink():
+                path = historical_graph(self.data_dir, project, snapshot_id)
+                if path is None:
                     raise StoreError("Saved snapshot not found", 404)
             graph = self._published_snapshot(project_id, path) if path == current else self._read_graph(path)
             requested, selected_files = set(node_ids or []), set(files or [])
@@ -1037,106 +1111,262 @@ class ProjectStore:
         """
         Ищет по рабочему снимку и возвращает независимую страницу с причинами совпадений.
 
-        Совпадающие запросы делят ограниченные страницы. Для большого снимка
-        декодирование выполняется вне блокировки реестра. Повторная проверка
-        отклоняет выдачу при смене источника или публикации (StoreError 409).
-        Только незакреплённый поиск может запросить восстановление утраченной карты.
+        Совпадающие запросы одной ревизии делят вычисление страницы. Декодирование
+        проходит вне блокировки реестра. Только незакреплённый поиск может
+        запросить восстановление утраченной карты.
+
+        Args:
+            project_id: Зарегистрированный проект.
+            snapshot_id: Ожидаемая ревизия или None для текущей карты.
+            query: Текст для поиска по узлам и захваченным фактам.
+            limit: Максимальное число результатов.
+            exclude_kinds: Типы узлов, исключаемые до ранжирования.
+            compact: Вернуть сокращённые сведения о найденных узлах.
+        Returns:
+            Страница, которую вызывающий код может изменять независимо от кэша.
+        Raises:
+            StoreError: Проект отсутствует, граф недоступен или ревизия изменилась.
         """
-        if snapshot_id is None:
+        from .search_activity import interactive_search
+
+        try:
+            path = self._snapshot_path(project_id, '_graph')
+        except StoreError as error:
+            if snapshot_id is not None or error.status != 409:
+                raise
+            # Проверка права на восстановление требует блокировки реестра.
+            # Выполняем её только при недоступности текущего снимка.
             from .snapshot_recovery import ensure_current_snapshot
             ensure_current_snapshot(self, project_id)
-        with self.lock:
             path = self._snapshot_path(project_id, '_graph')
-            if snapshot_id and path.parent.name != snapshot_id:
-                raise StoreError('Карта обновилась во время поиска. Загрузите её заново.', 409)
-        key = self._search_pages.key(project_id, path, compact, query, limit, exclude_kinds)
-        result = self._search_pages.share(
-            key, lambda: self._search_page(project_id, path, query, limit, exclude_kinds, compact))
-        with self.lock:
-            if self._snapshot_path(project_id, '_graph') != path:
-                raise StoreError('Карта обновилась во время поиска. Загрузите её заново.', 409)
-        return deepcopy(result)
-
-    def _search_page(self, project_id, path, query, limit, exclude_kinds, compact):
-        """Share a validated page or compact index without crossing projection or snapshot boundaries."""
-        from .agent_views import search_nodes
-        from .checkout_compact import compact_checkout_search
-        from .search_activity import interactive_search
-        from .compact_search_storage import MIN_SOURCE_BYTES, save_index
-
-        with self._search_pages.lock, interactive_search():
+        if snapshot_id and path.parent.name != snapshot_id:
+            raise StoreError('Карта обновилась во время поиска. Загрузите её заново.', 409)
+        pages = self._search_pages
+        with interactive_search():
+            key = pages.key(project_id, path, compact, query, limit, exclude_kinds)
+            # A hit already carries the revision checked at publication. Revalidate it
+            # after detaching the page instead of walking every object twice on a hit.
+            page = pages.read(key)
             stamp = self._search_stamp(path)
-            key = self._search_pages.key(project_id, path, (stamp, compact), query, limit, exclude_kinds)
-            result = self._search_pages.read(key)
-            if result is not None:
-                return result
-
-            index = None
-            size = stamp[1] + stamp[3]
-            if size > MAX_PUBLISHED_SOURCE_BYTES or (compact and size >= MIN_SOURCE_BYTES):
-                identity = (project_id, path, stamp)
-                result, index, built = self._large_search(identity, query, limit, exclude_kinds, compact)
+            identity = (project_id, path, stamp)
+            revision = pages.revision(stamp)
+            if page is not None and page['revision'] == revision:
+                result = page['result']
             else:
-                with self.lock:
-                    graph = self._published_snapshot(project_id, path)
-                    result = search_nodes(graph, query, limit, exclude_kinds,
-                                          load_fact_index=lambda: self._fact_index(project_id, graph))
-            if self._search_stamp(path) != stamp:
-                raise StoreError('Источник изменился во время поиска. Повторите запрос.', 409)
-            if compact:
-                result = compact_checkout_search(result)
-            if index is not None:
-                if built:
-                    save_index(self.data_dir, index)
-                self._search_pages.compact_index = index
-            self._search_pages.publish(key, result)
+                shared = pages.share((key, revision), lambda: self._search_page(
+                    key, revision, identity, query, limit, exclude_kinds, compact))
+                result = deepcopy(shared)
+        with self._search_registration(project_id, path):
             return result
 
-    def _large_search(self, identity, query, limit, exclude_kinds, compact):
-        """Decode at most one large graph at a time outside the registry lock.
+    @contextmanager
+    def _search_registration(self, project_id, path):
+        """
+        Validate a search path outside the registry lock, then pin its registration.
 
-        Only compact queries can use the reduced search fields. The caller must
-        revalidate the source and overlays before publishing either cache entry.
-        Return the page, optional index and whether a fresh index needs persistence.
+        Args:
+            project_id: Project selected for this search.
+            path: Resolved graph used to produce the result.
+        Yields:
+            A short registry critical section for cache insertion or result delivery.
+        Raises:
+            StoreError: The graph disappeared or publication switched the registered pointer.
+        """
+        with self.lock:
+            pointer = self._project(project_id).get('_graph')
+        current = self._resolve_snapshot_path(pointer)
+        with self.lock:
+            if current != path or self._project(project_id).get('_graph') != pointer:
+                raise StoreError('Карта обновилась во время поиска. Загрузите её заново.', 409)
+            yield
+
+    def _check_search_revision(self, identity):
+        """
+        Recheck the manifest and both overlays before returning a page or caching a derivative.
+
+        Args:
+            identity: Pinned project ID, graph path and initial revision.
+        Raises:
+            StoreError: A source or overlay changed or could no longer be verified (409).
+        """
+        _, path, stamp = identity
+        if self._search_stamp(path) != stamp:
+            raise StoreError('Источник изменился во время поиска. Повторите запрос.', 409)
+
+    def _search_page(self, key, revision, identity, query, limit, exclude_kinds, compact):
+        """
+        Select a detached page or rank one immutable revision, including warm-hit validation.
+
+        Args:
+            key: Query and projection key for this project and snapshot path.
+            revision: Fingerprint of the source and overlay stamps stored with the page.
+            identity: Project ID, graph path and pinned source and overlay stamps.
+            query: User search text.
+            limit: Maximum number of previews.
+            exclude_kinds: Node kinds filtered before ranking.
+            compact: Restrict returned fields to the compact projection.
+        Returns:
+            A page for this revision only. The caller makes an independent copy per request.
+        Raises:
+            StoreError: The graph changed or cannot be read (409).
         """
         from .agent_views import search_nodes
-        from .compact_search_index import build_compact_index
-        from .compact_search_storage import load_index
+        from .checkout_compact import compact_checkout_search
+        from .compact_search_storage import MIN_SOURCE_BYTES
 
-        project_id, path, stamp = identity
-        if compact:
-            index = self._search_pages.compact_index
-            if index is None or index.identity != identity:
-                self._search_pages.compact_index = None
-                index = load_index(self.data_dir, identity)
-            if index is not None:
-                try:
-                    return index.search(query, limit, exclude_kinds), index, False
-                except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
-                    # A malformed lazy block is a cache miss, never a partial search result.
-                    self._search_pages.compact_index = None
-            del index
-            if stamp[1] + stamp[3] <= MAX_PUBLISHED_SOURCE_BYTES:
-                with self.lock:
-                    graph = self._published_snapshot(project_id, path)
+        pages = self._search_pages
+        # A previous owner may have filled the page while this caller checked the stamp.
+        page = pages.read(key)
+        if page is not None and page['revision'] == revision:
+            self._check_search_revision(identity)
+            return page['result']
+
+        stamp = identity[2]
+        size = stamp[1] + stamp[3]
+        # Even a retained compact index inflates blocks for every new query.
+        # Only a complete, validated page can skip admission.
+        with pages.cold_slots:
+            if size > MAX_PUBLISHED_SOURCE_BYTES or (compact and size >= MIN_SOURCE_BYTES):
+                result = self._large_search(identity, query, limit, exclude_kinds, compact)
             else:
-                graph = self._interactive_view(identity).graph
-        else:
+                graph = pages.share(('search-graph', identity), lambda: self._search_graph(identity))
+                result = search_nodes(graph, query, limit, exclude_kinds,
+                                      load_fact_index=lambda: self._fact_index(identity, graph))
+        if compact:
+            result = compact_checkout_search(result)
+        self._check_search_revision(identity)
+        pages.publish(key, {'revision': revision, 'result': result})
+        return result
+
+    def _search_graph(self, identity):
+        """
+        Load a small search graph outside the registry lock and retain only a verified revision.
+
+        Args:
+            identity: Project, registered file and complete search stamp. The final stamp
+                element describes the semantic projection, separate from the base graph.
+        Returns:
+            A read-only graph with the same overlays as other published graph consumers.
+        Raises:
+            StoreError: The pinned graph became unavailable or changed during loading.
+        """
+        project_id, path, stamp = identity
+        base_stamp = list(stamp[:-1])
+        graph = None
+        with self.lock:
+            cached = self._published_graph.get(project_id)
+            if cached is not None and cached[0] == path.parent.name and cached[1] == base_stamp:
+                self._published_graph.move_to_end(project_id)
+                graph = cached[2]
+
+        if graph is None:
             graph = self._read_graph(path)
             graph['metadata']['snapshotId'] = path.parent.name
             apply_overlay(graph, path)
-            with self.lock:
-                graph = self.semantic_overlay.project(graph, path, self.mods)
-        index = build_compact_index(identity, graph) if compact else None
-        if index is None:
-            return search_nodes(graph, query, limit, exclude_kinds), None, False
-        del graph
-        return index.search(query, limit, exclude_kinds), index, True
+            self._check_search_revision(identity)
+            with self._search_registration(project_id, path):
+                self._published_graph.pop(project_id, None)
+                self._retain_published(project_id, path.parent.name, base_stamp, graph)
+        return self.semantic_overlay.project(graph, path, self.mods)
 
-    def _search_stamp(self, path):
+    def _build_search_index(self, identity):
+        """
+        Build at most one compact projection per concurrent revision under cold admission.
+
+        Args:
+            identity: Project, path and revision including both overlays.
+        Returns:
+            An index or, if it exceeds its budget, the graph for exact uncached ranking.
+        Raises:
+            StoreError: The source changed or failed integrity checks.
+        """
+        from .compact_search_index import build_compact_index
+        from .compact_search_storage import save_index
+
+        # A waiter may acquire a decode slot after the preceding build has finished.
+        pages = self._search_pages
+        index = pages.index_for(identity)
+        if index is not None:
+            return index, None
+        stamp = identity[2]
+        if stamp[1] + stamp[3] <= MAX_PUBLISHED_SOURCE_BYTES:
+            graph = pages.share(('search-graph', identity), lambda: self._search_graph(identity))
+        else:
+            graph = self._interactive_view(identity).graph
+        index = build_compact_index(identity, graph)
+        if index is None:
+            return None, graph
+        self._check_search_revision(identity)
+        save_index(self.data_dir, index)
+        pages.remember_index(index)
+        return index, None
+
+    def _cached_index_search(self, identity, query, limit, exclude_kinds):
+        """
+        Rank a retained or on-disk index while the caller owns a cold slot.
+
+        Args:
+            identity: Project, path and verified revision.
+            query: Search text.
+            limit: Maximum preview count.
+            exclude_kinds: Kinds omitted from results.
+        Returns:
+            The ranked page or None when an index is missing or malformed.
+        """
+        from .compact_search_storage import load_index
+
+        pages = self._search_pages
+        index = pages.index_for(identity)
+        if index is None:
+            index = pages.share(('search-index', identity), lambda: load_index(self.data_dir, identity))
+        if index is None:
+            return None
+        try:
+            result = index.search(query, limit, exclude_kinds)
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
+            # A malformed lazy block is a cache miss, never a partial search result.
+            pages.discard_index(index)
+            return None
+        pages.remember_index(index)
+        return result
+
+    def _large_search(self, identity, query, limit, exclude_kinds, compact):
+        """
+        Rank compact blocks or a full graph inside the caller's cold admission slot.
+
+        Args:
+            identity: Project, path and source and overlay stamps.
+            query: Text to rank.
+            limit: Preview count.
+            exclude_kinds: Kinds omitted from results.
+            compact: Permit the reduced search projection only for compact responses.
+        Returns:
+            A ranked page, subject to the caller's final revision check.
+        Raises:
+            StoreError: An authoritative graph cannot be read or changed during loading.
+        """
+        from .agent_views import search_nodes
+        pages = self._search_pages
+        if compact:
+            result = self._cached_index_search(identity, query, limit, exclude_kinds)
+            if result is not None:
+                return result
+            index, graph = pages.share(('build-index', identity), lambda: self._build_search_index(identity))
+            if index is not None:
+                return index.search(query, limit, exclude_kinds)
+        else:
+            _, path, _ = identity
+            graph = self._read_graph(path)
+            graph['metadata']['snapshotId'] = path.parent.name
+            apply_overlay(graph, path)
+            graph = self.semantic_overlay.project(graph, path, self.mods)
+        return search_nodes(graph, query, limit, exclude_kinds)
+
+    def _search_stamp(self, path, *, strong=False):
         """Include every manifest object plus health, semantic and provider inputs in cache identity."""
         try:
-            return (*source_stamp(path), *overlay_stamp(path), semantic_stamp(path, self.mods))
+            canonical = source_stamp(path, strong=True) if strong else source_stamp(path)
+            return (*canonical, *overlay_stamp(path), semantic_stamp(path, self.mods))
         except (OSError, ValueError, TypeError) as error:
             raise StoreError('Не удалось прочитать карту. Перестройте проект.', 409) from error
 
@@ -1164,8 +1394,14 @@ class ProjectStore:
             if exclude_files:
                 file_ids = self._snapshot_file_ids(project_id, graph, snapshot_path)
                 excluded_ids = {node_id for name in exclude_files for node_id in file_ids.get(name, ())}
+            # Only a pinned, retained base has a reusable index. Otherwise search directly.
+            load_facts = None
+            if key is not None:
+                from functools import partial
+                identity = (project_id, snapshot_path, tuple(cached_graph[1]))
+                load_facts = partial(self._fact_index, identity, graph)
             page = search_nodes(graph, query, limit, exclude_ids=excluded_ids,
-                                load_fact_index=lambda: self._fact_index(project_id, graph))
+                                load_fact_index=load_facts)
             if key is not None and json_bytes(page) <= 64_000:
                 self._worktree_search_pages[key] = page
                 if len(self._worktree_search_pages) > 32:
@@ -1186,25 +1422,26 @@ class ProjectStore:
             self._search_file_ids = cached
         return cached[1]
 
-    def _fact_index(self, project_id: str, graph: dict):
-        """Lazily retain at most one bounded fact index, keyed by the published source and overlay stamp.
-
-        The caller holds the store lock. A broad name match never triggers index
-        construction, and graphs outside the existing retention budget fall back.
-        Return rows aligned with graph nodes, or None for exact uncached traversal.
-        No graph/node references escape into the index or keep evicted graphs alive.
+    def _fact_index(self, identity, graph: dict):
         """
-        cached = self._published_graph.get(project_id)
-        semantic_revision = graph.get('metadata', {}).get('semanticEnrichment', {}).get('revision')
-        if cached is None or cached[2] is not graph and not semantic_revision:
-            return None
-        key = (project_id, cached[0], tuple(cached[1]), semantic_revision)
-        if self._search_facts_key != key:
-            from .fact_search_index import build_fact_index
-            self._search_facts = None
-            self._search_facts_key = key
-            self._search_facts = build_fact_index(graph)
-        return self._search_facts
+        Lazily share fact rows aligned with this pinned graph outside the registry lock.
+
+        Args:
+            identity: Project, path and source and overlay stamps.
+            graph: Read-only graph used by this search.
+        Returns:
+            Immutable rows or None to fall back to a complete uncached traversal.
+        """
+        from .fact_search_index import build_fact_index
+
+        with self.lock:
+            if self._search_facts_key == identity:
+                return self._search_facts
+        facts = self._search_pages.share(('search-facts', identity), lambda: build_fact_index(graph))
+        with self.lock:
+            self._search_facts_key = identity
+            self._search_facts = facts
+        return facts
 
     @map_operation
     def graph_context_snapshot(self, project_id: str, node_id: str, snapshot_id: str,
@@ -1233,8 +1470,12 @@ class ProjectStore:
         raw_path = self._project(project_id).get('_rawGraph')
         if project_id not in self._published_graph and str(raw_path).endswith('.ctg'):
             try:
+                def context_stamp(snapshot):
+                    """Bind saved ordinals to the strong identity of every referenced page."""
+                    return self._search_stamp(snapshot, strong=True)
+
                 page = self._code_tree_context.paged(
-                    path, node_id, neighbors=neighbors, stamp=self._search_stamp,
+                    path, node_id, neighbors=neighbors, stamp=context_stamp,
                     budget=MAX_PUBLISHED_SOURCE_BYTES)
             except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
                 raise StoreError('Не удалось прочитать карту. Перестройте проект.', 409) from error
@@ -1346,3 +1587,6 @@ class ProjectStore:
         self._search_pages.interactive.clear()
         with self.lock:
             self._code_tree_context.clear()
+            self._enrichment_trees.start(None)
+            self._grouping_reuse.clear()
+            self._verified_objects.revisions.clear()

@@ -24,7 +24,7 @@ def _definition(model, value, owner):
         return None
     lookup = base + ("<" + ",".join("object" for _ in arguments) + ">" if arguments else "")
     canonical = model.resolve(lookup, owner)
-    return model.definition(canonical) if canonical else None
+    return model.definition(canonical, owner) if canonical else None
 
 
 def _references(ast, source, owner, model, fields, field_names, *, method=False):

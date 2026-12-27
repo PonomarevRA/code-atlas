@@ -34,7 +34,7 @@ def block_boundary_links(db, level, blocks):
     return links, geometry
 
 
-def symbol_boundary_links(db, nodes, reached, *, include_incoming):
+def symbol_boundary_links(db, nodes, focus, *, include_incoming):
     """Keep offscreen symbol endpoints as coordinates, without hydrating or rendering their cards."""
     if not nodes:
         return [], []
@@ -67,7 +67,7 @@ def symbol_boundary_links(db, nodes, reached, *, include_incoming):
         if source not in ids or target not in ids:
             continue
         link = {'source': ids[source], 'target': ids[target], 'relation': str(relation or '')[:100]}
-        if reached is not None:
-            link['focused'] = bool(reached[source] and reached[target] and relation not in _STRUCTURAL)
+        if focus is not None:
+            link['focused'] = bool(focus.includes(source, target) and relation not in _STRUCTURAL)
         links.append(link)
     return links, list(remote.values())

@@ -25,7 +25,7 @@ def _request_type(expression, resolver, at):
     model, owner = resolver.model, resolver.owner
     if expression.type == 'member_access_expression':
         receiver = resolver.infer(expression.child_by_field_name('expression'), at)
-        definition = model.definition(receiver) if receiver else None
+        definition = model.definition(receiver, owner) if receiver else None
         name = text(expression.child_by_field_name('name'), resolver.source)
         if definition:
             declared = definition['fields'].get(name, '')
@@ -114,7 +114,7 @@ def mediator_edges(root, graph):
             if resolver is None:
                 resolver = _ReceiverResolver(model, method)
             receiver = resolver.infer(receiver_node, call)
-            if receiver and model.definition(receiver) and not receiver.startswith('MediatR.'):
+            if receiver and model.definition(receiver, method['owner']) and not receiver.startswith('MediatR.'):
                 continue
             args = call.child_by_field_name('arguments')
             if args is None or not args.named_children:

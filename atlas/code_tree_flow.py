@@ -6,7 +6,7 @@ from pathlib import Path
 from time import time_ns
 
 from .api_models import ValueTraceInput
-from .code_tree_adapter import CodeTreeError, executable
+from .code_tree_adapter import CURRENT_INDEX, CodeTreeError, executable
 from .code_tree_incremental import read_fenced_source, source_identity, stable_source_identity
 from .code_tree_native import _View, _load, library_path
 from .store import StoreError
@@ -48,7 +48,7 @@ class FlowSession:
         self.read = _READ(self._read)
         if self.api.ct_flow_open(os.fsencode(index), None, self.read, None, c.byref(self.handle)):
             self.read = None
-            raise StoreError('Для трассировки пересоберите снимок с Code Tree CTI019.', 409)
+            raise StoreError(f'Для трассировки пересоберите снимок с Code Tree {CURRENT_INDEX}.', 409)
 
     def _read(self, context, name, output):
         """Supply the original bytes for native fingerprint checks. Never unwind through C."""

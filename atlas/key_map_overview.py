@@ -72,17 +72,25 @@ def read_pattern_overview(db):
 
 def read_pattern_focus(db, focus, ordinal):
     """Project reached file fragments onto the existing particles without sending new geometry."""
-    _, reached, count = focus
+    reached, count = focus.blocks, focus.count
     if not reached:
         return {'focusedFiles': [], 'dependencyCount': count}
     sample = {(row[10], row[3]): row[0] for row in _sample_files(db)[:POINT_LIMIT]}
     rows = db.execute("""
-        SELECT a.parent,b.path FROM json_each(?) AS r
+        SELECT b.id,a.parent,b.path FROM json_each(?) AS r
         JOIN blocks b ON b.id=r.value AND b.level=2 JOIN blocks a ON a.id=b.parent
     """, (dumps(list(reached)),))
-    files = {sample[key] for key in rows if key in sample}
+    projected = {file: sample[(owner, path)] for file, owner, path in rows if (owner, path) in sample}
     source = db.execute("""
         SELECT a.parent,b.path FROM positions p
         JOIN blocks b ON b.id=p.file JOIN blocks a ON a.id=b.parent WHERE p.ord=?
     """, (ordinal,)).fetchone()
-    return {'focusedFiles': sorted(files), 'dependencyCount': count, 'rootFile': sample.get(source)}
+    result = {'focusedFiles': sorted(set(projected.values())), 'dependencyCount': count, 'rootFile': sample.get(source)}
+    if focus.block_pairs is not None:
+        # Different layout fragments may refer to the same overview particle.
+        edges = set()
+        for a, b in focus.block_pairs:
+            if a in projected and b in projected and projected[a] != projected[b]:
+                edges.add(tuple(sorted((projected[a], projected[b]))))
+        result['focusedFileEdges'] = sorted(edges)
+    return result

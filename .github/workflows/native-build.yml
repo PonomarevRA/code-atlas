@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: PonomarevRA/code-tree
-          ref: 74e97333ce01b25d672f1d2afdd2440eaa5870db
+          ref: 95512e1713cb22cabe0bf04aec466962bdab4ab9
           path: build/code-tree-source
           persist-credentials: false
       - name: Build the bundled graph provider

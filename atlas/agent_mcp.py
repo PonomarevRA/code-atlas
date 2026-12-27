@@ -22,6 +22,7 @@ from .debug_feedback_mcp import register_debug_feedback_tools
 from .checkout_maps_mcp import register_checkout_tools
 from .change_review_mcp import register_change_review_tools
 from .position_context_mcp import register_position_context_tools
+from .report_layers.mcp import register_report_tools
 from .module_proposal_mcp import register_module_proposal_tools
 from .library_mcp import register_library_tools
 from .code_health_mcp import register_health_tools
@@ -63,10 +64,12 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
     base = f"http://127.0.0.1:{port}"
     transport = LoopbackTransport(port)
     server = FastMCP("Code Atlas · сохранённые виды", instructions=(
-        "При mapState=building выполняйте get_checkout_map из nextCalls с waitMs до готовности. "
+        "Для связей при mapState=building вызовите search_checkout_nodes с запросом и waitMs=10000 "
+        "без snapshotId. Atlas дождётся публикации в пределах этого интервала и закрепит снимок. "
+        "При wait.action=wait продолжайте по nextCalls без дополнительной паузы. "
+        "При check-progress проверьте этап и время без изменений. Не перезапускайте сборку. "
         "Для процентов карты, индексов и анализа вызовите get_map_progress с sessionId или projectId. "
-        "Пока карта строится, используйте activeJob.progress.outline и поиск по файлам. "
-        "Для связей повторите поиск с project.snapshotId после mapState=ready. "
+        "Поиск по файлам и хеши помогают с навигацией, но не подтверждают связи. "
         "При ошибке или закрытии сессии остановите ожидание. "
         "При таймауте MCP проверьте GET /api/checkout-sessions/{sessionId} на том же локальном Atlas. "
         "При state=permanent используйте только чтение постоянной карты с указанными projectId и snapshotId. "
@@ -149,7 +152,9 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
         Pass a temporary sessionId OR permanent projectId (optional on a project-bound connection).
         map.percent estimates stage progress. Only map.status=ready with snapshotId permits
         graph reads of the new revision. analysis.coverage.percent measures processed files.
-        Null means unknown or inapplicable. For temporary builds wait via get_checkout_map.
+        During builds wait.eta estimates remaining seconds. idleMs measures time since
+        a counter or stage changed, not a worker heartbeat. Null means unknown.
+        For temporary builds wait via get_checkout_map or search_checkout_nodes with waitMs.
         """
         if data_map_id is not None:
             raise ValueError('Use a code-map connection for build progress.')
@@ -408,8 +413,10 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
     ) -> dict:
         """Прочитать сводку покрытия, страницу условий или unit/Gherkin-тестов.
 
-        nodeId ограничивает условия цепочкой вызовов raw метода; тесты — инвентарь
-        просканированных файлов репозитория. section=conditions/tests возвращает
+        summary.tests считает только объявления C# и Gherkin. summary.staticCandidates
+        отдельно считает цели test_case по поставщику и фреймворку. Проверьте mapStatus,
+        truncation и summary.runtime. nodeId ограничивает только условия цепочкой
+        вызовов raw метода. section=conditions/tests возвращает
         страницы, conditionId/testId — детали. Для продолжения передавайте
         analysisId из первого ответа и pagination.nextOffset: изменение текущих
         исходников отклонит продолжение. Без Cobertura выполнение неизвестно;
@@ -500,6 +507,7 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
     register_checkout_tools(server, request, project_id, data_map_id, search=transport.search_nodes)
     register_change_review_tools(server, request, base, project_id, data_map_id)
     register_position_context_tools(server, request, selected_project, project_id, data_map_id)
+    register_report_tools(server, request, selected_project, data_map_id)
     from .artifacts.mcp import register_artifact_tools
     register_artifact_tools(server, request, selected_project, project_id, data_map_id)
     register_module_proposal_tools(server, request, selected_project)

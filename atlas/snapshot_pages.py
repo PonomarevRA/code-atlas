@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from .snapshot_object_store import MAX_OBJECT_BYTES, canonical_bytes, read_object, write_object
+from .snapshot_object_store import MAX_OBJECT_BYTES, canonical_bytes, read_object, write_object, write_encoded_object
 
 VERSION = 'atlas-snapshot-pages-v1'
 PAGE_ROWS = 1024
@@ -23,14 +23,16 @@ def _projection(header):
     return {}
 
 
-def _page(root, rows):
+def _page(root, rows, verified):
     """Bisect unusually wide batches until each fits one ordinary immutable object."""
-    if len(rows) > 1 and len(canonical_bytes(rows)) > MAX_OBJECT_BYTES:
+    encoded = canonical_bytes(rows)
+    if len(rows) > 1 and len(encoded) > MAX_OBJECT_BYTES:
         middle = len(rows) // 2
-        yield from _page(root, rows[:middle])
-        yield from _page(root, rows[middle:])
+        del encoded
+        yield from _page(root, rows[:middle], verified)
+        yield from _page(root, rows[middle:], verified)
         return
-    yield {**write_object(root, rows), 'count': len(rows)}
+    yield {**write_encoded_object(root, encoded, verified=verified), 'count': len(rows)}
 
 
 def _logical_size(header, manifest):
@@ -43,20 +45,20 @@ def _logical_size(header, manifest):
     return size
 
 
-def write_pages(root: Path, header: dict, payload: dict) -> dict:
+def write_pages(root: Path, header: dict, payload: dict, *, verified=None) -> dict:
     """Write bounded pages in graph order, leaving publication to the atomic manifest writer."""
     encoded = canonical_bytes(header)
     if len(encoded) > MAX_HEADER_BYTES:
         raise ValueError('Snapshot header exceeds page budget')
     text = encoded.decode('utf-8')
-    manifest = {'version': VERSION, 'header': write_object(root, _projection(header)),
+    manifest = {'version': VERSION, 'header': write_object(root, _projection(header), verified=verified),
                 'parts': [], 'nodes': [], 'edges': []}
     for offset in range(0, len(text), HEADER_CHARS):
-        manifest['parts'].append(write_object(root, text[offset:offset + HEADER_CHARS]))
+        manifest['parts'].append(write_object(root, text[offset:offset + HEADER_CHARS], verified=verified))
     for key in ('nodes', 'edges'):
         rows = payload[key]
         for offset in range(0, len(rows), PAGE_ROWS):
-            manifest[key].extend(_page(root, rows[offset:offset + PAGE_ROWS]))
+            manifest[key].extend(_page(root, rows[offset:offset + PAGE_ROWS], verified))
     manifest['logicalBytes'] = _logical_size(header, manifest)
     validate(manifest)
     return manifest

@@ -8,7 +8,7 @@ from .evidence import callers
 from .compact import compact_context
 
 
-def build(project_path, graph, body):
+def build(project_path, graph, body, *, paths_only=False):
     """Build detached position evidence from host facts; never execute or mutate source."""
     if not isinstance(body, PositionContextInput):
         raise PositionContextError('Expected validated PositionContextInput')
@@ -18,6 +18,17 @@ def build(project_path, graph, body):
             raise PositionContextError('Graph snapshot differs from request', 409, 'position_snapshot_changed')
     selection = resolve(project_path, graph, body, nodes)
     analysis, descriptions = selection.pop('_analysis'), selection.pop('_descriptions')
+    if paths_only:
+        # An imported report needs a verified anchor and snapshot edges. Avoid
+        # parsing each caller's current body to produce evidence it never displays.
+        selected, edges, sections, coverage = traverse(graph, nodes, selection['anchorId'], body)
+        coverage['graphAnalysisStatus'] = (graph.get('metadata') or {}).get('analysisStatus', 'unknown')
+        return bound({'version': VERSION, 'snapshotId': body.snapshotId, 'status': selection['status'],
+                      'anchorId': selection['anchorId'], 'sourceProvenance': selection['sourceProvenance'],
+                      'sourceEvidence': {}, 'candidates': [], 'nodes': selected, 'edges': edges,
+                      'coverage': coverage, **sections,
+                      'truncated': selection['descriptionLimitReached'] or any(analysis.truncation.values())
+                      or any(section['truncated'] for section in sections.values())})
     if body.view == 'compact':
         return compact_context(graph, nodes, selection, analysis, body)
     caller_evidence = callers(graph, nodes, selection['anchorId'], analysis, descriptions, body.direction)

@@ -134,3 +134,93 @@ def test_folder_advice_does_not_shadow_an_existing_python_module():
     detail = _read(graph, blockId='core::orders')['items'][0]
     advice, = detail['recommendations']
     assert advice['suggestedFolder'] is None and 'другое имя' in advice['reason']
+
+
+def test_header_sites_have_distinct_counts_and_paged_witnesses_without_promoting_imports():
+    """One top-level direction, eight file sites and an internal header beside Python imports."""
+    from atlas.module_analysis import project_modules
+
+    graph = _graph()
+    graph['nodes'].extend([{'id': 'header', 'file': 'include/api.h', 'kind': 'file'},
+                           {'id': 'local', 'file': 'src/private.h', 'kind': 'file'}])
+    for index in range(8):
+        name = f'src/tools/unit{index}.cpp'
+        graph['nodes'].append({'id': name, 'file': name, 'kind': 'file', 'provider': 'native-cpp'})
+        graph['edges'].append({'source': name, 'target': 'header', 'source_file': name, 'relation': 'includes',
+                               'source_location': f'L{index + 1}', 'confidence': 'EXTRACTED'})
+    graph['edges'].extend([dict(graph['edges'][-1]), dict(graph['edges'][-1], target='local', source_location='L10')])
+    options = dict(depth=1, grouping='folder')
+    page = _read(graph, **options, blockId='src')
+    item, = page['items']
+    assert not item['outgoing'] and not item['interfaces']
+    assert item['outgoingIncludesCount'] == 1
+    neighbor, = item['outgoingIncludes']
+    assert neighbor['id'] == 'include' and neighbor['count'] == 8
+    assert page['coverage']['includes'] == 9 and page['coverage']['crossBlockIncludes'] == 8
+    assert page['coverage']['includeCoverage']['duplicates'] == 1
+    assert page['coverage']['rawImports'] == _read(graph, **options, collection='imports')['total'] == 2
+    sites = _read(graph, **options, collection='includes', blockId='src', limit=8)
+    assert sites['nextOffset'] == 8 and sites['total'] == 9
+    for line, site in enumerate(sites['items'], 1):
+        assert (site['relation'], site['file'], site['line']) == ('includes', f'src/tools/unit{line-1}.cpp', line)
+        assert (site['targetFile'], site['provider'], site['confidence']) == ('include/api.h', 'native-cpp', 'EXTRACTED')
+    assert _read(graph, **options, collection='includes', offset=8)['items'][0]['targetFile'] == 'src/private.h'
+    target, = _read(graph, **options, blockId='include')['items']
+    assert target['incomingIncludes'][0]['count'] == 8 and not target['incoming']
+    projected = project_modules(graph, folders=['src', 'include'])
+    headers = [edge for edge in projected['edges'] if edge['relation'] == 'includes']
+    assert sorted(edge['count'] for edge in headers) == [1, 8]
+
+
+def test_header_sites_reject_nonlocal_stale_and_conflicting_bindings():
+    """No ambiguous header becomes an arrow in either projection, regardless of edge order."""
+    from atlas.module_analysis import project_modules
+
+    graph = _graph()
+    graph['nodes'].extend([{'id': 'header', 'file': 'include/api.h'},
+                           {'id': 'other', 'file': 'elsewhere/api.h'},
+                           {'id': 'outside', 'kind': 'external', 'file': 'external/api.h'}])
+    graph['metadata']['sourceFileHashes'] = {node['file']: 'a' * 64 for node in graph['nodes']}
+    edge = {'source': 'ui', 'target': 'header', 'relation': 'includes', 'line': 4}
+    graph['edges'].extend([edge, dict(edge, target='other'), dict(edge, target='missing', line=5),
+                           dict(edge, target='outside', line=6), dict(edge, line=7, targetHash='b' * 64),
+                           dict(edge, line=8, evidence={'resolution': 'ambiguous'})])
+    for _ in range(2):
+        page = _read(graph, collection='includes')
+        assert page['items'] == [] and page['coverage']['partial']
+        assert page['coverage']['includeCoverage'] == dict(raw=6, ambiguous=1, uncertain=2,
+                                                          external=1, unresolved=1, duplicates=0)
+        assert not any(row['relation'] == 'includes' for row in project_modules(graph)['edges'])
+        graph['edges'].reverse()
+
+
+@pytest.mark.parametrize('selected', ['include', 'vendor'])
+@pytest.mark.parametrize('reverse', [False, True])
+def test_folder_selection_cannot_disambiguate_header_sites(selected, reverse):
+    """Filtering either header folder must not turn the shared line into a resolved edge."""
+    from atlas.module_analysis import project_modules
+
+    folders = ['src', selected]
+    other = 'vendor' if selected == 'include' else 'include'
+    graph = {'analysisStatus': 'complete', 'nodes': [
+        {'id': 'src', 'file': 'src/u.c'}, {'id': 'include', 'file': 'include/a.h'},
+        {'id': 'vendor', 'file': 'vendor/a.h'},
+    ], 'edges': []}
+    site = {'source': 'src', 'relation': 'includes', 'line': 1, 'confidence': 'EXTRACTED'}
+    graph['edges'] = [dict(site, target='include'), dict(site, target='vendor')]
+    if reverse:
+        graph['edges'].reverse()
+    for scope in (None, folders):
+        result = project_modules(graph, folders=scope)
+        assert result['edges'] == []
+        assert result['coverage']['uncertainDependencyCount'] == 1
+        assert result['coverage']['status'] == 'partial'
+
+    # Distinct, unambiguous sites still honor the selected folder boundary.
+    graph['edges'].extend([dict(site, target=selected, line=2), dict(site, target=other, line=3)])
+    result = project_modules(graph, folders=folders)
+    edge, = result['edges']
+    assert edge['count'] == 1 and edge['rawEdges'][0]['line'] == 2
+    assert edge['rawEdges'][0]['target'] == selected
+    assert result['counts']['externalDependencies'] == 1
+    assert result['coverage']['uncertainDependencyCount'] == 1

@@ -147,12 +147,14 @@ def _summaries(communities: list[dict], edges: list[dict], membership: dict[str,
     ]
 
 
-def enrich_graph(graph: dict, algorithm: str = DEFAULT_ALGORITHM, *, provider_override=None) -> dict:
+def enrich_graph(graph: dict, algorithm: str = DEFAULT_ALGORITHM, *, provider_override=None,
+                 reuse=None) -> dict:
     """Добавляет выбранные сообщества, подпроекты и координаты без изменения входа.
 
     node.x/y лежат в локальной системе группы [-1,1], community.x/y — в системе
     обзора [-1,1]. Связи, идентификаторы и исходные атрибуты сохраняются.
     Структурный режим удерживает файл целиком; прочие режимы выделяют изоляты.
+    reuse может восстановить раскладку алгоритма по умолчанию для той же топологии.
     """
     provider = provider_override or get_provider(algorithm)
     nodes = [dict(node) for node in graph.get("nodes", [])]
@@ -161,6 +163,12 @@ def enrich_graph(graph: dict, algorithm: str = DEFAULT_ALGORITHM, *, provider_ov
         node.pop("communityAssociationAmbiguous", None)
     code_projects = assign_code_projects(nodes)
     edges = graph.get("edges", [])
+    grouping_key = None
+    if reuse is not None and algorithm == DEFAULT_ALGORITHM and provider_override is None:
+        grouping_key = reuse.signature(nodes, edges, GROUPING_VERSION)
+        restored = reuse.restore(grouping_key, nodes)
+        if restored is not None:
+            return _with_layout(graph, nodes, algorithm, code_projects, *restored, reused=True)
     weighted = _weighted_graph(nodes, edges)
     by_id = {node["id"]: node for node in nodes}
     if algorithm == "graphistry-structure":
@@ -185,6 +193,7 @@ def enrich_graph(graph: dict, algorithm: str = DEFAULT_ALGORITHM, *, provider_ov
     communities = []
     membership = {}
     label_counts = Counter()
+    cached_positions = {}
     for members in groups:
         community_id = _community_id(members)
         label = _label(members, by_id, weighted)
@@ -196,7 +205,11 @@ def enrich_graph(graph: dict, algorithm: str = DEFAULT_ALGORITHM, *, provider_ov
             "internalEdges": 0, "externalEdges": 0,
         })
         local_order = sorted(members, key=lambda member: (_directory(by_id[member]), member))
-        positions = _positions(weighted.subgraph(members), local_order, spring_limit=120)
+        subgraph = weighted.subgraph(members)
+        if grouping_key is None:
+            positions = _positions(subgraph, local_order, spring_limit=120)
+        else:
+            positions = reuse.position(subgraph, local_order, community_id, cached_positions, _positions)
         for member in members:
             membership[member] = community_id
             by_id[member]["community"] = community_id
@@ -209,10 +222,24 @@ def enrich_graph(graph: dict, algorithm: str = DEFAULT_ALGORITHM, *, provider_ov
     positions = _positions(overview, sorted(overview.nodes), spring_limit=400)
     for community in communities:
         community["x"], community["y"] = positions[community["id"]]
+    if grouping_key is not None:
+        reuse.retain(grouping_key, nodes, communities, community_edges)
+        reuse.local = cached_positions
+    structure = weighted.graph["groupingStructure"] if algorithm == "graphistry-structure" else None
+    return _with_layout(graph, nodes, algorithm, code_projects, communities, community_edges,
+                        structure=structure, reused=False if grouping_key is not None else None)
+
+
+def _with_layout(graph, nodes, algorithm, code_projects, communities, community_edges, *,
+                 structure=None, reused=None):
+    """Publish the same layout contract for fresh and reused communities."""
     metadata = dict(graph.get("metadata", {}))
     metadata.pop("groupingStructure", None)
-    if algorithm == "graphistry-structure":
-        metadata["groupingStructure"] = weighted.graph["groupingStructure"]
+    metadata.pop("groupingReused", None)
+    if structure is not None:
+        metadata["groupingStructure"] = structure
+    if reused is not None:
+        metadata["groupingReused"] = reused
     metadata.update({
         "groupingVersion": GROUPING_VERSION,
         "groupingProvider": algorithm,

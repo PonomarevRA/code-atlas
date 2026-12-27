@@ -13,13 +13,13 @@ def cache_path(source: Path, algorithm: str) -> Path:
     return source.with_name(f"atlas-grouped-{GROUPING_VERSION}-{algorithm}.json")
 
 
-def source_stamp(source: Path) -> list[int]:
+def source_stamp(source: Path, *, strong=False) -> list[int | None]:
     """Привязывает производную к JSON или manifest и версиям всех его объектов.
 
     Для legacy JSON сохраняется прежняя пара mtime/size; размер manifest-снимка
     отражает логический граф, чтобы маленький индекс не обходил лимит LRU.
     """
-    return snapshot_source_stamp(source)
+    return snapshot_source_stamp(source, strong=strong)
 
 
 def read_cached_graph(source: Path, algorithm: str) -> dict | None:

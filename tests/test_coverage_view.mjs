@@ -100,7 +100,22 @@ assert.equal(JSON.stringify(data), before);
 const fields = elements();
 const selections = [], sources = [];
 const view = new CoverageView(viewFields(fields), { onSelect: id => selections.push(id), onSource: (nodeId, line) => new Promise(resolve => sources.push({ nodeId, line, resolve })) });
+// Zero C#/Gherkin declarations and an incomplete catalogue can coexist with real test_case markers.
+const partial = dataset({ count: 0 });
+partial.tests = [];
+partial.reports = [];
+partial.truncation = { catalogue: true, graph: true };
+partial.summary = { tests: 0, testsByKind: { unit: 0, gherkin: 0 }, reports: 0,
+  staticCandidates: { total: 3, mapStatus: 'partial', byProvider: { 'native-python': 3 }, byFramework: { pytest: 2, 'unittest.TestCase': 1 } },
+  runtime: { reportStatus: 'search-incomplete', conditionCoverage: 'unknown', testExecution: 'unknown' } };
+view.setData(partial, { projectId: 'p', snapshotId: 's' }, new Set());
+for (const label of ['Тесты C# · 0', 'Сценарии Gherkin · 0', 'pytest · 2', 'unittest.TestCase · 1', 'native-python · 3',
+  'Карта неполная', 'Проверена только часть графа', 'Поиск отчётов Cobertura не завершён', 'Покрытие условий неизвестно',
+  'Запуск отдельных тестов не подтверждён']) assert.ok(text(fields.summary).includes(label), label);
+assert.match(text(fields.warnings), /Каталог усечён/);
+assert.match(text(fields.tests), /C# и сценариев Gherkin/);
 view.setData(data, { projectId: 'p', snapshotId: 's' }, new Set(['raw', 'test-raw']));
+assert.doesNotMatch(text(fields.summary), /pytest/);
 assert.ok(text(fields.conditions).includes('<script>alert(1)</script>'));
 assert.ok(text(fields.warnings).includes('captured-report-hash'));
 assert.ok(!text(fields.summary).includes('%'));

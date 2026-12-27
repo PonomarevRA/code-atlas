@@ -115,3 +115,24 @@ def test_dotnet_module_omits_stale_source_and_conditional_target(tmp_path):
     assert result['metadata']['dotnetDI']['truncated']
     assert result['metadata']['dotnetDI']['registrationCount'] == 0
     assert not _edge_proofs(result)
+
+
+def test_publication_rejects_dotnet_input_changed_after_capture(tmp_path, monkeypatch):
+    """A partial preview cannot authorize publishing a mixed-revision .NET snapshot."""
+    from contextlib import closing
+    from atlas import store
+
+    root, _, _, graph = _fixture(tmp_path)
+
+    def extract(project, output, **options):
+        """Replay a captured graph while replacing the project settings before enrichment."""
+        (project / 'src/App.csproj').write_text('<Project />')
+        return graph
+
+    monkeypatch.setattr(store, 'build_graph', extract)
+    with closing(store.ProjectStore(tmp_path / 'data')) as repository:
+        job = repository.add(str(root))['job']
+        repository.executor.submit(lambda: None).result(timeout=10)
+        result = repository.get_job(job['id'])
+        assert result['status'] == 'failed'
+        assert 'src/App.csproj' in result['error']

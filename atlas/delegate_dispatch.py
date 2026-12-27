@@ -4,7 +4,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import re
 
-from .interface_source import SourceModel, text, type_parts, walk, MAX_FILES, MAX_BYTES, MAX_AST_NODES
+from .interface_source import SourceModel, text, type_parts, walk, MAX_BYTES, MAX_AST_NODES, MAX_PREFILTER_BYTES
 
 MODULE_VERSION = "csharp-method-group-v1"
 MAX_BINDINGS = 2000
@@ -115,7 +115,7 @@ def _method_group(argument, context, model, expected):
     if receiver is None or receiver.type != "object_creation_expression":
         return None
     resolved = model.resolve(text(receiver.child_by_field_name("type"), source), context)
-    target_owner = model.definition(resolved) if resolved else None
+    target_owner = model.definition(resolved, context) if resolved else None
     if target_owner is None:
         return None
     _, type_arguments, _ = type_parts(resolved)
@@ -138,7 +138,7 @@ def _creation_bindings(creation, factory, model):
     context = factory["owner"]
     source = model.files[context["file"]]
     canonical = model.resolve(text(creation.child_by_field_name("type"), source), context)
-    owner = model.definition(canonical) if canonical else None
+    owner = model.definition(canonical, context) if canonical else None
     if owner is None or not owner["id"]:
         return []
     parameters = _primary_parameters(owner, model.files[owner["file"]])
@@ -208,8 +208,9 @@ def enrich_delegate_dispatch(graph, project_root, *, consume=False):
     result.setdefault("metadata", {})["delegateDispatch"] = {
         "version": MODULE_VERSION, "sourceKind": "snapshot-captured-ast", "capturedAt": datetime.now(timezone.utc).isoformat(),
         "sourceFingerprint": model.fingerprint, "derivedDispatch": count, "truncated": limited or model.truncated,
-        "files": len(model.files), "bytes": model.bytes, "warnings": list(model.warnings)[:6],
-        "limits": {"bindings": MAX_BINDINGS, "files": MAX_FILES, "bytes": MAX_BYTES, "astNodes": MAX_AST_NODES},
+        **model.capture_stats(), "warnings": list(model.warnings)[:6],
+        "limits": {"bindings": MAX_BINDINGS, "bytes": MAX_BYTES, "astNodes": MAX_AST_NODES,
+                   "prefilterBytes": MAX_PREFILTER_BYTES},
         "scope": "Explicit new Type().Method passed to a Func/Action primary-constructor parameter; runtime instance choice is unknown.",
     }
     result["metadata"]["edgeCount"] = len(edges)

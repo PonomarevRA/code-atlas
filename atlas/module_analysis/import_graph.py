@@ -1,13 +1,13 @@
-"""Directed folder dependencies from captured imports, without reading the checkout."""
+"""Directed folder dependencies from captured imports and local header inclusions."""
 
 from collections import defaultdict
 import re
 
 from ..code_health_calls import confirmed_call_edge
 from .areas import refine_areas
-from .models import ModuleAnalysisError, project_path
+from .models import ModuleAnalysisError, digest, project_path
 
-# This projection keeps only file and import facts, never a second copy of the graph.
+# File dependencies keep references to the captured evidence without copying the graph.
 MAX_NODES, MAX_EDGES, MAX_IMPORTS = 1_000_000, 4_000_000, 200_000
 IMPORTS = frozenset({'imports', 'imports_from', 're_exports', 'dynamic_import', 'import', 'python-import'})
 
@@ -122,7 +122,91 @@ def verified_dependency(edge, source, file, target, target_file, hashes):
             and _consistent(target, hashes.get(target_file), edge, evidence, 'targetHash'))
 
 
-def _sites(edges, by_id, hashes, coverage, cancel_event):
+class HeaderSites:
+    """Keep a single local file binding per captured #include, independently of imports."""
+
+    def __init__(self, hashes):
+        """Use the snapshot manifest when present; never resolve headers against disk."""
+        if not isinstance(hashes, dict):
+            raise ModuleAnalysisError('Expected a file hash map')
+        self.hashes = hashes
+        self.sites = {}
+        self.coverage = dict(raw=0, duplicates=0, external=0, unresolved=0, uncertain=0, ambiguous=0)
+
+    def add(self, edge, source, target):
+        """Retain observed provider and confidence. Conflicting targets invalidate the entire line."""
+        counts = self.coverage
+        counts['raw'] += 1
+        if counts['raw'] > MAX_IMPORTS:
+            raise ModuleAnalysisError('Header fact budget exceeded', code='module_analysis_budget', status=413)
+        if not source or not target:
+            counts['unresolved'] += 1
+            return
+        if not _local_source(source, self.hashes) or not _local_source(target, self.hashes):
+            counts['external'] += 1
+            return
+        try:
+            file = project_path(source.get('file') or source.get('source_file'))
+            header = project_path(target.get('file') or target.get('source_file'))
+        except ModuleAnalysisError:
+            counts['unresolved'] += 1
+            return
+        if self.hashes and (file not in self.hashes or header not in self.hashes):
+            counts['unresolved'] += 1
+            return
+        if not verified_dependency(edge, source, file, target, header, self.hashes):
+            counts['uncertain'] += 1
+            return
+        line = _line(edge)
+        # A preprocessor line names one header. Without a line, deduplicate by file pair only.
+        key = file, line or 0, '' if line else header
+        if key in self.sites:
+            previous = self.sites[key]
+            if previous is None:
+                return
+            if previous[0]['targetFile'] != header:
+                self.sites[key] = None
+                counts['ambiguous'] += 1
+                return
+            counts['duplicates'] += 1
+            # Equivalent facts can carry different IDs. Pick a stable witness across graph order.
+            if digest(previous[1]) <= digest(edge):
+                return
+        evidence = edge.get('evidence') or {}
+        site = {'file': file, 'targetFile': header, 'line': line, 'relation': 'includes',
+                'sourceNodeId': source['id'], 'targetNodeId': target['id'],
+                'provider': edge.get('provider') or source.get('provider') or 'unknown',
+                'confidence': edge.get('confidence') or evidence.get('confidence') or 'unknown'}
+        self.sites[key] = site, edge
+
+    def accepted(self):
+        """Yield only unambiguous local sites with the original edge for raw provenance."""
+        for value in self.sites.values():
+            if value is not None:
+                yield value
+
+    def group(self, owners, cancel_event):
+        """Keep same-block headers pageable and show inter-block evidence first."""
+        sites, grouped = [], defaultdict(list)
+        for index, (site, _) in enumerate(self.accepted()):
+            _check_cancel(cancel_event, index)
+            source, target = owners[site['file']], owners[site['targetFile']]
+            site.update(sourceBlock=source, targetBlock=target)
+            sites.append(site)
+        sites.sort(key=lambda s: (s['sourceBlock'] == s['targetBlock'], s['file'], s['line'] or 0, s['targetFile']))
+        for index, site in enumerate(sites):
+            _check_cancel(cancel_event, index)
+            if site['sourceBlock'] != site['targetBlock']:
+                grouped[site['sourceBlock'], site['targetBlock']].append(site)
+        edges = []
+        for source, target in sorted(grouped):
+            rows = grouped[source, target]
+            edges.append({'source': source, 'target': target, 'relation': 'includes',
+                          'count': len(rows), 'evidence': rows})
+        return sites, edges
+
+
+def _sites(edges, by_id, hashes, coverage, cancel_event, headers):
     """Join file and symbol facts from the same import site without inflating edge weights."""
     sites = defaultdict(set)
     for i, edge in enumerate(edges):
@@ -130,6 +214,11 @@ def _sites(edges, by_id, hashes, coverage, cancel_event):
         if not isinstance(edge, dict):
             raise ModuleAnalysisError('Expected an edge object')
         relation = edge.get('relation') or edge.get('type')
+        if relation == 'includes':
+            if not isinstance(edge.get('source'), str) or not isinstance(edge.get('target'), str):
+                raise ModuleAnalysisError('Expected string header endpoints')
+            headers.add(edge, by_id.get(edge['source'], (None,))[0], by_id.get(edge['target'], (None,))[0])
+            continue
         if not isinstance(relation, str) or relation not in IMPORTS:
             continue
         coverage['rawImports'] += 1
@@ -224,10 +313,12 @@ def build_import_graph(graph: dict, *, depth: int = 2, cancel_event=None, functi
     coverage = {'sourceAnalysisStatus': state, 'rawImports': 0, 'duplicates': 0, 'external': 0,
                 'unknownNodes': 0, 'uncertain': 0, 'unresolved': 0}
     by_id, owners = _index(graph['nodes'], depth, hashes, coverage, cancel_event)
-    sites = _sites(graph['edges'], by_id, hashes, coverage, cancel_event)
+    headers = HeaderSites(hashes)
+    sites = _sites(graph['edges'], by_id, hashes, coverage, cancel_event, headers)
     if functional:
         refine_areas(owners, sites, cancel_event, _check_cancel)
     imports, edges, imported = _aggregate(sites, owners, cancel_event)
+    includes, include_edges = headers.group(owners, cancel_event)
     blocks = _blocks(by_id, owners, imported, cancel_event)
     reasons = []
     if state != 'complete' or graph.get('truncated') or metadata.get('truncated') or diagnostics.get('truncated'):
@@ -236,9 +327,13 @@ def build_import_graph(graph: dict, *, depth: int = 2, cancel_event=None, functi
         reasons.append('ownership-incomplete')
     if coverage['unresolved'] or coverage['uncertain'] or coverage['external']:
         reasons.append('dependency-binding-incomplete')
+    if any(headers.coverage[key] for key in ('external', 'unresolved', 'uncertain', 'ambiguous')):
+        reasons.append('header-binding-incomplete')
     if not coverage['rawImports']:
         reasons.append('no-import-evidence')
-    coverage.update(files=len(owners), blocks=len(blocks), imports=len(imports),
+    coverage.update(files=len(owners), blocks=len(blocks), imports=len(imports), includes=len(includes),
+                    includeCoverage=headers.coverage, crossBlockIncludes=sum(edge['count'] for edge in include_edges),
                     partial=bool(reasons), status='partial' if reasons else 'complete', unknownReasons=reasons)
     _check_cancel(cancel_event)
-    return {'blocks': blocks, 'edges': edges, 'imports': imports, 'coverage': coverage}
+    return {'blocks': blocks, 'edges': edges, 'imports': imports, 'coverage': coverage,
+            'includes': includes, 'includeEdges': include_edges}

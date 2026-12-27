@@ -23,7 +23,7 @@ _MAX_PROJECTION_BYTES = 1024 * 1024
 # Runtime has 32k groups and 7.5k project cards (10.3 MiB together).
 # Keep the larger allowance exclusive to the aggregate, never a detail page.
 _MAX_OVERVIEW_BYTES = 16 * 1024 * 1024
-_NODE_FIELDS = ('label', 'kind', 'file', 'source_file', 'line', 'x', 'y')
+_NODE_FIELDS = ('label', 'kind', 'file', 'source_file', 'line', 'x', 'y', 'excel')
 _EDGE_FIELDS = ('relation', 'confidence')
 _PREVIEW_NODE_FIELDS = (*_NODE_FIELDS, 'id', 'community', 'codeProjectId', 'entrypointFacts')
 _LOG = logging.getLogger(__name__)
@@ -409,7 +409,10 @@ def _read_page(db, metadata, group_id, project_scope, offset, limit):
     keys = {}
     for ordinal, node_id, community, project, data in page:
         keys[ordinal] = node_id
-        nodes.append({'id': node_id, 'community': community, 'codeProjectId': project, **json.loads(data)})
+        row = json.loads(data)
+        # A page may span hundreds of cells. Fetch full formulas only for a selected node.
+        row.pop('excel', None)
+        nodes.append({'id': node_id, 'community': community, 'codeProjectId': project, **row})
     if keys:
         marks = ','.join('?' for _ in keys)
         rows = db.execute(

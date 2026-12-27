@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 from threading import Event
 
-from .code_tree_adapter import check_installation, executable
+from .code_tree_adapter import CURRENT_INDEX, check_installation, executable
 from .code_tree_native import library_path
 from .map_maintenance import MaintenanceBusy
 from .store import StoreError
@@ -40,8 +40,8 @@ def needs_upgrade(data_dir, project):
     with facts.open('rb') as stream:
         header = stream.read(10)
     # Never downgrade a newer index or guess the format of a damaged file.
-    return (header[:7] == b'\x08\x00\x00\x00CTI' and header[7:].isdigit()
-            and 0 < int(header[7:]) < 19)
+    return (len(header) == 10 and header[:7] == b'\x08\x00\x00\x00CTI' and header[7:].isdigit()
+            and 0 < int(header[7:]) < int(CURRENT_INDEX[3:]))
 
 
 def _source_available(data_dir, project):
@@ -93,8 +93,8 @@ class CodeTreeUpgrade:
                 root = Path(project['path'])
                 library_path(executable(root), root)
                 if not self.ready:
-                    if check_installation()['index'] != 'CTI019':
-                        _LOG.warning('Map upgrade requires Code Tree CTI019')
+                    if check_installation()['index'] != CURRENT_INDEX:
+                        _LOG.warning('Map upgrade requires Code Tree %s', CURRENT_INDEX)
                         return
                     self.ready = True
                 if self._enqueue(project):

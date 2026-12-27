@@ -35,6 +35,8 @@ export async function openCompletedMap({ state, job, projectId, refreshProjects,
   }
   if (deferForPath()) return;
   const options = job.recovery ? { viewMode: job.recoveryViewMode, algorithm: job.recoveryAlgorithm } : {};
+  // Полный граф читается без snapshotId в URL. Принимаем только опубликованную ревизию.
+  if (latest?.snapshotId) options.expectedSnapshotId = latest.snapshotId;
   options.isCurrent = () => isCurrent()
     && wantsCompletedMap(state, job, projectId) && !(sameProject() && hasActivePath());
   const accepted = await openProject(projectId, true, options);

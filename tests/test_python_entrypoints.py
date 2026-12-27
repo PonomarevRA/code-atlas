@@ -318,3 +318,103 @@ def register():
     assert [entry['route'] for entry in entries] == ['/api/{project}', '/api/{project}/jobs', None, None, None]
     assert entries[0]['routeSourceLine'] == entries[1]['routeSourceLine'] == 4
     assert result['coverage']['unresolvedRegistrations'] == 3
+
+
+@pytest.mark.parametrize('changed', ['api.py', 'server.py', 'routes.py', 'main.py'])
+def test_enrichment_rejects_changed_registration_inputs(tmp_path, changed):
+    """Changing the receiver, imported handler or declaration must abort the whole publication."""
+    from hashlib import sha256
+    from atlas.enrichment_pipeline import enrich_snapshot
+    from atlas.source_viewer import SnapshotSourceChanged, _read_regular_file
+
+    files = {
+        'api.py': "from fastapi import FastAPI\napp=FastAPI()\n@app.get('/old')\ndef http(): pass\n",
+        'server.py': "from mcp.server.fastmcp import FastMCP\ns=FastMCP('svc')\n@s.tool(name='old')\ndef tool(): pass\n",
+        'routes.py': "def register(app):\n    @app.get('/old')\n    def handle(): pass\n",
+        'main.py': "from fastapi import FastAPI\nfrom routes import register\napp = FastAPI(title='old')\nregister(app)\ndef start(): pass\n",
+    }
+    graph = _graph(tmp_path, files)
+    rules = _rules(tmp_path)
+    hashes = {name: sha256((tmp_path / name).read_bytes()).hexdigest() for name in files}
+    graph['metadata']['sourceFileHashes'] = hashes
+    path = tmp_path / changed
+    path.write_text(files[changed].replace('old', 'new'))
+    with pytest.raises(SnapshotSourceChanged, match=changed):
+        capture_python_entrypoints(graph, tmp_path, rules)
+    with pytest.raises(SnapshotSourceChanged, match=changed):
+        enrich_snapshot(graph, tmp_path, analysis_rules=rules)
+    # Live source inspection after a failed build must remain independent of its guard.
+    assert b'new' in _read_regular_file(tmp_path, Path(changed))
+    path.write_text(files[changed])
+    result = enrich_snapshot(graph, tmp_path, analysis_rules=rules)
+    entries = result['metadata']['entrypointDiscovery']['entries']
+    assert {e['handlerName'] for e in entries} == {'register.handle', 'http', 'tool'}
+    assert all(e['sourceHash'] == hashes[e['file']] for e in entries)
+
+
+def test_store_keeps_last_snapshot_when_route_changes_after_extraction(tmp_path, monkeypatch):
+    """Stop the worker between extraction and enrichment while the source moves on."""
+    from contextlib import closing
+    from hashlib import sha256
+    from threading import Event
+    from atlas import store
+    from test_jobs import fake_build
+
+    root = tmp_path / 'repo'
+    root.mkdir()
+    path = root / 'service.py'
+    original = "from fastapi import FastAPI\napp=FastAPI()\n@app.get('/old')\ndef handle(): pass\n"
+    path.write_text(original)
+    entered, resume = Event(), Event()
+
+    def extract(project, output, **options):
+        """Freeze the exact bytes as Code Tree does, before passing control to enrichment."""
+        graph = fake_build(project, output, **options)
+        graph['nodes'][0].update(label='handle()', line=4)
+        graph['metadata']['sourceFileHashes'] = {'service.py': sha256(path.read_bytes()).hexdigest()}
+        entered.set()
+        assert resume.wait(10)
+        return graph
+
+    _rules(tmp_path)
+    monkeypatch.setattr(store, 'build_graph', extract)
+    with closing(store.ProjectStore(tmp_path / 'state')) as repository:
+        resume.set()
+        first = repository.add(str(root))['job']
+        repository.executor.submit(lambda: None).result(timeout=10)
+        project_id = first['projectId']
+        assert repository.get_job(first['id'])['status'] == 'completed'
+        entered.clear()
+        resume.clear()
+        second = repository.add(str(root))['job']
+        try:
+            assert entered.wait(10)
+            path.write_text(original.replace('/old', '/new'))
+        finally:
+            resume.set()
+        repository.executor.submit(lambda: None).result(timeout=10)
+        assert repository.get_job(second['id'])['status'] == 'failed'
+        graph = repository.comparison_snapshot(project_id)[1]
+        assert graph['metadata']['snapshotId'] == first['id']
+        assert not search_nodes(graph, '/new', 10)['nodes']
+        assert search_nodes(graph, '/old', 10)['nodes']
+        third = repository.add(str(root))['job']
+        repository.executor.submit(lambda: None).result(timeout=10)
+        assert repository.get_job(third['id'])['status'] == 'completed'
+        fresh = repository.comparison_snapshot(project_id)[1]
+        expected = sha256(path.read_bytes()).hexdigest()
+        assert fresh['metadata']['sourceFileHashes']['service.py'] == expected
+        entry, = fresh['metadata']['entrypointDiscovery']['entries']
+        assert entry['route'] == '/new' and entry['sourceHash'] == expected
+        assert search_nodes(fresh, '/new', 10)['nodes']
+
+
+def test_mismatch_is_sticky_for_providers_that_catch_read_errors(tmp_path):
+    """Even an optional reader cannot silently publish facts from inconsistent bytes."""
+    from atlas.source_viewer import SnapshotSourceChanged, _read_regular_file, pin_source_reads
+
+    (tmp_path / 'app.ts').write_text('export const x = 1')
+    with pytest.raises(SnapshotSourceChanged, match='app.ts'):
+        with pin_source_reads(tmp_path, {'app.ts': '0' * 64}):
+            with pytest.raises(SnapshotSourceChanged):
+                _read_regular_file(tmp_path, Path('app.ts'))

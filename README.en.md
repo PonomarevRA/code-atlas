@@ -1,5 +1,7 @@
 # Code Atlas
 
+[Atlas 0.1.17](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.17) · [Analyzer reports and Git co-changes](docs/report-layers.md) · [Full Map routes](docs/full-map-journeys.md)
+
 [Русский](README.md) · **English**
 
 **Local code intelligence for developers and AI agents.** Explore call graphs, dependency maps and source code in a desktop app, browser or MCP client.
@@ -17,7 +19,7 @@ macOS can run it without Docker. Regular application maps run with your user per
 
 | Distribution | Default graph provider |
 | --- | --- |
-| Standalone macOS and Linux builds from this branch | [Code Tree 0.1.0 / CTI019](https://github.com/PonomarevRA/code-tree/tree/74e97333ce01b25d672f1d2afdd2440eaa5870db), with the CLI and C ABI 1 library bundled. |
+| Standalone macOS and Linux builds from this branch | [Code Tree 0.1.0 / CTI021](https://github.com/PonomarevRA/code-tree/tree/95512e1713cb22cabe0bf04aec466962bdab4ab9), with the CLI and C ABI 1 library bundled. |
 | Windows | Run the Linux version in WSL to index code. |
 | Python source checkout | Use the [Code Tree setup](docs/engineering/code-tree-pilot.md#запуск) to enable a locally built engine. |
 
@@ -151,7 +153,7 @@ Additional semantic engines are optional. Distinguish local discovery, compatibi
 
 ## How it works
 
-Atlas is a Python service with a local HTTP API, shared web interface and MCP access. Code Tree extracts symbols and relations on macOS and Linux. Atlas queues older registered maps with available sources for a sequential Code Tree rebuild on startup. The last snapshot stays available until the next one is published. Use `trace_value` on CTI019 for C# value flow. Atlas then enriches and publishes the snapshot. Document parsers create separate structured trees. API/UI/MCP consume these saved facts; health/search may run as background work. Current-source reads have separate provenance and may differ from the snapshot.
+Atlas is a Python service with a local HTTP API, shared web interface and MCP access. Code Tree extracts symbols and relations on macOS and Linux. Atlas queues older registered maps with available sources for a sequential Code Tree rebuild on startup. The last snapshot stays available until the next one is published. Use `trace_value` on CTI021 for C# value flow. Atlas then enriches and publishes the snapshot. Document parsers create separate structured trees. API/UI/MCP consume these saved facts; health/search may run as background work. Current-source reads have separate provenance and may differ from the snapshot.
 
 | Directory | Responsibility |
 | --- | --- |

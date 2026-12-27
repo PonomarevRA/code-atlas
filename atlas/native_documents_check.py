@@ -15,7 +15,7 @@ NATIVE_MODULES = {
     'capture', 'capture_windows', 'corpus_adapter', 'graph_projection', 'leases', 'models',
     'office_package', 'provider_disassembly', 'provider_docx', 'provider_helm', 'provider_logs', 'provider_markdown',
     'provider_pdf', 'provider_pptx', 'provider_xlsx', 'provider_yaml', 'providers', 'queries',
-    'retention', 'storage', 'store', 'text_source', 'worker',
+    'retention', 'storage', 'store', 'text_source', 'worker', 'xlsx_formulas', 'xlsx_references',
 }
 
 

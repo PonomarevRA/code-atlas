@@ -240,6 +240,8 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     register_change_review_routes(app, checkout_maps, store.data_dir)
     from .position_context_api import register_position_context_routes
     register_position_context_routes(app, store, checkout_maps)
+    from .report_layers.api import register_report_routes
+    register_report_routes(app, store, traces)
     register_browser_routes(app, browser_sessions)
     app.state.semantic_enrichment = engine_enrichment
     register_semantic_enrichment_routes(app, engine_enrichment, store)
@@ -440,8 +442,10 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
 
     @app.post("/api/projects", status_code=202)
     def add_project(body: ProjectInput):
-        """Принимает путь и запускает асинхронную сборку."""
-        return store.add(body.path)
+        """Без явного выбора Excel сохраняет настройку опубликованной карты."""
+        if body.includeExcel is None:
+            return store.add(body.path)
+        return store.add(body.path, include_excel=body.includeExcel)
 
     @app.get("/api/projects/{project_id}/progress")
     def map_progress(project_id: str):

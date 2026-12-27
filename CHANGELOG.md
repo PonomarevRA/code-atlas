@@ -4,6 +4,40 @@ For each stable version, record one to five short user-facing changes in Russian
 
 Для каждой стабильной версии добавляйте от одного до пяти коротких пунктов на русском и английском. Опишите, что пользователь сможет сделать или что стало работать лучше. Инструкции по установке и внутренние изменения ведите отдельно.
 
+## [0.1.17]
+
+### Русский
+
+- На карте можно просматривать предупреждения SARIF, PVS-Studio и Roslyn, переходить к исходному коду и сравнивать отчёты между снимками.
+- История совместных изменений файлов в Git помогает найти зависимости, которые не видны в вызовах.
+- Поиск учитывает проект и ревизию снимка. При переключении проектов результаты остаются привязаны к выбранной карте.
+- Для Python и Java Atlas показывает найденные тесты отдельно от результатов их выполнения.
+
+### English
+
+- Inspect SARIF, PVS-Studio and Roslyn findings on the map, jump to source and compare reports across snapshots.
+- Explore files that change together in Git to find dependencies that calls alone do not reveal.
+- Searches stay scoped to the chosen project and snapshot when switching maps.
+- Atlas distinguishes Python and Java test declarations from evidence of test execution.
+
+## [0.1.16]
+
+### Русский
+
+- В режиме «Вся карта» масштаб меняется по одному шагу, а связи остаются видны на промежуточных уровнях. Можно найти кратчайший путь между узлами, ограничить глубину и сохранить маршрут.
+- Агенты через MCP видят этап сборки, время с последнего изменения и примерный срок готовности. Поиск может дождаться публикации снимка и продолжить тот же запрос.
+- Atlas строит карты через Code Tree CTI021. При обновлении старых карт предыдущий снимок доступен до публикации нового.
+- На карте можно проследить передачу значений в C# и зависимости формул Excel от конкретных ячеек.
+- Для проектов Lean улучшено связывание обращений к полям и методам. Мод «Lean · аналоги утверждений» ищет похожие утверждения. Проверку в Lean можно запустить отдельно.
+
+### English
+
+- Full Map zoom advances one step at a time and keeps links visible at intermediate levels. Find the shortest path between nodes, limit traversal depth and save a route.
+- MCP clients can see the build stage, time since the last progress update and an estimated time range when available. Search can wait for a published snapshot and resume the same query.
+- Atlas builds maps with Code Tree CTI021. When older maps are upgraded, the previous snapshot remains available until the new one is published.
+- Trace values through C# code and follow Excel formulas to the cells they reference.
+- Lean projects get better resolution of field and method references. The Lean Analogues mod groups similar statements. You can run a separate check with Lean.
+
 ## [0.1.15]
 
 ### Русский

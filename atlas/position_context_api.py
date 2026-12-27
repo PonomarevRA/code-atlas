@@ -14,7 +14,7 @@ from .store import ProjectStore, StoreError
 MAX_RESPONSE_BYTES = 64_000
 
 
-def read_position_context(store, project_id, body, *, session_id=None):
+def read_position_context(store, project_id, body, *, session_id=None, paths_only=False):
     """Read one pinned host snapshot; publication and final envelope are checked after analysis.
 
     The store and optional session are selected by the host, never by request graph
@@ -27,11 +27,16 @@ def read_position_context(store, project_id, body, *, session_id=None):
         """Keep the original graph read-only and return only bounded position evidence."""
         if graph.get('metadata', {}).get('snapshotId') != body.snapshotId:
             raise StoreError('Карта обновилась. Повторите запрос с актуальным snapshotId.', 409)
+        if paths_only:
+            from .position_context.service import build
+            return build(root, graph, body, paths_only=True)
         return build_position_context(root, graph, body)
 
     if type(store) is ProjectStore:
+        # Concurrent calls may share only identical projections of the same position.
+        key = ('paths:' if paths_only else '') + body.model_dump_json()
         result = store._read_snapshot_analysis(project_id, body.snapshotId, analyze,
-                                               position_key=body.model_dump_json(), position_index=True)
+                                               position_key=key, position_index=True)
     else:
         result = analyze(*store.comparison_snapshot(project_id))
     store.assert_snapshot(project_id, body.snapshotId)

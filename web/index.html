@@ -19,7 +19,17 @@
 <aside id="workspace-left" class="sidebar" aria-label="Репозиторий и фильтры">
 <div class="section-heading"><span class="eyebrow">01 / ИСТОЧНИК</span><span class="pill">Локально</span></div>
 <h1>Репозиторий</h1><label for="projects">Открыть сохранённую карту</label><select id="projects"><option value="">Выберите проект</option></select><a id="project-data-map" class="text-button" hidden>Посмотреть карту данных</a><button id="rebuild" class="text-button" disabled>Обновить карту ↻</button><details id="repository-add" class="advanced-controls"><summary>Добавить репозиторий</summary><p class="small muted">Укажите папку или Git URL. Карта откроется в режиме «Код».</p>
-<label for="source-mode">Источник кода</label><select id="source-mode"><option value="local">Локальная папка</option><option value="remote">Удалённый Git (HTTPS / SSH)</option></select><form id="project-form"><label for="project-path">Путь к проекту</label><input id="project-path" name="path" placeholder="/path/to/projects/my-app" required autocomplete="off"><button id="build" class="primary" type="submit">Построить карту <span>↗</span></button></form>
+<label for="source-mode">Источник кода</label><select id="source-mode"><option value="local">Локальная папка</option><option value="remote">Удалённый Git (HTTPS / SSH)</option></select>
+<form id="project-form" data-ag-width="fill" data-ag-form-row="stack">
+  <div data-ag-form-field data-ag-width="fill">
+    <label for="project-path">Путь к проекту</label>
+    <input id="project-path" name="path" placeholder="/path/to/projects/my-app" required autocomplete="off">
+  </div>
+  <button id="project-browse" type="button" hidden>Выбрать папку…</button>
+  <label class="project-excel-option"><input id="project-excel" type="checkbox" aria-describedby="project-excel-note"> Включить Excel (.xlsx)</label>
+  <p id="project-excel-note" class="small">Текст формул попадёт в снимок карты.</p>
+  <button id="build" class="primary" type="submit">Построить карту <span>↗</span></button>
+</form>
 <form id="remote-form" hidden><label for="remote-url">URL Git-репозитория</label><input id="remote-url" required placeholder="https://host/team/repo.git или git@host:team/repo.git" autocomplete="off"><label for="remote-ref">Ветка или тег (необязательно)</label><input id="remote-ref" placeholder="По умолчанию — основная ветка" autocomplete="off"><button id="remote-submit" type="submit">Получить и построить карту</button><p class="small muted">Нужны установленный Git и доступ к серверу. Авторизация — Git credential manager или SSH agent; не вставляйте токены в URL. Получается один неглубокий снимок ветки: старой истории для Git-сравнения может не быть. Подмодули и символьные ссылки не загружаются, команды проекта не выполняются. После получения карта работает локально.</p></form><div id="remote-status" role="status" class="small muted"></div></details>
 <details id="agent-setup-panel" class="agent-setup-panel">
 <summary>Подключить агента · MCP</summary>
@@ -45,6 +55,23 @@
 <div class="filters"><div><label for="kind">Тип узла</label><select id="kind"><option value="">Все типы</option></select></div><div><label for="relation">Связь</label><select id="relation"><option value="">Все связи</option></select></div></div></div>
 </details><details class="graph-options" data-code-tools><summary>Вид карты и поиск regex</summary><label for="node-metric">Оценка карточек</label><select id="node-metric"><option value="complexity">Структурная сложность</option><option value="readability">Локальная читаемость R · 0–100</option><option value="health">Здоровье H · 0–100</option><option value="organization">Организация O · файлы и папки</option><option value="transparency">Прозрачность T · 0–100</option><option value="documentation">Документированность D · 0–100</option></select><div class="graph-search"><label class="project-option"><input id="project-blocks" type="checkbox" checked><span>Блоки проектов</span></label><p class="small muted">Цвет — проект; оттенок — имя узла. Связь и стрелка — цвет источника. Вх / Исх — суммарный вес связей</p><label class="project-option"><input id="show-ingress" type="checkbox" checked><span>Точки входа на карте (до 6)</span></label></div><label class="project-option"><input id="bundle-edges" type="checkbox" checked><span>Пучки связей</span></label><label class="project-option"><input id="show-labels" type="checkbox"><span>Все подписи</span></label><label for="regex-search">Поиск по имени (regex, без фильтрации)</label><input id="regex-search" type="search" autocomplete="off" placeholder="Calculator|Provider"><div id="regex-status" class="small muted" role="status" aria-live="polite">Шаблон без /…/, без учёта регистра. Синяя подсветка не скрывает узлы и связи.</div><div id="regex-count" class="small muted" aria-live="polite"></div></div>
 <details id="ingress-panel" class="ingress-panel"><summary>Входы текущей области карты <span id="ingress-count"></span></summary><label for="ingress-kind">Тип входа</label><select id="ingress-kind"><option value="">Все типы</option><option value="test">Тест-кейсы</option><option value="http">HTTP API</option><option value="mcp">MCP</option><option value="kafka">Kafka</option><option value="rabbit">RabbitMQ</option></select><p id="ingress-status" class="small muted" role="status"></p><div id="ingress-list"></div><button id="ingress-previous">←</button><span id="ingress-page"></span><button id="ingress-next">→</button></details><section id="semantic-legend-panel" class="semantic-legend" aria-label="Цвета ролей кода"><div><strong>Роли на карте</strong><span class="small muted"> · определены по типу и пути файла; роль также подписана на блоке</span></div><div id="semantic-legend" class="semantic-legend-items"></div></section></details><div id="results-count" class="small muted"></div><div id="results" class="results" aria-label="Узлы графа"></div><button id="more" class="text-button" hidden>Показать ещё 100</button>
+<details id="report-layers" class="graph-options" data-code-tools hidden>
+<summary>Отчёты и связи Git</summary>
+<details id="report-source"><summary>Импорт отчёта</summary>
+<label for="report-upload">SARIF · PVS-Studio, Roslyn или Graphify JSON</label>
+<input id="report-upload" type="file" accept=".json,.sarif,application/json">
+<label for="report-source-root">Корень исходников в CI, если отличается</label>
+<input id="report-source-root" placeholder="Например, /build/src" autocomplete="off">
+<button type="button" id="report-import">Добавить к снимку</button>
+</details>
+<select id="report-catalog" aria-label="Слой отчёта" hidden></select>
+<div id="report-actions" hidden><button type="button" id="report-for-file">По файлу узла</button>
+<button type="button" id="report-all">Все записи</button>
+<button type="button" id="report-remove">Убрать слой</button></div>
+<button type="button" id="report-history" disabled>Что менялось вместе с файлом</button>
+<p id="report-status" class="small muted" role="status"></p>
+<div id="report-content"></div>
+</details>
 <footer><span id="graph-provider">Code Tree</span> · статический анализ<br><span class="muted">Исходники остаются на этом компьютере</span></footer>
 </aside>
 <section class="map-panel" aria-label="Карта зависимостей">

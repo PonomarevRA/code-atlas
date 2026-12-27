@@ -1,4 +1,4 @@
-"""Offline Code Tree extraction for the Atlas pilot, with no Graphify fallback."""
+"""Offline extraction through the native Code Tree provider."""
 
 from contextlib import contextmanager
 import hashlib
@@ -11,14 +11,17 @@ import tempfile
 import threading
 
 from .analysis_diagnostics import attach_diagnostics
+from .code_tree_diagnostics import MAX_ISSUES, merge_native_errors
 from .code_tree_csharp import enrich_csharp_generics
 from .code_tree_go import enrich_go_factories, may_have_go_factories
-from .code_tree_incremental import base_snapshot, project_frame, save_manifest
+from .code_tree_incremental import (
+    SourceRecord, base_snapshot, project_frame, read_fenced_source, save_manifest, source_identity,
+)
 from .code_tree_java import enrich_java_overloads
 from .code_tree_native import check_library, library_path, read_graph
 from .project_file_inventory import project_file_inventory
-from .semantic_process import analyzer_environment, outside_checkout
-from .source_viewer import SourceError, _read_regular_file
+from .semantic_process import analyzer_environment, discover_executable, outside_checkout
+from .source_viewer import SourceError
 
 # Deliberate source selection. Inference must never sweep arbitrary data or credentials.
 _SUFFIXES = frozenset("""
@@ -32,7 +35,9 @@ xsl xq xquery g4 y l lex peg lark ebnf liquid jinja jinja2 hbs antt rattle regex
 csproj fsproj vbproj vcxproj props targets proj cmake gradle sln
 """.split())
 _NAMES = {'CMakeLists.txt', 'tsconfig.json', 'compile_commands.json', 'platformio.ini', 'APKBUILD'}
-_SUPPORTED_INDEXES = ('CTI010', 'CTI014', 'CTI019')
+# Source checkouts can use older providers. Bundles and migrations need the current writer.
+CURRENT_INDEX = 'CTI021'
+_SUPPORTED_INDEXES = ('CTI010', 'CTI011', 'CTI012', 'CTI013', 'CTI014', 'CTI019', 'CTI020', CURRENT_INDEX)
 _MAX_FILE = 16 * 1024 * 1024
 _TIMEOUT = 600
 
@@ -43,18 +48,21 @@ class CodeTreeError(RuntimeError):
 
 def executable(root: Path) -> str:
     """Require a trusted absolute binary outside the analyzed checkout."""
-    value = os.environ.get('ATLAS_CODE_TREE_BIN', '')
+    value = os.environ.get('ATLAS_CODE_TREE_BIN')
+    if value is None:
+        found = discover_executable('code-tree')
+        value = str(found) if found else ''
     if not value or not outside_checkout(value, root):
-        raise CodeTreeError('Set ATLAS_CODE_TREE_BIN to an absolute executable outside the project')
+        raise CodeTreeError('Set ATLAS_CODE_TREE_BIN to an absolute executable outside the project, or add Code Tree to PATH')
     path = Path(value).expanduser().resolve()
     if not path.is_file() or not os.access(path, os.X_OK):
         raise CodeTreeError('Code Tree executable is unavailable')
     return str(path)
 
 
-def _read_input(root: Path, path: Path) -> bytes:
+def _read_input(root: Path, path: Path) -> tuple[bytes, SourceRecord]:
     """Check the same raw bytes that will be hashed and sent to CTSTREAM1."""
-    data = _read_regular_file(root, path, _MAX_FILE)
+    data, identity = read_fenced_source(root, path, _MAX_FILE)
     if data.startswith((b'\xff\xfe\0\0', b'\0\0\xfe\xff')):
         encoding = 'utf-32'
     elif data.startswith((b'\xff\xfe', b'\xfe\xff')):
@@ -64,7 +72,8 @@ def _read_input(root: Path, path: Path) -> bytes:
     text = data.decode(encoding)
     if '\0' in text or (encoding != 'utf-8' and len(text.encode('utf-8')) > _MAX_FILE):
         raise ValueError('non-text or oversized input')
-    return data
+    return data, SourceRecord(hashlib.sha256(data).hexdigest(), identity,
+                              path.suffix == '.go' and may_have_go_factories(data))
 
 
 def _is_source(path: Path) -> bool:
@@ -75,6 +84,11 @@ def _is_source(path: Path) -> bool:
     return path.name in _NAMES or path.suffix.lower()[1:] in _SUFFIXES or path.name.endswith('.jit.txt')
 
 
+def has_code_inputs(inventory: dict) -> bool:
+    """Use the stream's eligibility rules before deciding a folder contains workbooks alone."""
+    return any(project_frame(name) or _is_source(Path(name)) for name in inventory['files'])
+
+
 def _send_files(stream, root: Path, inventory: dict, previous=None) -> tuple[dict, dict]:
     """Write inventory changes under root to the CLI stream and return the source manifest and diagnostics.
 
@@ -83,11 +97,12 @@ def _send_files(stream, root: Path, inventory: dict, previous=None) -> tuple[dic
     """
     previous = previous or {}
     sent = total = 0
+    reused = read = read_bytes = 0
     configs = {name for name in inventory['files'] if project_frame(name)}
     # A deleted or unreadable configuration must also invalidate unchanged sources.
     prior_configs = {name for name in previous if project_frame(name)}
     settings_changed = bool(prior_configs - configs)
-    hashes, issues, go_files = {}, [], []
+    sources, issues, go_files = {}, [], []
     failed = 0
     stream.write(b'CTSTREAM1\n')
     deleted_settings = prior_configs - configs
@@ -103,41 +118,50 @@ def _send_files(stream, root: Path, inventory: dict, previous=None) -> tuple[dic
         try:
             if len(key) > 4096:
                 raise ValueError('path too long')
-            data = _read_input(root, path)
+            old = previous.get(name)
+            if (old is not None and old.identity is not None and (name in configs or not settings_changed)
+                    and source_identity(root, path) == old.identity):
+                data, source = None, old
+                reused += 1
+            else:
+                data, source = _read_input(root, path)
+                read += 1
+                read_bytes += len(data)
         except (SourceError, ValueError, OSError):
             if name in prior_configs:
                 settings_changed = True
                 _delete(stream, name)
                 deleted_settings.add(name)
             failed += 1
-            if len(issues) < 100:
+            if len(issues) < MAX_ISSUES:
                 issues.append({'path': name, 'code': 'CODE_TREE_INPUT',
                                'nodeId': 'ct-error:' + hashlib.sha256(key).hexdigest(),
                                'message': 'Файл недоступен, превышает лимит или имеет неверную кодировку.'})
             continue
-        hashes[name] = hashlib.sha256(data).hexdigest()
-        if name.endswith('.go') and may_have_go_factories(data):
+        sources[name] = source
+        if source.go_factory:
             go_files.append(name)
-        changed = hashes[name] != previous.get(name)
+        changed = old is None or source.digest != old.digest
         if changed and name in configs:
             settings_changed = True
-        if not changed and (name in configs or not settings_changed):
+        if data is None or (not changed and (name in configs or not settings_changed)):
             continue
         sent += 1
         total += len(data)
         stream.write(f'PUT {len(key)} {len(data)}\n'.encode('ascii'))
         stream.write(key)
         stream.write(data)
-    deleted = previous.keys() - hashes.keys()
+    deleted = previous.keys() - sources.keys()
     for name in sorted(deleted - deleted_settings):
         _delete(stream, name)
     stream.write(b'END\n')
     partial = failed or inventory['truncated']
-    transfer = dict(put=sent, deleted=len(deleted), unchanged=len(hashes) - sent, sourceBytes=total,
+    transfer = dict(put=sent, deleted=len(deleted), unchanged=len(sources) - sent, sourceBytes=total,
                     settingsChanged=bool(previous) and settings_changed)
-    return hashes, dict(transfer=transfer, goFactoryFiles=go_files, version=1,
+    source_scan = dict(reused=reused, read=read, readBytes=read_bytes)
+    return sources, dict(transfer=transfer, sourceScan=source_scan, goFactoryFiles=go_files, version=1,
                         analysisStatus='partial' if partial else 'complete',
-                        sourceFileCount=len(hashes) + failed, processedFileCount=len(hashes),
+                        sourceFileCount=len(sources) + failed, processedFileCount=len(sources),
                         errorCount=failed, failedFileCount=failed, excludedDataCount=0,
                         issues=issues, truncated=failed > len(issues) or inventory['truncated'])
 
@@ -200,10 +224,10 @@ def _extract(binary: str, root: Path, folder: Path, inventory: dict, base=None, 
         command = [binary, 'update', str(base), 'snapshot']
     with _worker(command, folder, stdin=subprocess.PIPE) as child:
         with child.stdin:
-            hashes, diagnostics = _send_files(child.stdin, root, inventory, previous)
-        if not hashes:
+            sources, diagnostics = _send_files(child.stdin, root, inventory, previous)
+        if not sources:
             raise CodeTreeError('Code Tree found no readable supported files')
-    return hashes, diagnostics
+    return sources, diagnostics
 
 
 def _version(binary: str, folder: Path) -> dict:
@@ -251,9 +275,10 @@ def _check_coverage(graph: dict, hashes: dict, diagnostics: dict) -> None:
     diagnostics['nativeErrorCount'] = errors
     diagnostics['inputFailureCount'] = diagnostics['failedFileCount']
     diagnostics['errorCount'] += errors
-    if errors:
-        # One file can produce multiple errors. CTG1 reports totals per provider only.
-        diagnostics.update(analysisStatus='partial', failedFileCount=None, processedFileCount=None)
+    try:
+        merge_native_errors(meta.get('diagnostics'), providers, hashes, diagnostics)
+    except ValueError as error:
+        raise CodeTreeError(str(error)) from error
     if (meta.get('inference') or {}).get('abstained'):
         diagnostics['analysisStatus'] = 'partial'
 
@@ -271,13 +296,14 @@ def build_graph(project_path: Path, output_parent: Path, *, inventory=None, prev
         folder = Path(temporary)
         integration = _version(binary, folder)
         library = library_path(binary, root)
-        # Identical index versions can describe different facts after a parser update.
+        # A parser upgrade can change facts while preserving the disk and C API versions.
         with open(binary, 'rb') as cli:
             engine = hashlib.file_digest(cli, 'sha256').digest()
         base, previous = base_snapshot(previous_raw, output, root, engine=engine)
-        hashes, diagnostics = _extract(binary, root, folder, inventory, base, previous)
+        sources, diagnostics = _extract(binary, root, folder, inventory, base, previous)
+        hashes = {name: source.digest for name, source in sources.items()}
         integration.update(reader='c-api', mode='update' if base else 'stream',
-                           transfer=diagnostics.pop('transfer'))
+                           transfer=diagnostics.pop('transfer'), sourceScan=diagnostics.pop('sourceScan'))
         java_sites, csharp_sites = [], []
         graph = read_graph(library, folder / 'snapshot', java_sites=java_sites, csharp_sites=csharp_sites)
         target = output / 'code-tree' / 'graph.ctg'
@@ -290,7 +316,7 @@ def build_graph(project_path: Path, output_parent: Path, *, inventory=None, prev
         enrich_csharp_generics(graph, root, hashes, csharp_sites)
         enrich_go_factories(graph, root, hashes, diagnostics.pop('goFactoryFiles'))
         attach_diagnostics(graph, diagnostics)
-        save_manifest(folder / 'snapshot', root, hashes, engine=engine)
+        save_manifest(folder / 'snapshot', root, sources, engine=engine)
         (folder / 'snapshot').rename(target.parent)
     return graph
 

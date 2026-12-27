@@ -1,13 +1,14 @@
 """Read a private Code Tree snapshot through ABI 1 without exporting graph JSON."""
 
 from array import array
+from collections import Counter
 import ctypes as c
 import json
 import os
 from pathlib import Path
 import sys
 
-from .code_tree_projection import project_rows
+from .code_tree_projection import _assemble_graph, _declaration, _edge
 from .semantic_process import outside_checkout
 
 _U32 = c.c_uint32
@@ -128,7 +129,7 @@ def _metadata(api, handle) -> dict:
 
 
 class _Rows:
-    """Stream declarations first, retaining only ordinal lookups needed to resolve sites."""
+    """Project verified declarations and look up resolved edge endpoints by native ordinal."""
 
     def __init__(self, api, handle, java_sites, csharp_sites):
         self.java_sites = java_sites
@@ -136,11 +137,9 @@ class _Rows:
         self.generics = {}
         self.api = api
         self.handle = handle
-        self.keys = []
-        self.providers = []
         self.outgoing = array("I")
-        self.unresolved = array("I")
         self.strings = {}
+        self.unresolved = 0
 
     def _shared(self, view: _View) -> str:
         """Decode recurring pooled strings once per snapshot, while their addresses remain valid."""
@@ -151,16 +150,19 @@ class _Rows:
         return value
 
     def nodes(self, count: int):
-        """Reconstruct the CLI's positional keys in native order for stable Atlas projection."""
+        """Preserve CLI positional identities and order while deduplicating declarations."""
         node = _Node()
         output = c.byref(node)
+        found = set()
+        occurrences = Counter()
         for ordinal in range(count):
             self.api.ct_get_node(self.handle, ordinal, output)
             file = self._shared(node.file)
             provider = self._shared(node.provider)
             key = f"{file}:{node.line}:{node.column}"
-            self.keys.append(key)
-            self.providers.append(provider)
+            if key in found:
+                raise ValueError("Duplicate Code Tree declaration")
+            found.add(key)
             self.outgoing.append(node.outgoing)
             name, kind, signature = node.name.text(), self._shared(node.kind), node.signature.text()
             if (self.csharp_sites is not None and provider == "native-csharp" and kind == "method"
@@ -169,29 +171,30 @@ class _Rows:
                 # class ownership, non-generic overloads and the actual invocation.
                 methods = self.generics.setdefault(file, {})
                 methods[name] = None if name in methods else ordinal
-            yield {
+            yield _declaration({
                 "id": key, "file": file, "line": node.line, "column": node.column,
                 "name": name, "kind": kind, "signature": signature, "provider": provider,
-            }
+            }, occurrences)
 
-    def links(self):
-        """Keep parallel outgoing sites in native order and count unresolved targets per caller."""
+    def edges(self, nodes):
+        """Use native ordinals directly and count unresolved targets per caller."""
         site = _Site()
         output = c.byref(site)
         for caller, count in enumerate(self.outgoing):
+            source = nodes[caller]
+            provider = source["provider"]
             missing = 0
             methods = None
-            if (count and self.generics and self.providers[caller] == "native-csharp"
+            if (count and self.generics and provider == "native-csharp"
                     and len(self.csharp_sites) < MAX_CSHARP_SITES):
-                file = self.keys[caller].rsplit(":", 2)[0]
-                methods = self.generics.get(file)
+                methods = self.generics.get(source["file"])
             for index in range(count):
                 self.api.ct_get_site(self.handle, caller, _OUTGOING, index, output)
                 if site.source != caller:
                     raise ValueError("Inconsistent Code Tree caller")
                 target = site.target
                 if target == _UNRESOLVED:
-                    if (self.java_sites is not None and self.providers[caller] == "native-java"
+                    if (self.java_sites is not None and provider == "native-java"
                             and len(self.java_sites) < 50000 and site.name.size <= 256
                             and self._shared(site.reason) == "ambiguous"):
                         self.java_sites.append((caller, site.line, site.column, site.name.text()))
@@ -202,16 +205,17 @@ class _Rows:
                             self.csharp_sites.append((caller, site.line, site.column, candidate))
                     missing += 1
                     continue
-                if target >= len(self.keys):
+                if target >= len(nodes):
                     raise ValueError("Dangling Code Tree target")
                 reason = self._shared(site.reason)
+                if not reason or "\x00" in reason or not site.line or not site.column:
+                    raise ValueError("Invalid Code Tree site")
                 relation = reason if reason in _RELATIONS or reason.startswith("user-") else "calls"
-                yield {
-                    "source": self.keys[caller], "target": self.keys[target],
-                    "line": site.line, "column": site.column, "evidence": self.providers[caller],
-                    "reason": reason, "relation": relation,
-                }
-            self.unresolved.append(missing)
+                marker = site.name.text() if relation == "test_case" else None
+                yield _edge(source, nodes[target], relation, reason, site.line, site.column, provider, marker)
+            if missing:
+                source["unresolvedCount"] = missing
+                self.unresolved += missing
 
 
 def read_graph(library: Path, snapshot: Path, *, java_sites=None, csharp_sites=None) -> dict:
@@ -223,12 +227,10 @@ def read_graph(library: Path, snapshot: Path, *, java_sites=None, csharp_sites=N
         api.ct_verify(handle)
         info = _metadata(api, handle)
         rows = _Rows(api, handle, java_sites, csharp_sites)
-        graph = project_rows(rows.nodes(info["nodes"]), rows.links(), info)
-        if sum(rows.unresolved) != info["unresolved"]:
+        nodes = list(rows.nodes(info["nodes"]))
+        edges = list(rows.edges(nodes))
+        if rows.unresolved != info["unresolved"]:
             raise ValueError("Inconsistent Code Tree unresolved sites")
-        for caller, count in enumerate(rows.unresolved):
-            if count:
-                graph["nodes"][caller]["unresolvedCount"] = count
-        return graph
+        return _assemble_graph(nodes, edges, info)
     finally:
         api.ct_close(handle)

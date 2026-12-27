@@ -25,8 +25,12 @@ export function layoutKeyNodes(scene, columns) {
   return positions;
 }
 
-/** Own scope navigation and discard responses from inactive views or obsolete snapshots. */
-export function createKeyNodeMap({ panel, settingsToggle, inspector, caption, view, request, openSource, revealDetails }) {
+/**
+ * Own scope navigation and discard responses from inactive views or obsolete snapshots.
+ * @param {object} options Workspace controls, graph API, camera and callbacks for shared panels.
+ * @returns {object} Entry points for switching between scoped and full maps.
+ */
+export function createKeyNodeMap({ panel, settingsToggle, inspector, caption, view, request, openSource, revealDetails, onViewSaved }) {
   const project = panel.querySelector('[data-centers="project"]');
   const folder = panel.querySelector('[data-centers="folder"]');
   const data = panel.querySelector('[data-centers="data"]');
@@ -34,7 +38,7 @@ export function createKeyNodeMap({ panel, settingsToggle, inspector, caption, vi
   const settingsLabel = settingsToggle.closest('label');
   const level = panel.querySelector('[data-centers="level"]');
   const status = panel.querySelector('[data-centers="status"]');
-  const complete = createFullKeyMap({view, request, level, status, caption, inspector, openSource, revealDetails});
+  const complete = createFullKeyMap({view, request, level, status, caption, inspector, openSource, revealDetails, onViewSaved});
   const exportButton = document.getElementById('export-map-image');
   const exportTitle = exportButton?.title;
   let context = null;

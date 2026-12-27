@@ -1,12 +1,11 @@
 """Отдельное окно Atlas использует тот же локальный HTTP UI, что и браузер."""
 
 from pathlib import Path
-import logging
 import sys
-from threading import Lock
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .browser_launch import open_browser
+from .project_picker import ProjectFolderPicker
 from .runtime_paths import resource_root
 
 
@@ -30,34 +29,6 @@ def current_local_url(window, base_url: str) -> str:
     return current
 
 
-def folder_access_action(window, webview, base_url: str):
-    """Создаёт последовательный native picker; выбранный путь не меняет область сервера."""
-    lock = Lock()
-
-    def select_folder():
-        """Выбор одной папки выражает user intent; только повторное чтение проверяет доступ."""
-        if not lock.acquire(blocking=False):
-            return
-        try:
-            # Не проверяем защищённый путь до NSOpenPanel: пользователь выбирает только свой проект.
-            selected = window.create_file_dialog(webview.FileDialog.FOLDER, directory="", allow_multiple=False)
-            if selected:
-                window.load_url(current_local_url(window, base_url))
-        except Exception:
-            logging.getLogger(__name__).exception("Native project folder selection failed")
-            try:
-                window.create_confirmation_dialog(
-                    "Code Atlas — выбор папки",
-                    "Не удалось открыть папку проекта. Карта сохранена; повторите выбор через меню Atlas.",
-                )
-            except Exception:
-                logging.getLogger(__name__).warning("Native error dialog unavailable")
-        finally:
-            lock.release()
-
-    return select_folder
-
-
 def show_window(webview, url: str, data_dir: Path, *, on_shutdown=None, automation=None) -> None:
     """Запускает GUI на главном потоке, сохраняя настройки вне обновляемого бандла."""
     from webview.menu import Menu, MenuAction, MenuSeparator
@@ -68,6 +39,7 @@ def show_window(webview, url: str, data_dir: Path, *, on_shutdown=None, automati
         "Code Atlas", desktop_url(url), width=1440, height=900, min_size=(960, 640),
         background_color="#f6f8f5", text_select=True,
     )
+    picker = ProjectFolderPicker(window, webview, url)
 
     def open_current_in_browser():
         """Передаёт браузеру именно текущую карту с её фокусом и раскрытиями."""
@@ -88,8 +60,6 @@ def show_window(webview, url: str, data_dir: Path, *, on_shutdown=None, automati
         MenuSeparator(),
         MenuAction("Закрыть", window.destroy),
     ]
-    if sys.platform == "darwin":
-        items.insert(1, MenuAction("Выбрать папку проекта для чтения…", folder_access_action(window, webview, url)))
     from desktop_support import bind_background
     from .runtime_paths import APP_VERSION
     from .release_updates import edition_releases_url
@@ -131,7 +101,7 @@ def show_window(webview, url: str, data_dir: Path, *, on_shutdown=None, automati
             sidebar_action = toggle_sidebar if supported else None
             install_native_menu(window, "Code Atlas", sidebar_action=sidebar_action, file_actions=(
                 ("Open Current Map in Browser", open_current_in_browser),
-                ("Choose Project Folder…", folder_access_action(window, webview, url)),
+                ("Choose Project Folder…", picker.select),
                 ("Code Maps", lambda: window.load_url(desktop_url(url + "/"))),
                 ("Language Documentation", lambda: window.load_url(desktop_url(url + "/language-docs.html"))),
                 ("Technical Page", lambda: window.load_url(desktop_url(url + "/technical.html"))),
@@ -163,6 +133,7 @@ def show_window(webview, url: str, data_dir: Path, *, on_shutdown=None, automati
             icon=str(resource_root() / "packaging/assets/code-atlas.png"),
         )
     finally:
+        picker.close()
         if handler is not None:
             automation.detach(handler)
         background.close()

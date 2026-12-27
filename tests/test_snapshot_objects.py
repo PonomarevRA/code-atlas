@@ -518,16 +518,25 @@ def test_interned_endpoint_expansion_stops_before_full_hydration(tmp_path, monke
 
 
 def test_revision_plan_is_content_bound_and_preserves_canonical_identity(tmp_path, monkeypatch):
-    """Rechecking an unchanged manifest skips parsing, while edited bytes always invalidate it."""
+    """
+    Match the canonical strong identity, reusing only a content-identical manifest plan.
+    """
     from hashlib import sha256
+    import os
     from atlas import snapshot_objects as snapshots
     path = path_for(tmp_path)
     write_snapshot(path, graph())
     manifest = document(path)[MARKER]
     expected = sha256(canonical_bytes(manifest))
+    expected.update(b'atlas-strong-object-revisions-v1\0')
     for ref in snapshots._references(manifest):
-        info = checked_object_path(object_root(path), ref['hash']).stat()
-        expected.update(canonical_bytes([ref, info.st_mtime_ns, info.st_size]))
+        obj = checked_object_path(object_root(path), ref['hash'])
+        info = obj.stat()
+        if os.name == 'posix' and info.st_ino and info.st_ctime_ns % 1_000_000_000:
+            expected.update(canonical_bytes([ref, info.st_dev, info.st_ino, info.st_mode,
+                                             info.st_size, info.st_mtime_ns, info.st_ctime_ns]))
+        else:
+            expected.update(b'[' + canonical_bytes(ref) + b',gzip:' + sha256(obj.read_bytes()).digest() + b']')
     first = snapshot_source_stamp(path)
     assert first == [int.from_bytes(expected.digest()[:16], 'big'), manifest['logicalBytes']]
     with monkeypatch.context() as scoped:

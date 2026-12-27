@@ -4,6 +4,7 @@ from collections import defaultdict
 from pathlib import PurePosixPath
 
 from ..code_health_calls import confirmed_call_edge
+from .import_graph import HeaderSites
 from .models import (CLASS_KINDS, CONTAINMENT, DEPENDENCIES, MAX_NODES, MAX_EDGES, MAX_UNITS, VERSION,
                      ModuleAnalysisError, digest, project_path, validate_graph)
 
@@ -134,14 +135,15 @@ def _assign_units(candidates, level, frontier, class_owners, class_unknown):
     return ownership_by_id, units, unknown, outside
 
 
-def _project_dependencies(edges, nodes, ownership_by_id, frontier, outside):
+def _project_dependencies(edges, nodes, ownership_by_id, frontier, outside, hashes):
     """
-    Агрегирует направленные факты после проверки scope, confidence и source hash.
+    Агрегирует направленные факты после проверки привязки и границ выбранной области.
 
     Точная копия факта учитывается один раз; неизвестные endpoints не исчезают
     из coverage, а containment не превращается в программную зависимость.
     """
     dependencies, raw_seen, uncertain, missing, external, ignored = {}, set(), 0, 0, 0, 0
+    headers = HeaderSites(hashes)
     outside_set, scoped_facts = set(outside), 0
     for edge in edges:
         relation = edge.get('relation') or edge.get('type') or ''
@@ -168,6 +170,10 @@ def _project_dependencies(edges, nodes, ownership_by_id, frontier, outside):
         if nodes[source].get('kind') == 'external' or nodes[target].get('kind') == 'external':
             external += 1
             continue
+        if relation == 'includes':
+            # Второй локальный заголовок за границей выбранных папок тоже делает строку неоднозначной.
+            headers.add(edge, nodes[source], nodes[target])
+            continue
         if source in outside_set or target in outside_set:
             external += 1
             continue
@@ -178,6 +184,23 @@ def _project_dependencies(edges, nodes, ownership_by_id, frontier, outside):
         record = dependencies.setdefault((start, end, relation), {'source': start, 'target': end, 'relation': relation, 'count': 0, 'rawEdges': []})
         record['count'] += 1
         record['rawEdges'].append({'source': source, 'target': target, 'edgeHash': fingerprint})
+    for site, edge in headers.accepted():
+        source, target = edge['source'], edge['target']
+        if source in outside_set or target in outside_set:
+            external += 1
+            continue
+        if source not in ownership_by_id or target not in ownership_by_id:
+            uncertain += 1
+            continue
+        start, end = ownership_by_id[source], ownership_by_id[target]
+        record = dependencies.setdefault((start, end, 'includes'), {
+            'source': start, 'target': end, 'relation': 'includes', 'count': 0, 'rawEdges': []})
+        record['count'] += 1
+        record['rawEdges'].append({'source': source, 'target': target, 'edgeHash': digest(edge),
+                                   'line': site['line'], 'provider': site['provider'], 'confidence': site['confidence']})
+    uncertain += headers.coverage['uncertain'] + headers.coverage['ambiguous']
+    external += headers.coverage['external']
+    missing += headers.coverage['unresolved']
     return dependencies, uncertain, missing, external, ignored
 
 
@@ -217,7 +240,7 @@ def project_modules(graph, *, level='folder', folders=None, ownership=None, snap
     class_owners, class_unknown = _class_owners(candidates, graph['edges'], supplied) if level == 'class' else ({}, {})
     ownership_by_id, units, unknown, outside = _assign_units(candidates, level, frontier, class_owners, class_unknown)
     dependencies, uncertain, missing, external, ignored = _project_dependencies(
-        graph['edges'], nodes, ownership_by_id, frontier, outside)
+        graph['edges'], nodes, ownership_by_id, frontier, outside, (graph.get('metadata') or {}).get('sourceFileHashes') or {})
     normalized_units = []
     for _, unit in sorted(units.items()):
         normalized_units.append({**unit, 'files': sorted(unit['files']), 'ownershipSources': sorted(unit['ownershipSources'])})

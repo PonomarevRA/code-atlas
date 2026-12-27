@@ -1,7 +1,9 @@
 import { el, $ } from './dom.js';
 import { renderSavedView } from './saved-view-renderer.js';
 import { requestJson } from './bounded-request.js';
+import { savedJourney } from './key-map-journey.js';
 let snapshot = null;
+let journeyDetails = null;
 let zoom = 1;
 let fittedWidth = 0;
 /** Масштабируется только viewport SVG, координаты сохранённой карты неизменны. */
@@ -28,7 +30,10 @@ function select(node, { annotation = false } = {}) {
     if (node.description) panel.append(el('p', node.description));
   }
 }
-/** Загружает только immutable JSON; текущий граф репозитория не нужен. */
+/**
+ * Загружает сохранённый снимок и восстанавливает порядок переходов из его метаданных.
+ * Для открытия представления не нужен текущий граф репозитория.
+ */
 async function load() {
   const controls = ['saved-zoom-in','saved-zoom-out','saved-fit'];
   for (const id of controls) $(id).disabled = true;
@@ -45,7 +50,11 @@ async function load() {
     const limited = snapshot.metadata?.truncated;
     $('saved-status').textContent = `${snapshot.nodes.length} узлов · ${snapshot.edges.length} связей · ${(snapshot.annotations || []).length} пояснений${limited ? ' · область ограничена настройками выборки' : ''}.`;
     if (snapshot.metadata?.kindFilterWarning) $('saved-status').append(el('p', snapshot.metadata.kindFilterWarning, 'small muted'));
-    const selection = snapshot.metadata?.selection;
+    journeyDetails?.remove();
+    const journey = snapshot.metadata?.journey;
+    journeyDetails = journey ? savedJourney(journey, snapshot.nodes) : null;
+    if (journeyDetails) $('saved-provenance').after(journeyDetails);
+    const selection = !journey && snapshot.metadata?.selection;
     if (selection) $('saved-provenance').append(el('span', ` · Глубина ${selection.depth}, лимит ${selection.maxNodes} узлов; исключены типы: ${(selection.excludeKinds || []).join(', ') || 'нет'}. Исключено по ID: ${(selection.excludeNodeIds || []).length}. Окружение включает входящие и исходящие связи.`));
     $('saved-png').href = `/api/views/${encodeURIComponent(snapshot.id)}/image.png`;
     $('saved-png').hidden = false;

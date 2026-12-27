@@ -9,6 +9,8 @@ import marshal
 
 from .models import DocumentError
 
+XLSX_PROVIDER_VERSION = '2'
+
 PROVIDERS = {
     'document-disassembly': ('provider_disassembly', 'DisassemblyProvider', ['.disasm', '.objdump'], []),
     'document-markdown': ('provider_markdown', 'MarkdownProvider', ['.md', '.markdown'], ['markdown-it-py']),
@@ -78,7 +80,12 @@ def _compiled_digest(filename, size, mtime_ns, ctime_ns):
 
 
 def available_providers():
-    """Возвращает asset state без optional imports, чтения документов или запуска worker."""
+    """
+    Возвращает версии провайдеров и наличие зависимостей без импорта парсеров.
+
+    Идентификатор стратегии остаётся совместимым с сохранёнными настройками
+    карты при смене версии реализации.
+    """
     result = []
     for identifier, (module, class_name, formats, distributions) in PROVIDERS.items():
         missing = []
@@ -95,7 +102,8 @@ def available_providers():
             if not state['available']:
                 missing.append(state['missingAsset'])
         table_provider = identifier in {'document-markdown', 'document-docx', 'document-xlsx', 'document-pptx', 'document-pdf-basic'}
-        result.append({'id': identifier, 'strategy': identifier + '-v1', 'version': '1', 'formats': formats,
+        version = XLSX_PROVIDER_VERSION if identifier == 'document-xlsx' else '1'
+        result.append({'id': identifier, 'strategy': identifier + '-v1', 'version': version, 'formats': formats,
                        'status': 'capability_unavailable' if missing else 'available', 'missingAssets': missing,
                        'capabilities': {'tree': True, 'tables': table_provider, 'references': True,
                                         'ocr': False, 'offlineCertified': False}})

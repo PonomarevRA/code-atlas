@@ -36,7 +36,7 @@ def test_incomplete_or_external_native_artifacts_cannot_pass_release(tmp_path, m
         origins[module] = str(path)
         entries.append({'module': module, 'file': str(filename)})
     monkeypatch.setattr(checks.util, 'find_spec', lambda name: SimpleNamespace(origin=origins[name]))
-    assert 'provider_disassembly' in NATIVE_MODULES and len(NATIVE_MODULES) == 23
+    assert {'provider_disassembly', 'xlsx_formulas', 'xlsx_references'} <= NATIVE_MODULES
     assert len(_native_modules({'schemaVersion': 1, 'extensions': entries}, tmp_path)) == len(NATIVE_MODULES)
     with pytest.raises(RuntimeError, match='Incomplete'):
         _native_modules({'schemaVersion': 1, 'extensions': entries[:1]}, tmp_path)

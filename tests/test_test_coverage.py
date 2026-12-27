@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from atlas.test_coverage import build_test_coverage, TestCoverageError, LIMITS
 from atlas.test_coverage_reports import line_counter
+from atlas.test_coverage_mcp import project_test_coverage
 import xml.etree.ElementTree as ET
 
 
@@ -54,6 +55,51 @@ def test_inventory_graph_read_only_and_unknown_runtime(tmp_path):
     assert condition["ownerNodeId"] == "calc"
 
 
+def test_native_discovery_is_distinct_from_source_inventory_and_runtime(tmp_path, monkeypatch):
+    """A partial map, missing legacy marker and truncated catalogue remain visible in every MCP page."""
+    write(tmp_path, "test_mix.py", "raise AssertionError('must never execute')")
+    monkeypatch.setitem(LIMITS, "maxCatalogueEntries", 0)
+    nodes = [{"id": key, "provider": "native-python"} for key in ("module", "a", "b", "legacy")]
+    nodes.extend([{"id": "file", "provider": "native-java"}, {"id": "java", "provider": "native-java"}])
+    edges = [
+        {"source": "module", "target": "a", "relation": "test_case", "name": "pytest"},
+        {"source": "module", "target": "b", "relation": "test_case", "name": "unittest.TestCase"},
+        {"source": "module", "target": "legacy", "relation": "test_case"},
+        {"source": "file", "target": "java", "relation": "test_case", "name": "junit.Test"},
+        {"source": "module", "target": "module", "relation": "test_fixture", "name": "pytest.fixture"},
+    ]
+    graph = {"nodes": nodes, "edges": edges + [edges[0]],
+             "metadata": {"analysisDiagnostics": {"analysisStatus": "partial"}}}
+    result = build_test_coverage(tmp_path, graph, "s", node_id="a")
+    summary = result["summary"]
+    assert result["tests"] == [] and summary["tests"] == 0
+    assert summary["inventoryScope"] == {"unit": "C#", "gherkin": "Gherkin"}
+    assert summary["staticCandidates"] == {
+        "total": 4, "relation": "test_case", "mapStatus": "partial",
+        "byProvider": {"native-python": 3, "native-java": 1},
+        "byFramework": {"pytest": 1, "unittest.TestCase": 1, "unknown": 1, "junit": 1},
+    }
+    assert summary["runtime"] == {
+        "reportStatus": "search-incomplete", "testExecution": "unknown", "conditionCoverage": "unknown"}
+    for section in ("summary", "tests", "conditions"):
+        page = project_test_coverage(result, {"section": section}, "http://localhost")
+        assert page["summary"] == summary and page["status"] == "partial"
+        assert page["truncation"]["catalogue"] and not page["truncation"]["graph"]
+
+
+def test_graph_limits_and_conflicting_markers_do_not_invent_execution(tmp_path, monkeypatch):
+    """Only observed unique targets count, and ambiguous markers have no inferred framework."""
+    monkeypatch.setitem(LIMITS, "maxGraphEdges", 2)
+    nodes = [{"id": name, "provider": "native-python"} for name in ("file", "one", "two")]
+    edges = [{"source": "file", "target": target, "relation": "test_case", "name": marker}
+             for target, marker in [("one", "pytest"), ("one", "unittest.TestCase"), ("two", "pytest")]]
+    for ordering in [edges, [edges[1], edges[0], edges[2]]]:
+        result = build_test_coverage(tmp_path, {"nodes": nodes, "edges": ordering}, "s")
+        assert result["truncation"]["graph"] and not result["truncation"]["catalogue"]
+        assert result["summary"]["staticCandidates"]["byFramework"] == {"unknown": 1}
+        assert result["summary"]["runtime"]["reportStatus"] == "not-found"
+
+
 def test_conditional_objectives_keep_distinct_same_line_positions(tmp_path):
     """Несколько ?: на одной строке имеют независимые IDs и две неизвестные runtime-цели."""
     write(tmp_path, "Code.cs", 'class Code { int Calculate(bool yes) => yes ? (yes ? 1 : 2) : 3; }')
@@ -75,6 +121,9 @@ def test_report_counters_never_assign_objective_or_test_result(tmp_path, hits, c
     result = build_test_coverage(tmp_path, data, "snapshot", "calc")
     condition = result["conditions"][0]
     assert condition["runtime"]["status"] == status
+    runtime = result["summary"]["runtime"]
+    assert runtime["conditionCoverage"] == ("unknown" if status == "unknown" else "reported")
+    assert runtime["testExecution"] == "unknown"
     assert all(objective["runtimeStatus"] == "unknown" for objective in condition["objectives"])
     assert all(test["runtime"]["status"] == "unknown" for test in result["tests"])
 

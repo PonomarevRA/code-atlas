@@ -241,3 +241,42 @@ def test_agent_mcp_real_scoped_stdio_uses_selected_project(atlas_server):
                 rejected=await session.call_tool('search_nodes',{'projectId':'other','query':'Handler'})
                 assert rejected.isError
     asyncio.run(scenario())
+
+
+def test_agent_native_diagnostic(atlas_server, tmp_path):
+    """Compare a real CLI failure with the corresponding MCP search result through Atlas."""
+    if 'ATLAS_CODE_TREE_BIN' not in os.environ:
+        pytest.skip('Requires a configured native Code Tree provider')
+    from test_jobs import add_project
+    port, base = atlas_server
+    source = tmp_path / 'diagnostic-fixture'
+    source.mkdir()
+    (source / 'bad.py').write_text('# private marker\ndef broken()\n    pass\n')
+    (source / 'good.py').write_text('def ok(): pass\n')
+    executable = os.environ['ATLAS_CODE_TREE_BIN']
+    snapshot = tmp_path / 'native'
+    payload = (source / 'bad.py').read_bytes()
+    stream = f'CTSTREAM1\nPUT 6 {len(payload)}\nbad.py'.encode() + payload + b'END\n'
+    subprocess.run([executable, 'stream', snapshot, '--semantic'], input=stream, check=True)
+    native = json.loads(subprocess.check_output([executable, 'stats', snapshot]))
+    with httpx.Client(base_url=base, trust_env=False) as client:
+        project_id, job = add_project(client, source)
+        assert job['status'] == 'completed', job
+
+    async def scenario():
+        """Run the stdio tool without any direct access to graph objects."""
+        parameters = StdioServerParameters(command=sys.executable, args=['-m', 'atlas.agent_mcp', '--port', str(port)])
+        async with stdio_client(parameters) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                return unpack(await session.call_tool('search_nodes', dict(projectId=project_id, query='bad.py')))
+
+    result = asyncio.run(scenario())
+    assert result['analysisStatus'] == 'partial' and 'private marker' not in str(result)
+    if 'diagnostics' not in native:
+        assert result['coverage']['nativeDetails'] == 'unavailable'
+        return
+    original, = native['diagnostics']['issues']
+    issue, = [node['analysisIssue'] for node in result['nodes'] if node['kind'] == 'analysis-error']
+    assert original.items() <= issue.items()
+    assert result['failedFileCount'] == result['processedFileCount'] == 1

@@ -21,11 +21,11 @@ from .file_language_context import capture_file_contexts
 from .analysis_diagnostics import record_recovered_cpp_members
 from .c_family_build_facts import attach_c_family_build_facts
 
-PIPELINE_VERSION = 'atlas-features-v10'
+PIPELINE_VERSION = 'atlas-features-v11'
 
 
 def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = None, file_inventory: dict | None = None,
-                    progress=None, consume=False) -> dict:
+                    progress=None, consume=False, trees=None) -> dict:
     """
     Enrich a fresh graph with file-local batches and ordered project passes.
 
@@ -35,6 +35,7 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
     global dispatch/discovery order and each local pass's whole-snapshot budgets.
     With consume=True the caller gives up its fresh extraction so stages can
     reuse mutable rows. Published graphs must use the default copy behavior.
+    trees optionally reuses exact-source syntax trees for the lexical passes.
     """
     def phase(name, completed):
         """Count ordered groups, including the final grouping pass owned by the store."""
@@ -65,7 +66,10 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
               ('members', enrich_member_graph), ('attributes', enrich_attribute_graph)]
     for index, (name, transform) in enumerate(stages, start=1):
         phase(name, index)
-        graph = transform(graph, root, **ownership)
+        if trees is not None and name in {'members', 'attributes'}:
+            graph = transform(graph, root, trees=trees, **ownership)
+        else:
+            graph = transform(graph, root, **ownership)
     phase('tests-and-entries', 4)
     record_recovered_cpp_members(graph)
     attach_c_family_build_facts(graph, root)
@@ -94,4 +98,8 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
                        'test-discovery':'project-index',
                        'code-health':'global-graph', 'integration-shadow':'bounded-file-candidates'}}
     phase('grouping', 7)
+    if trees is not None:
+        graph['metadata']['atlasFeatures']['syntaxReuse'] = {
+            'hits': trees.hits, 'parsed': trees.parsed, 'sourceHits': trees.source_hits,
+        }
     return graph

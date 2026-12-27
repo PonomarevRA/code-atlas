@@ -57,7 +57,7 @@ def reset_catalogs(projects, data_maps, selections, *, action='clear-snapshots')
         projects: Complete copied code project registry; never mutated in place.
         data_maps: Complete copied data map registry; root/files/options/title remain unchanged.
         selections: Confirmed public kind/id pairs.
-        action: Clear current snapshot state, forget metadata only, or delete both map snapshots and registration.
+        action: Clear current and historical pointers, forget registration, or delete snapshots and registration.
     Returns:
         Copied code/data registries with only the explicitly selected action applied.
     """
@@ -69,7 +69,7 @@ def reset_catalogs(projects, data_maps, selections, *, action='clear-snapshots')
             continue
         if selected['kind'] == 'code':
             item = code[map_id]
-            for field in ('_graph', '_rawGraph', '_mcpGraph', '_mcpGraphLazy', 'updatedAt'):
+            for field in ('_graph', '_publishedSnapshots', '_rawGraph', '_mcpGraph', '_mcpGraphLazy', 'updatedAt'):
                 item.pop(field, None)
             item.update(status='not-built', nodeCount=0, edgeCount=0, error=None)
         else:

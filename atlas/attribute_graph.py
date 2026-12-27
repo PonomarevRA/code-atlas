@@ -319,10 +319,15 @@ class _Capture:
             })
         return self.scope_nodes[filename]
 
-    def load_file(self, filename, parser):
+    def load_file(self, filename, parser, trees):
         """Одно nofollow-чтение и bounded AST; ошибка не выглядит отсутствием атрибутов."""
         try:
-            content = _read_regular_file(self.root, _relative(self.root, filename))
+            relative = _relative(self.root, filename)
+            identity = None
+            if trees is None:
+                content = _read_regular_file(self.root, relative)
+            else:
+                content, identity = trees.source(self.root, relative, filename, 'csharp')
             content.decode("utf-8")
         except (OSError, SourceError, UnicodeDecodeError):
             self.warn(f"Исходник {filename} недоступен для capture атрибутов.")
@@ -335,7 +340,11 @@ class _Capture:
         source_hash = hashlib.sha256(content).hexdigest()
         self.fingerprint.update(filename.encode())
         self.fingerprint.update(bytes.fromhex(source_hash))
-        tree = parser.parse(content)
+        if trees is None:
+            tree = parser.parse(content)
+        else:
+            tree, _ = trees.parse(filename, 'csharp', content, lambda: (parser.parse(content), None),
+                                  identity=identity)
         ast_count = 0
         self.spans = {}
         for ast in walk(tree.root_node):
@@ -448,9 +457,9 @@ class _Capture:
         if count:
             self.warn(f"{filename}: {count} атрибутов сохранены source-only; lexical scope не сопоставлен с raw owner.")
 
-    def capture_file(self, filename, raw_nodes, parser):
+    def capture_file(self, filename, raw_nodes, parser, trees):
         """Связывает AST и raw IDs, затем независимо собирает declaration/context/global facts."""
-        loaded = self.load_file(filename, parser)
+        loaded = self.load_file(filename, parser, trees)
         if loaded is None:
             return
         content, tree, source_hash = loaded
@@ -519,14 +528,16 @@ class _Capture:
         return self.result
 
 
-def enrich_attribute_graph(graph: dict, root: Path, *, chunk_max_files: int = 32, consume: bool = False) -> dict:
+def enrich_attribute_graph(graph: dict, root: Path, *, chunk_max_files: int = 32, consume: bool = False,
+                           trees=None) -> dict:
     """
     Возвращает граф с атрибутами из исходников под root.
 
     При consume=True вызывающая сторона передаёт исключительное владение graph.
     По умолчанию исходный граф сохраняется. chunk_max_files меняет только
     границы пакетов. Повторный проход заменяет прежние сведения об атрибутах,
-    сохраняя идентификаторы, вызовы и общие лимиты для всего снимка.
+    сохраняя идентификаторы, вызовы и общие лимиты для всего снимка. trees
+    переиспользует AST неизменившихся файлов, связи перепроверяются по графу.
     """
     from .enrichment_chunks import file_batches
     from tree_sitter import Language, Parser
@@ -540,7 +551,7 @@ def enrich_attribute_graph(graph: dict, root: Path, *, chunk_max_files: int = 32
     for batch in file_batches(files[:MAX_FILES], chunk_max_files):
         chunk_count += 1
         for filename in batch:
-            capture.capture_file(filename, capture.by_file[filename], parser)
+            capture.capture_file(filename, capture.by_file[filename], parser, trees)
     result = capture.finish()
     result['metadata']['attributeGraph'].update(executionScope='file-chunks',
                                                chunkCount=chunk_count, chunkMaxFiles=chunk_max_files)

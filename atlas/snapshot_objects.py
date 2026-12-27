@@ -11,7 +11,8 @@ from uuid import uuid4
 from . import snapshot_pages
 from .json_copy import copy_json
 from .snapshot_object_store import (
-    MAX_OBJECT_BYTES, canonical_bytes, object_revisions, read_object, read_snapshot_bytes, write_object,
+    MAX_OBJECT_BYTES, canonical_bytes, compressed_revision, object_revisions, read_object,
+    read_snapshot_bytes, write_object,
 )
 
 VERSION = 'atlas-snapshot-objects-v1'
@@ -105,7 +106,7 @@ def _unpack_edges(payload: object) -> list[dict]:
     return result
 
 
-def _write_collection(root: Path, records: list, owners: list[str], *, edges: bool) -> dict:
+def _write_collection(root: Path, records: list, owners: list[str], *, edges: bool, verified=None) -> dict:
     """
     Store groups independently and preserve original graph order using compact index pairs.
     """
@@ -113,7 +114,7 @@ def _write_collection(root: Path, records: list, owners: list[str], *, edges: bo
     for entries in _chunks(records, owners):
         values = [entry[1] for entry in entries]
         payload = _pack_edges(values) if edges else values
-        reference = write_object(root, payload)
+        reference = write_object(root, payload, verified=verified)
         number = len(references)
         references.append({**reference, 'count': len(values)})
         for local, (original, _) in enumerate(entries):
@@ -186,7 +187,7 @@ def _bounded_graph_size(header: dict, payload: dict) -> int:
     return size
 
 
-def _write_file_owned(root: Path, header: dict, payload: dict, logical_size: int) -> dict | None:
+def _write_file_owned(root: Path, header: dict, payload: dict, logical_size: int, verified) -> dict | None:
     """Write file-owned objects when their references and restored facts fit the reader's budget."""
     nodes, facts, times, fact_expanded = _pack_nodes(payload['nodes'])
     if _json_size(facts) > MAX_OBJECT_BYTES or _json_size(times) > MAX_OBJECT_BYTES:
@@ -195,23 +196,24 @@ def _write_file_owned(root: Path, header: dict, payload: dict, logical_size: int
     node_owners = [_owner(node) for node in payload['nodes']]
     edge_owners = [by_id.get(edge.get('source'), '') for edge in payload['edges']]
     manifest = {'version': VERSION, 'logicalBytes': logical_size,
-                'header': write_object(root, header),
-                'facts': write_object(root, facts),
-                'healthTimes': write_object(root, times),
-                'nodes': _write_collection(root, nodes, node_owners, edges=False),
-                'edges': _write_collection(root, payload['edges'], edge_owners, edges=True)}
+                'header': write_object(root, header, verified=verified),
+                'facts': write_object(root, facts, verified=verified),
+                'healthTimes': write_object(root, times, verified=verified),
+                'nodes': _write_collection(root, nodes, node_owners, edges=False, verified=verified),
+                'edges': _write_collection(root, payload['edges'], edge_owners, edges=True, verified=verified)}
     if sum(reference['bytes'] for reference in _references(manifest)) + fact_expanded > MAX_EXPANDED_BYTES:
         return None
     return manifest
 
 
-def write_snapshot(path: Path, payload: dict) -> dict:
+def write_snapshot(path: Path, payload: dict, *, verified=None) -> dict:
     """
     Write immutable compressed objects, then atomically publish their manifest.
 
     The payload is a storage projection (health codec may already be applied).
     Unknown top-level fields and graph list ordering are preserved. Failure leaves
     the previous manifest intact; unreferenced new objects can be collected later.
+    verified optionally reuses recently authenticated immutable page revisions.
     """
     if (not isinstance(payload, dict) or not isinstance(payload.get('nodes'), list)
             or not isinstance(payload.get('edges'), list) or MARKER in payload):
@@ -228,9 +230,9 @@ def write_snapshot(path: Path, payload: dict) -> dict:
     if node_count + edge_count <= PAGE_THRESHOLD and _json_size(header) <= MAX_OBJECT_BYTES:
         logical_size = _bounded_graph_size(header, payload)
         if logical_size <= MAX_EXPANDED_BYTES:
-            manifest = _write_file_owned(root, header, payload, logical_size)
+            manifest = _write_file_owned(root, header, payload, logical_size, verified)
     if manifest is None:
-        manifest = snapshot_pages.write_pages(root, header, payload)
+        manifest = snapshot_pages.write_pages(root, header, payload, verified=verified)
     _publish_manifest(path, manifest)
     return manifest
 
@@ -456,23 +458,42 @@ def _verification_plan(content):
     return plan
 
 
-def snapshot_source_stamp(path: Path) -> list[int]:
-    """Recheck every object revision, preserving the original canonical stamp byte for byte."""
+def snapshot_source_stamp(path: Path, *, strong=False) -> list[int | None]:
+    """
+    Bind every manifest reader to the same verified object revisions.
+
+    Args:
+        path: Current snapshot document.
+        strong: Require reliable file metadata for topology indexes. Ordinary readers
+            hash the compressed bytes whenever the filesystem lacks that metadata.
+    Returns:
+        Revision and logical source size. A strict caller gets no revision for legacy
+        JSON or unreliable metadata. Legacy JSON otherwise retains its mtime and size.
+    Raises:
+        OSError, ValueError: Missing, redirected, invalid or oversized snapshot inputs.
+    """
     if path.is_symlink():
         raise ValueError('Snapshot must not be redirected')
     stat = path.stat()
     with path.open('rb') as source:
         prefix = source.read(80)
         if b'"_snapshotManifest"' not in prefix:
-            return [stat.st_mtime_ns, stat.st_size]
+            return [None if strong else stat.st_mtime_ns, stat.st_size]
         source.seek(0)
         content = read_snapshot_bytes(source, MAX_MANIFEST_BYTES)
     if content is None:
         raise ValueError('Snapshot manifest exceeds budget')
     seed, logical_bytes, hashes, prefixes = _verification_plan(content)
     digest = seed.copy()
-    # Match canonical_bytes([reference, mtime_ns, size]) without serializing every dict again.
-    for index, (modified, size) in enumerate(object_revisions(object_root(path), hashes)):
+    digest.update(b'atlas-strong-object-revisions-v1\0')
+    root = object_root(path)
+    for index, revision in enumerate(object_revisions(root, hashes)):
         digest.update(prefixes[index])
-        digest.update(b'%d,%d]' % (modified, size))
+        if revision is not None:
+            digest.update(b'%d,%d,%d,%d,%d,%d]' % revision)
+        elif strong:
+            return [None, logical_bytes]
+        else:
+            # A shared None or a restored mtime would let a stale index mask corruption.
+            digest.update(b'gzip:' + compressed_revision(root, hashes[index]) + b']')
     return [int.from_bytes(digest.digest()[:16], 'big'), logical_bytes]

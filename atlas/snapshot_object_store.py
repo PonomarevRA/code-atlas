@@ -1,6 +1,7 @@
 """
 Immutable, checksummed gzip objects shared by a project's snapshot manifests.
 """
+from collections import OrderedDict
 from hashlib import sha256
 import json
 import os
@@ -85,7 +86,44 @@ def read_snapshot_bytes(source, limit: int) -> bytes | None:
     return content
 
 
-def read_object(root: Path, reference: dict) -> object:
+def _compressed_object(root: Path, digest: str) -> bytes:
+    """
+    Read one bounded gzip stream from a nonredirected project object.
+
+    Args:
+        root: Project object directory.
+        digest: Object key from the snapshot manifest.
+    Returns:
+        Stored bytes, before decompression or verification against the manifest.
+    Raises:
+        OSError: The object is missing or unreadable.
+        ValueError: Invalid path, size change or compressed size above the limit.
+    """
+    path = checked_object_path(root, digest)
+    with path.open('rb') as source:
+        encoded = read_snapshot_bytes(source, MAX_COMPRESSED_BYTES)
+    if encoded is None:
+        raise ValueError('Snapshot object exceeds compressed budget')
+    return encoded
+
+
+def compressed_revision(root: Path, digest: str) -> bytes:
+    """
+    Fingerprint stored bytes when file metadata cannot identify a change.
+
+    Args:
+        root: Project object directory.
+        digest: Object key from the snapshot manifest.
+    Returns:
+        SHA-256 of the full compressed stream. A cache miss still requires normal
+        decompression and verification of the expanded bytes against the manifest.
+    Raises:
+        OSError, ValueError: Missing, redirected, changing or oversized object.
+    """
+    return sha256(_compressed_object(root, digest)).digest()
+
+
+def _read_object_content(root: Path, reference: dict) -> bytes:
     """
     Read one bounded object and verify exact compressed stream, length and SHA-256.
 
@@ -96,11 +134,7 @@ def read_object(root: Path, reference: dict) -> object:
             or type(reference.get('bytes')) is not int
             or not 0 < reference['bytes'] <= MAX_OBJECT_BYTES):
         raise ValueError('Invalid snapshot object reference')
-    path = checked_object_path(root, reference.get('hash'))
-    with path.open('rb') as source:
-        encoded = read_snapshot_bytes(source, MAX_COMPRESSED_BYTES)
-    if encoded is None:
-        raise ValueError('Snapshot object exceeds compressed budget')
+    encoded = _compressed_object(root, reference.get('hash'))
     decoder = zlib.decompressobj(wbits=31)
     try:
         content = decoder.decompress(encoded, reference['bytes'] + 1)
@@ -110,24 +144,76 @@ def read_object(root: Path, reference: dict) -> object:
             or decoder.unused_data or decoder.unconsumed_tail
             or sha256(content).hexdigest() != reference['hash']):
         raise ValueError('Snapshot object integrity check failed')
-    return json.loads(content)
+    return content
 
 
-def write_object(root: Path, value: object) -> dict:
+def read_object(root: Path, reference: dict) -> object:
+    """Decode a page independently after checking its compressed payload and digest."""
+    return json.loads(_read_object_content(root, reference))
+
+
+class VerifiedSnapshotObjects:
+    """Cache verified object revisions for consecutive publications in one store."""
+
+    def __init__(self, limit=16_384):
+        self.limit = limit
+        self.revisions = OrderedDict()
+        self.hits = self.checked = self.written = 0
+
+    def start(self):
+        """Start statistics for a new publication while retaining verified revisions."""
+        self.hits = self.checked = self.written = 0
+
+    def already_checked(self, path, info):
+        """
+        Reuse a verified object only when its current file revision matches.
+        Missing reliable metadata forces full verification during publication.
+        """
+        stamp = _object_revision(info)
+        if stamp is None or self.revisions.get(path) != stamp:
+            return False
+        self.revisions.move_to_end(path)
+        self.hits += 1
+        return True
+
+    def remember(self, path, before=None):
+        """
+        Retain the verified path only if it still identifies the same regular file.
+        The optional pre-read stat protects against replacement during verification.
+        """
+        info = path.lstat()
+        stamp = _object_revision(info)
+        if stamp is not None and stat.S_ISREG(info.st_mode) and (before is None or _object_revision(before) == stamp):
+            self.revisions[path] = stamp
+            self.revisions.move_to_end(path)
+            while len(self.revisions) > self.limit:
+                self.revisions.popitem(last=False)
+
+
+def write_object(root: Path, value: object, *, verified=None) -> dict:
+    """Encode and publish one page by its content digest."""
+    return write_encoded_object(root, canonical_bytes(value), verified=verified)
+
+
+def write_encoded_object(root: Path, content: bytes, *, verified=None) -> dict:
     """
     Publish an immutable object atomically; concurrent identical writers reuse it.
 
     Existing content is verified before reuse. A collision/corruption is an error,
     never an overwrite of bytes referenced by a previous snapshot.
     """
-    content = canonical_bytes(value)
     if not 0 < len(content) <= MAX_OBJECT_BYTES:
         raise ValueError('Snapshot object exceeds expanded budget')
     reference = {'hash': sha256(content).hexdigest(), 'bytes': len(content)}
-    path = checked_object_path(root, reference['hash'], create=True)
-    if path.exists():
-        if canonical_bytes(read_object(root, reference)) != content:
+    path, existing = _checked_object(root, reference['hash'], create=True)
+    if existing is not None:
+        if verified is not None and verified.already_checked(path, existing):
+            return reference
+        if _read_object_content(root, reference) != content:
             raise ValueError('Snapshot object hash collision')
+        if verified is not None:
+            verified.checked += 1
+            verified.remember(path, existing)
         return reference
     compressor = zlib.compressobj(6, wbits=31)
     encoded = compressor.compress(content) + compressor.flush()
@@ -141,27 +227,57 @@ def write_object(root: Path, value: object) -> dict:
             # Hard-link publication is no-clobber, unlike replace: an existing
             # immutable object can never be replaced by a competing writer.
             os.link(temporary, path)
+            if verified is not None:
+                verified.written += 1
         except FileExistsError:
-            if canonical_bytes(read_object(root, reference)) != content:
+            existing = path.lstat()
+            if _read_object_content(root, reference) != content:
                 raise ValueError('Snapshot object hash collision')
+            if verified is not None:
+                verified.checked += 1
+                verified.remember(path, existing)
     finally:
         temporary.unlink(missing_ok=True)
     return reference
 
 
+def _object_revision(info):
+    """
+    Return a common revision for cache reads and verified object publication.
+
+    Args:
+        info: Non-following stat of a regular object file.
+    Returns:
+        File identity, permissions, size and change times, or None when ctime
+        cannot distinguish writes that preserve the original modification time.
+    """
+    if os.name != 'posix' or not info.st_ino or info.st_ctime_ns % 1_000_000_000 == 0:
+        return None
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def object_revisions(root: Path, hashes):
-    """Stat all objects in manifest order, pinning one POSIX shard at a time.
+    """
+    Stat all objects in manifest order, pinning one POSIX shard at a time.
 
     Opening relative to directory descriptors with O_NOFOLLOW checks the same
     boundaries as checked_object_stat without rewalking parents for every leaf.
     Other platforms keep the existing junction-aware path validation.
+
+    Args:
+        root: Project object directory.
+        hashes: Ordered digest keys from the manifest.
+    Yields:
+        One reliable file revision or None per object. Never reuse a None key.
+    Raises:
+        ValueError, OSError: Invalid key or inaccessible, redirected or missing file.
     """
     if not (hasattr(os, 'O_NOFOLLOW') and hasattr(os, 'O_DIRECTORY')
             and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
             and os.stat in os.supports_follow_symlinks):
         for key in hashes:
             info = checked_object_stat(root, key)
-            yield info.st_mtime_ns, info.st_size
+            yield _object_revision(info)
         return
 
     shards = {}
@@ -185,7 +301,7 @@ def object_revisions(root: Path, hashes):
                     info = os.stat(hashes[index] + '.json.gz', dir_fd=shard, follow_symlinks=False)
                     if not stat.S_ISREG(info.st_mode):
                         raise ValueError('Snapshot object is not a regular file')
-                    revisions[index] = (info.st_mtime_ns, info.st_size)
+                    revisions[index] = _object_revision(info)
             finally:
                 os.close(shard)
     finally:

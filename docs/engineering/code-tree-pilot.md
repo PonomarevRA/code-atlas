@@ -6,10 +6,10 @@ Atlas использует Code Tree на macOS и Linux. Для Windows тре�
 
 ## Сборка приложения с Code Tree
 
-Сборка macOS и Linux использует [Code Tree 0.1.0 с CTI019](https://github.com/PonomarevRA/code-tree/tree/74e97333ce01b25d672f1d2afdd2440eaa5870db). Соберите CLI и библиотеку для той же архитектуры, что и Python. В подготовленной [среде сборки Atlas](../../packaging/README.md) из корня проекта выполните
+Сборка macOS и Linux использует [Code Tree 0.1.0 с CTI021](https://github.com/PonomarevRA/code-tree/tree/95512e1713cb22cabe0bf04aec466962bdab4ab9). Соберите CLI и библиотеку для той же архитектуры, что и Python. В подготовленной [среде сборки Atlas](../../packaging/README.md) из корня проекта выполните
 
 ```sh
-git -C ../code-tree switch --detach 74e97333ce01b25d672f1d2afdd2440eaa5870db
+git -C ../code-tree switch --detach 95512e1713cb22cabe0bf04aec466962bdab4ab9
 make -C ../code-tree all api
 ATLAS_BUILD_CODE_TREE_DIR="$(cd ../code-tree/out/native && pwd)" python3 packaging/build.py
 ```
@@ -18,7 +18,7 @@ ATLAS_BUILD_CODE_TREE_DIR="$(cd ../code-tree/out/native && pwd)" python3 packagi
 
 Приложение открывает основной каталог Atlas. Существующие снимки остаются доступными. При запуске [очередь обновлений](../wiki/Data-and-Updates.md) пересобирает старые снимки по одному. Дальнейшие обновления снова инкрементальны. Следующая пересборка проекта публикует снимок Code Tree. Для испытаний на отдельном каталоге запустите приложение с `--data-dir` или воспользуйтесь скриптом ниже.
 
-В CTI019 Atlas передаёт в Code Tree исходники Lean, Agda, Idris, LLVM IR, MLIR и текстовые листинги CoreCLR JIT. Для JIT подходят `*.dasm`, `*.jit`, `*.jitasm`, `*.jitdisasm`, `*.jit.asm` и `*.jit.txt`. Обычные `.txt` и `.log` в граф не попадают.
+В CTI021 Atlas передаёт в Code Tree исходники Lean, Agda, Idris, LLVM IR, MLIR и текстовые листинги CoreCLR JIT. Для JIT подходят `*.dasm`, `*.jit`, `*.jitasm`, `*.jitdisasm`, `*.jit.asm` и `*.jit.txt`. Обычные `.txt` и `.log` в граф не попадают.
 
 ## Запуск
 
@@ -66,7 +66,7 @@ scripts/start-code-tree-pilot.sh
 
 ## Распознавание вложенного языка
 
-В режиме `ATLAS_GRAPH_PROVIDER=code-tree` доступен метод `POST /api/projects/{project_id}/detect-language`. Нужен CLI с командой `detect-language` (включён в CTI019). Для распознавания отдельной строки не требуется перестройка проекта.
+В режиме `ATLAS_GRAPH_PROVIDER=code-tree` доступен метод `POST /api/projects/{project_id}/detect-language`. Нужен CLI с командой `detect-language` (включён в CTI021). Для распознавания отдельной строки не требуется перестройка проекта.
 
 ```json
 {"fragment": "SELECT id FROM orders"}

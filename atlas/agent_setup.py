@@ -15,6 +15,7 @@ from .debug_feedback_mcp import DEBUG_FEEDBACK_TOOLS
 from .checkout_maps_mcp import CHECKOUT_TOOLS
 from .change_review_mcp import CHANGE_REVIEW_TOOLS
 from .position_context_mcp import POSITION_CONTEXT_TOOLS
+from .report_layers.mcp import REPORT_TOOLS
 from .artifacts.mcp import ARTIFACT_TOOLS
 from .module_proposal_mcp import MODULE_PROPOSAL_TOOLS
 from .library_mcp import LIBRARY_TOOLS
@@ -70,7 +71,7 @@ TOOLS = ["list_projects", "get_map_progress", "search_task", "search_stream", "s
          *DOCUMENT_SEARCH_TOOLS, *REFERENCE_TOOLS, *LIBRARY_TOOLS, *HEALTH_TOOLS, *TEST_DATA_TOOLS, *HTML_TOOLS, *BROWSER_TOOLS, *ARCHITECTURE_TOOLS,
          *PATTERN_TOOLS, *MODULE_ANALYSIS_TOOLS, *DEBUG_FEEDBACK_TOOLS, *CHECKOUT_TOOLS, *CHANGE_REVIEW_TOOLS, *MODULE_PROPOSAL_TOOLS,
          "read_integration_candidates", "read_checkout_integration_candidates",
-         *POSITION_CONTEXT_TOOLS, *ARTIFACT_TOOLS, *DESKTOP_AUTOMATION_TOOLS, *RELEASE_UPDATE_TOOLS]
+         *POSITION_CONTEXT_TOOLS, *REPORT_TOOLS, *ARTIFACT_TOOLS, *DESKTOP_AUTOMATION_TOOLS, *RELEASE_UPDATE_TOOLS]
 
 
 def agent_mcp_config(port: int, project_id: str | None = None) -> dict:

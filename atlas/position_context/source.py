@@ -102,10 +102,15 @@ def inventory(analysis, filename, line):
     if isinstance(loaded, tuple):
         _, content, declarations, _, _, _ = loaded
         for item in declarations:
-            if item.has_error:
-                return None
-            name = item.child_by_field_name('name')
             kind = 'class' if item.type in {'class_declaration', 'interface_declaration', 'struct_declaration', 'record_declaration'} else 'method'
+            if item.has_error:
+                # Tree-sitter propagates a broken member to its enclosing type.
+                # Do not discard a clean sibling or fall back to a broken owner.
+                if (item.start_point.row + 1 == line or
+                        kind == 'method' and item.start_point.row + 1 < line <= item.end_point.row + 1):
+                    return []
+                continue
+            name = item.child_by_field_name('name')
             result.append({'line': item.start_point.row + 1, 'endLine': item.end_point.row + 1,
                            'start': item.start_byte, 'end': item.end_byte, 'kind': kind,
                            'name': content[name.start_byte:name.end_byte].decode('utf-8') if name else ''})

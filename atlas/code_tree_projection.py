@@ -123,18 +123,27 @@ def _site(link: dict, declarations: dict) -> dict:
         raise ValueError("Dangling Code Tree reference")
     relation, reason = _text(link, "relation"), _text(link, "reason")
     line, column = _position(link)
+    return _edge(source, target, relation, reason, line, column, _text(link, "evidence"), link.get("name"))
+
+
+def _edge(source: dict, target: dict, relation: str, reason: str, line: int,
+          column: int, provider: str, name: str | None = None) -> dict:
+    """Map a validated site with already-resolved declarations into an Atlas edge."""
     inferred = reason.endswith("candidate") or relation in {"dispatches_to", "may_repeat"}
     evidence = {"kind": reason}
-    provider = _text(link, "evidence")
     if provider != source["provider"]:
         evidence["provider"] = provider
     if relation in {"calls", "dispatches_to"}:
         evidence["runtimeSelectionKnown"] = False
-    return {
+    edge = {
         "source": source["id"], "target": target["id"], "relation": relation,
         "source_file": source["file"], "source_location": f"L{line}", "column": column,
         "confidence": "INFERRED" if inferred else "EXTRACTED", "evidence": evidence,
     }
+    # A test_case name identifies the discovery marker, not the target method.
+    if relation == "test_case" and isinstance(name, str) and name and len(name) <= 128 and name.isprintable():
+        edge["name"] = name
+    return edge
 
 
 def _ownership(nodes: list, owned: set) -> list:
@@ -223,6 +232,11 @@ def project_rows(raw_nodes: Iterable[dict], links: Iterable[dict], info: dict) -
     nodes = list(declarations.values())
     edges = [_site(link, declarations) for link in links]
     del declarations
+    return _assemble_graph(nodes, edges, info)
+
+
+def _assemble_graph(nodes: list, edges: list, info: dict) -> dict:
+    """Validate native counts before appending Atlas-only ownership edges."""
     if len(edges) != info["edges"]:
         raise ValueError("Inconsistent Code Tree edge count")
     # Explicit native containment takes precedence over inferred type ownership.

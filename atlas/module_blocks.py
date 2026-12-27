@@ -12,7 +12,7 @@ class ModuleBlocksInput(BaseModel):
     grouping: Literal['functional', 'folder'] = 'functional'
     depth: int = Field(default=2, ge=1, le=32, strict=True)
     blockId: str | None = Field(default=None, min_length=1, max_length=4096)
-    collection: Literal['blocks', 'imports', 'interfaces'] = 'blocks'
+    collection: Literal['blocks', 'imports', 'includes', 'interfaces'] = 'blocks'
     offset: int = Field(default=0, ge=0, le=1_000_000, strict=True)
     limit: int = Field(default=20, ge=1, le=20, strict=True)
 

@@ -195,9 +195,9 @@ def test_pages_refuse_a_revision_change_during_read(paged, monkeypatch):
     state, project, path, _, _ = paged
     original = state._search_stamp
 
-    def turn_over(snapshot):
+    def turn_over(snapshot, **options):
         """Publish a derivative between the first revision check and page restoration."""
-        value = original(snapshot)
+        value = original(snapshot, **options)
         path.with_name('code-health-overlay.json').write_text('{}')
         return value
 
@@ -208,12 +208,28 @@ def test_pages_refuse_a_revision_change_during_read(paged, monkeypatch):
     assert state._code_tree_context._region is None
 
 
-@pytest.mark.parametrize('name', ['code-health-overlay.json', 'semantic-overlay.json'])
-def test_paged_context_defers_to_canonical_reader_on_overlay(paged, monkeypatch, name):
-    """A newly present overlay forces the full overlay-aware reader even on a warm hit."""
+def test_paged_context_applies_health_overlay_to_selected_rows(paged, monkeypatch):
+    """Health updates do not require decoding the rest of the graph."""
+    from atlas import health_snapshot_overlay as health
+    from copy import deepcopy
+
+    state, project, path, graph, _ = paged
+    path.with_name('code-health-overlay.json').write_text('{}')
+    overlay = {key: key for key in ('jobId', 'snapshotId', 'policyVersion', 'analyzerVersion', 'sourceHash', 'measuredAt')}
+    overlay.update(nodes={'z': {'health': {'organization': {'provider': 'derived'}}}}, codeHealth={})
+    monkeypatch.setattr(health, 'read_overlay', lambda _: overlay)
+    monkeypatch.setattr(state, '_published_snapshot',
+                        lambda *_: pytest.fail('health-only overlay required a full graph'))
+    expected = health.apply_overlay(deepcopy(graph), path)
+    assert state.graph_context_snapshot(project, 'z', 'first') == read_graph_node(expected, 'z')
+    assert state.graph_context_snapshot(project, 'z', 'first', 'both') == read_graph_neighbors(expected, 'z')
+
+
+def test_paged_context_defers_to_canonical_reader_on_semantic_overlay(paged, monkeypatch):
+    """A new topology overlay forces the full overlay-aware reader even on a warm hit."""
     state, project, path, graph, _ = paged
     state.graph_context_snapshot(project, 'z', 'first')
-    path.with_name(name).write_text('{}')
+    path.with_name('semantic-overlay.json').write_text('{}')
     calls = []
     original = state._published_snapshot
 
@@ -224,3 +240,61 @@ def test_paged_context_defers_to_canonical_reader_on_overlay(paged, monkeypatch,
     monkeypatch.setattr(state, '_published_snapshot', capture)
     assert state.graph_context_snapshot(project, 'z', 'first') == read_graph_node(graph, 'z')
     assert calls == [(project, path)]
+
+
+def test_saved_index_uses_only_selected_pages_on_cold_read(paged, monkeypatch):
+    """A fresh mmap can read the verified revision without reconstructing its topology."""
+    from atlas import code_tree_context_pages as pages
+    from atlas.code_tree_topology_storage import FILENAME, publish_topology
+
+    state, project, path, graph, manifest = paged
+    assert publish_topology(path, graph, manifest, budget=1)
+    assert path.with_name(FILENAME).stat().st_size > 0
+    monkeypatch.setattr(pages, 'read_snapshot', lambda *a, **kw: pytest.fail('cold graph reload'))
+    assert state.graph_context_snapshot(project, 'z', 'first', 'both', 2) == read_graph_neighbors(graph, 'z', 'both', 2)
+    region = state._code_tree_context._region
+    with memoryview(region) as view:
+        assert view.readonly
+    # A fresh context can recover the on-disk index after closing the original mapping.
+    state._code_tree_context.clear()
+    assert region.closed
+    assert state.graph_context_snapshot(project, 'z', 'first') == read_graph_node(graph, 'z')
+
+
+@pytest.mark.parametrize('change', ['checksum', 'stale'])
+def test_saved_index_treats_corrupt_or_stale_cache_as_miss(paged, change):
+    """No damaged derivative can hide a missing edge or change its order."""
+    from atlas.code_tree_topology_storage import FILENAME, publish_topology
+    from atlas.snapshot_objects import write_snapshot
+
+    state, project, path, graph, manifest = paged
+    assert publish_topology(path, graph, manifest, budget=1)
+    if change == 'checksum':
+        with path.with_name(FILENAME).open('r+b') as index:
+            index.seek(-1, os.SEEK_END)
+            byte = index.read(1)[0]
+            index.seek(-1, os.SEEK_END)
+            index.write(bytes([byte ^ 1]))
+    else:
+        graph['edges'].reverse()
+        write_snapshot(path, graph)
+    assert state.graph_context_snapshot(project, 'z', 'first', 'both') == read_graph_neighbors(graph, 'z')
+    assert state._code_tree_context._offset == 0
+
+
+def test_saved_index_refuses_a_damaged_unselected_page(paged):
+    """A changed canonical page invalidates the saved index even for a different node."""
+    from atlas.code_tree_topology_storage import publish_topology
+    from atlas.snapshot_object_store import checked_object_path
+    from atlas.snapshot_objects import object_root
+
+    state, project, path, _, manifest = paged
+    payload = state._read_graph(path)
+    assert publish_topology(path, payload, manifest, budget=1)
+    damaged = checked_object_path(object_root(path), manifest['edges'][-1]['hash'])
+    original = damaged.stat()
+    damaged.write_bytes(b'x' * original.st_size)
+    os.utime(damaged, ns=(original.st_atime_ns, original.st_mtime_ns))
+    with pytest.raises(store.StoreError) as invalid:
+        state.graph_context_snapshot(project, 'isolated', 'first')
+    assert invalid.value.status == 409

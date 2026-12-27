@@ -113,14 +113,19 @@ class MemberCapture:
         self.data_chars += chars
         self.total_entries += len(entries)
 
-    def capture_file(self, filename, language, source):
+    def capture_file(self, filename, language, source, *, trees=None, identity=None):
         """Два прохода связывают объявленные поля с методами, независимо от порядка деклараций."""
         from tree_sitter import Language, Parser
         self.language = language
         module = importlib.import_module(language.module)
         from .parser_compat import compatible_tree
         parser = Parser(Language(getattr(module, language.language_function)()))
-        tree, adaptation = compatible_tree(language.name, source, parser)
+        if trees is None:
+            tree, adaptation = compatible_tree(language.name, source, parser)
+        else:
+            tree, adaptation = trees.parse(filename, language.name, source,
+                                           lambda: compatible_tree(language.name, source, parser),
+                                           identity=identity)
         if adaptation is not None and len(self.parser_adaptations) < 256:
             self.parser_adaptations.append({'file': filename, **adaptation})
         asts = list(walk(tree.root_node))
@@ -259,7 +264,7 @@ class MemberCapture:
         return {'node':node, 'owner':owner, 'ast':function}
 
 
-def enrich_member_graph(graph, root, *, chunk_max_files=32, consume=False):
+def enrich_member_graph(graph, root, *, chunk_max_files=32, consume=False, trees=None):
     """
     Возвращает граф с полями и методами зарегистрированных файлов под root.
 
@@ -267,7 +272,8 @@ def enrich_member_graph(graph, root, *, chunk_max_files=32, consume=False):
     По умолчанию входные данные сохраняются. chunk_max_files задаёт размер
     пакета целых файлов. Каталог владельцев, накопленные факты и общие
     ограничения действуют весь проход, поэтому смена размера пакета
-    не меняет идентификаторы и полноту снимка.
+    не меняет идентификаторы и полноту снимка. trees может переиспользовать
+    синтаксическое дерево для той же последовательности байтов.
     """
     from .enrichment_chunks import file_batches
     capture = MemberCapture(graph, consume=consume)
@@ -291,7 +297,11 @@ def enrich_member_graph(graph, root, *, chunk_max_files=32, consume=False):
                 continue
             try:
                 source_root, relative = _source_path(Path(root), {'file': filename})
-                source = _read_regular_file(source_root, relative)
+                identity = None
+                if trees is None:
+                    source = _read_regular_file(source_root, relative)
+                else:
+                    source, identity = trees.source(source_root, relative, filename, language.name)
                 if filename in retry_headers:
                     from .parser_compat import is_v8_cpp_header
                     if not is_v8_cpp_header(source):
@@ -302,7 +312,7 @@ def enrich_member_graph(graph, root, *, chunk_max_files=32, consume=False):
                     exhausted = True
                     break
                 capture.bytes += len(source)
-                capture.capture_file(filename,language,source)
+                capture.capture_file(filename, language, source, trees=trees, identity=identity)
             except (ImportError, AttributeError):
                 parsers_missing.add(language.module)
                 capture.warn(f'Member grammar unavailable: {language.name}')

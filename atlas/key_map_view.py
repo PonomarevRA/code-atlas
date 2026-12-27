@@ -8,13 +8,14 @@ import sqlite3
 from threading import Lock
 from uuid import uuid4
 
-from .key_map_dependencies import read_dependencies
+from .key_map_dependencies import DependencyDirection, read_dependencies
 from .key_map_layout import CELL, attach_preview, build_layout
 from .key_map_overview import read_pattern_focus, read_pattern_overview
 from .key_map_window_links import BOUNDARY_LIMIT, block_boundary_links, symbol_boundary_links
 from .key_node_map import _STRUCTURAL
 from .map_storage import KEY_MAP_INDEX, checked_path
 from .progressive_map import _read_connection
+from .store import StoreError
 
 
 ROW_LIMIT = 480
@@ -115,14 +116,17 @@ def _overview_points(db, window, bounds, reached_blocks):
             for identifier, cx, cy, parent, project_id, project_label in samples]
 
 
-def _node(row):
-    """Decode only the short fields needed for a visible point or code card."""
+def _node(row, *, selected=False):
+    """Only the selected workbook node needs its potentially long formula."""
     ordinal, identifier, x, y, degree, center, payload, group, project_id, project_label = row
     data = json.loads(payload)
-    return {'ord': ordinal, 'id': identifier, 'x': x, 'y': y, 'degree': degree, 'center': bool(center),
+    node = {'ord': ordinal, 'id': identifier, 'x': x, 'y': y, 'degree': degree, 'center': bool(center),
             'group': group, 'codeProjectId': project_id, 'colorProject': project_label,
             'label': str(data.get('label') or identifier)[:220], 'kind': str(data.get('kind') or '')[:100],
             'file': str(data.get('file') or data.get('source_file') or '')[:2048], 'line': data.get('line')}
+    if selected and 'excel' in data:
+        node['excel'] = data['excel']
+    return node
 
 
 _NODE_COLUMNS = 'p.ord,n.id,p.x,p.y,p.score,p.center,n.data,f.parent,n.project,owner.label'
@@ -142,14 +146,18 @@ def _block_links(db, level, blocks):
     """, (level, *ids, *ids))]
 
 
-def _connections(db, level, blocks, reached):
+def _connections(db, level, blocks, focus):
     """Combine ranked local links with a small set of real outward connections."""
     links = _block_links(db, level, blocks)
     boundary, anchors = block_boundary_links(db, level, blocks)
     links.extend(boundary)
-    if reached is not None:
+    if focus is not None:
         for link in links:
-            link['focused'] = link['source'] in reached and link['target'] in reached
+            pair = (link['source'], link['target'])
+            if focus.block_pairs is not None:
+                link['focused'] = pair in focus.block_pairs
+            else:
+                link['focused'] = all(block in focus.blocks for block in pair)
     return links, anchors
 
 
@@ -161,7 +169,7 @@ def _visible_edges(db, nodes, focused):
     marks = ','.join('?' for _ in ids)
     if focused:
         exclusions = ','.join('?' for _ in _STRUCTURAL)
-        order = f'ORDER BY (atlas_reached(source) AND atlas_reached(target) AND relation NOT IN ({exclusions})) DESC,ord'
+        order = f'ORDER BY (atlas_step(source,target) AND relation NOT IN ({exclusions})) DESC,ord'
     else:
         order = ''
     rows = db.execute(f"""
@@ -195,21 +203,20 @@ def read_window(db, level, window, cards, bounds, focus=None):
     response = {'blocks': [], 'context': surroundings, 'nodes': [], 'edges': [], 'density': [], 'blockLinks': [],
                 'fileLandmarks': [],
                 'truncated': False, 'edgesTruncated': False}
-    reached_blocks = focus[1] if focus else set()
+    reached_blocks = focus.blocks if focus else set()
     if focus:
-        response['dependencyCount'] = focus[2]
+        response['dependencyCount'] = focus.count
     if level < 3:
         rows = _block_rows(db, level, window)
         response.update(blocks=_blocks(rows[:ROW_LIMIT]), truncated=len(rows) > ROW_LIMIT)
         _add_block_roots(db, response['blocks'])
-        focus_blocks = reached_blocks if focus else None
         response['blockLinks'], response['blockEdgeAnchors'] = _connections(
-            db, level, response['blocks'], focus_blocks)
+            db, level, response['blocks'], focus)
         if level < 2:
             response['fileLandmarks'] = _file_landmarks(db, window, bounds)
             _add_block_roots(db, response['fileLandmarks'])
             response['landmarkLinks'], response['landmarkEdgeAnchors'] = _connections(
-                db, 2, response['fileLandmarks'], focus_blocks)
+                db, 2, response['fileLandmarks'], focus)
             response['overviewPoints'] = _overview_points(db, window, bounds, reached_blocks)
         if focus:
             for block in (*response['blocks'], *response['fileLandmarks']):
@@ -222,7 +229,8 @@ def read_window(db, level, window, cards, bounds, focus=None):
     margin = CELL / 2 if cards else 0
     priority = ''
     if focus:
-        reached = focus[0]
+        reached = focus.mask
+        db.create_function('atlas_step', 2, focus.includes, deterministic=True)
         db.create_function('atlas_reached', 1, lambda ordinal: reached[ordinal], deterministic=True)
         priority = 'atlas_reached(p.ord) DESC,'
     rows = db.execute(f"""
@@ -234,15 +242,15 @@ def read_window(db, level, window, cards, bounds, focus=None):
     edges, edges_truncated = _visible_edges(db, nodes, focus is not None)
     # Dense windows already carry incident edges from nearby nodes. A reverse search over
     # the full snapshot is reserved for sparse views, where an offscreen peer can be the only link.
-    boundary_edges, anchors = symbol_boundary_links(db, nodes, focus[0] if focus else None,
+    boundary_edges, anchors = symbol_boundary_links(db, nodes, focus,
                                                      include_incoming=len(edges) < BOUNDARY_LIMIT)
     if focus:
-        members = {node['id'] for node in nodes if reached[node['ord']]}
+        ordinals = {node['id']: node['ord'] for node in nodes}
         for node in nodes:
-            node['focused'] = node['id'] in members
+            node['focused'] = bool(reached[node['ord']])
         for edge in edges:
-            edge['focused'] = (edge['source'] in members and edge['target'] in members
-                               and edge['relation'] not in _STRUCTURAL)
+            step = focus.includes(ordinals[edge['source']], ordinals[edge['target']])
+            edge['focused'] = bool(step and edge['relation'] not in _STRUCTURAL)
     response.update(nodes=nodes, edges=edges, boundaryEdges=boundary_edges, symbolEdgeAnchors=anchors,
                     truncated=len(rows) > ROW_LIMIT, edgesTruncated=edges_truncated)
     if response['truncated']:
@@ -252,28 +260,46 @@ def read_window(db, level, window, cards, bounds, focus=None):
 
 
 def _neighbors(db, ordinal):
-    """Find direct peers even when they are outside the visible window."""
+    """
+    Read direct peers of ordinal from the layout and preview attached to db.
+
+    Return up to 40 rows per direction, including offscreen peers. Preserve the
+    aggregate truncation flag and identify each direction with omitted rows.
+    """
     peers = []
-    truncated = False
+    truncated_directions = []
     for local, remote, direction in (('source', 'target', 'outgoing'), ('target', 'source', 'incoming')):
         rows = db.execute(f"""
             SELECT {remote},json_extract(data,'$.relation') FROM preview.edges
             WHERE {local}=? AND {remote}<>? LIMIT 41
         """, (ordinal, ordinal)).fetchall()
-        truncated |= len(rows) > 40
+        if len(rows) > 40:
+            truncated_directions.append(direction)
         for peer, relation in rows[:40]:
             peers.append((peer, str(relation or '')[:100], direction))
     unique = dict.fromkeys(peer for peer, _, _ in peers)
     unique[ordinal] = None
     marks = ','.join('?' for _ in unique)
-    by_ord = {row[0]: _node(row) for row in db.execute(f"""
+    by_ord = {row[0]: _node(row, selected=row[0] == ordinal) for row in db.execute(f"""
         SELECT {_NODE_COLUMNS} FROM {_NODE_TABLES}
         WHERE p.ord IN ({marks})
     """, tuple(unique))}
     return {'node': by_ord.get(ordinal),
             'neighbors': [{'node': by_ord[peer], 'relation': relation, 'direction': direction}
                           for peer, relation, direction in peers if peer in by_ord],
-            'truncated': truncated}
+            'truncated': bool(truncated_directions), 'truncatedDirections': truncated_directions}
+
+
+def _path_nodes(db, focus):
+    """Hydrate only the ordered shortest route, using the same cards as neighbor navigation."""
+    rows = db.execute(f"""
+        SELECT {_NODE_COLUMNS} FROM {_NODE_TABLES}
+        WHERE p.ord IN (SELECT value FROM json_each(?))
+    """, (json.dumps(focus.ordinals),))
+    by_ord = {row[0]: _node(row) for row in rows}
+    nodes = [by_ord[ordinal] for ordinal in focus.ordinals]
+    return {'found': bool(nodes), 'status': focus.status, 'nodes': nodes,
+            'distance': len(nodes) - 1 if nodes else None}
 
 
 class KeyMapView:
@@ -285,15 +311,35 @@ class KeyMapView:
         self.lock = Lock()
         self.focus_lock = Lock()
 
-    def read(self, project, snapshot, *, level=None, window=None, cards=False, ordinal=None, root=None, pattern=False):
-        """Resolve the canonical revision before opening any layout or window data."""
-        return self.service.read_index(project, snapshot, lambda db, metadata, identity:
-                                       self._view(db, metadata, identity, level, window, cards, ordinal, root, pattern))
+    def read(self, project, snapshot, *, level=None, window=None, cards=False, ordinal=None,
+             root=None, pattern=False, direction: DependencyDirection = 'outgoing',
+             depth=None, target=None, capture=None):
+        """
+        Read a projection of project after verifying its canonical snapshot.
 
-    def _view(self, preview_db, metadata, identity, level, window, cards, ordinal, root, pattern):
-        """Reuse the published layout or stage it atomically from the verified preview."""
+        Use level and window for a bounded region, cards for overlapping symbols,
+        ordinal for direct neighbors or pattern for the file scene. With a root,
+        direction and depth control reachability in both the window and file scene.
+        A target selects a single path. Capture reads a bounded graph for a saved view.
+        With no projection return layout metadata. A stale snapshot raises StoreError.
+        """
+        if root is None and (target is not None or depth is not None):
+            raise StoreError('Выберите начальный узел.', 400)
+        return self.service.read_index(project, snapshot, lambda db, metadata, identity:
+                                       self._view(db, metadata, identity, level, window, cards, ordinal,
+                                                  root, pattern, direction, depth, target, capture))
+
+    def _view(self, preview_db, metadata, identity, level, window, cards, ordinal, root, pattern,
+              direction, depth, target, capture):
+        """
+        Reuse or atomically stage the layout for preview_db, metadata and source identity.
+
+        Return layout bounds, neighbors of ordinal, a pattern scene or a level and
+        window projection with optional cards. Only the focus for root depends on
+        direction. Raise ValueError if the published layout cannot be verified.
+        """
         preview = Path(preview_db.execute('PRAGMA database_list').fetchone()[2])
-        identity = f'{identity}:patterns-2'
+        identity = f'{identity}:patterns-3'
         path = checked_path(preview.parent, KEY_MAP_INDEX, directory=False)
         layout = _layout_metadata(path, identity)
         if layout is None:
@@ -310,18 +356,22 @@ class KeyMapView:
                     layout = _layout_metadata(path, identity)
         if layout is None:
             raise ValueError('Key map layout unavailable')
-        if level is None and ordinal is None and not pattern:
+        if level is None and ordinal is None and not pattern and target is None and capture is None:
             return layout
         with _read_connection(path) as db:
             focus = None
             if root is not None:
                 with self.focus_lock:
-                    focus = read_dependencies(path, preview, identity, root)
+                    focus = read_dependencies(path, preview, identity, root, direction, depth, target)
+            if capture is not None:
+                return capture(preview_db, metadata, focus)
             if pattern:
                 result = read_pattern_overview(db) if focus is None else read_pattern_focus(db, focus, root)
                 return {'snapshotId': metadata['snapshotId'], **result}
             attach_preview(db, preview)
-            if ordinal is not None:
+            if level is None and target is not None:
+                result = _path_nodes(db, focus)
+            elif ordinal is not None:
                 result = _neighbors(db, ordinal)
             else:
                 result = read_window(db, level, window, cards, layout['bounds'], focus)

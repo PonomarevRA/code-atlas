@@ -5,7 +5,7 @@ from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 
-from .source_viewer import SourceError, _read_regular_file
+from .source_viewer import SnapshotSourceChanged, SourceError, _read_regular_file
 from .python_entrypoint_syntax import PythonUnit, Receiver, bind_registration_parameters, literal, qualified
 
 MAX_FILES, MAX_BYTES, MAX_AST_NODES, MAX_ENTRIES = 1200, 16 * 1024 * 1024, 800_000, 4000
@@ -21,7 +21,7 @@ def _mark_limit(coverage, reason):
         coverage['limitReasons'].append(reason)
 
 
-def _units(root, by_file, coverage, source_roots):
+def _units(root, by_file, coverage, source_roots, hashes):
     """Summarize one file at a time, retaining lexical facts for the cross-file pass.
 
     The file AST ceiling bounds an individual parse. Independent aggregate
@@ -38,6 +38,11 @@ def _units(root, by_file, coverage, source_roots):
             if size > MAX_BYTES:
                 _mark_limit(coverage, 'bytes')
                 break
+            digest = sha256(payload).hexdigest()
+            # Standalone discovery can run outside the enrichment pipeline. Validate
+            # the receiver and registration helper before either enters cross-file binding.
+            if hashes is not None and hashes.get(filename) != digest:
+                raise SnapshotSourceChanged(f"Файл изменился во время анализа: {filename}")
             text = payload.decode('utf-8-sig')
             tree = ast.parse(text)
             count = sum(1 for _ in ast.walk(tree))
@@ -48,7 +53,7 @@ def _units(root, by_file, coverage, source_roots):
             if count > MAX_AST_NODES:
                 _mark_limit(coverage, 'fileAstNodes')
                 continue
-            units.append(PythonUnit(filename, text, sha256(payload).hexdigest(), tree, source_roots))
+            units.append(PythonUnit(filename, text, digest, tree, source_roots))
             coverage['readFiles'] += 1
         except (OSError, SourceError, UnicodeError, SyntaxError, RecursionError):
             coverage['unavailableFiles'] += 1
@@ -164,7 +169,8 @@ def capture_python_entrypoints(graph, root, rules):
                 'maxFileAstNodes': MAX_AST_NODES, 'maxTotalAstNodes': MAX_TOTAL_AST_NODES}
     source_roots = [marker for rule in rules.get('projectRules', []) if rule.get('language') == 'python'
                     for marker in rule.get('sourceRootMarkers', [])]
-    units = _units(Path(root), by_file, coverage, source_roots)
+    hashes = graph.get('metadata', {}).get('sourceFileHashes')
+    units = _units(Path(root), by_file, coverage, source_roots, hashes)
     bind_registration_parameters(units)
     entries = []
     for unit in units:

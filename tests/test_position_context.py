@@ -136,6 +136,31 @@ def test_same_line_csharp_overloads_remain_ambiguous(tmp_path):
     assert r['status']=='ambiguous' and r['anchorId'] is None
 
 
+@pytest.mark.parametrize('filename,provider', [
+    ('lib.js', 'native-javascript'), ('lib.ts', 'native-typescript'),
+])
+def test_native_script_name_position(tmp_path, filename, provider):
+    """Only native coordinates may also refer to the exact function name token."""
+    text = 'export async function fetchItem(id) {\n  return id;\n}\n'
+    graph, _ = fixture(tmp_path, text, [('item','fetchItem',1)], filename=filename)
+    raw = graph['nodes'][0]
+    raw.update(column=text.index('fetchItem') + 1, provider=provider)
+    assert query(tmp_path, graph, 2, file=filename)['anchorId'] == 'item'
+    raw['column'] += 1
+    assert query(tmp_path, graph, 2, file=filename)['anchorId'] is None
+    raw['column'] -= 1
+    del raw['provider']
+    assert query(tmp_path, graph, 2, file=filename)['anchorId'] is None
+
+
+def test_csharp_syntax_error_scoped_to_affected_method(tmp_path):
+    """An unrelated invalid body must neither hide a clean sibling nor identify itself."""
+    text = 'class Example {\n int Good() { return 1; }\n int Bad() { return a + ; }\n}\n'
+    graph, _ = fixture(tmp_path, text, [('a','Good',2), ('b','Bad',3)], filename='code.cs')
+    assert query(tmp_path, graph, 2, file='code.cs')['anchorId'] == 'a'
+    assert query(tmp_path, graph, 3, file='code.cs')['anchorId'] is None
+
+
 @pytest.mark.parametrize('depth',[1,2,3,8])
 def test_independent_bfs_no_zigzag_cycles_diamond_and_minimum_distance(tmp_path,depth):
     names=list('abcdefg');text=''.join(f'def {n}():\n    pass\n\n' for n in names)

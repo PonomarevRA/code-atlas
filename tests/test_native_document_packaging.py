@@ -19,6 +19,13 @@ finally:
     sys.path.pop(0)
 
 
+def test_installer_expects_every_compiled_document_module():
+    """Keep the strict runtime allowlist in sync with the real build input."""
+    from atlas.native_documents_check import NATIVE_MODULES
+
+    assert NATIVE_MODULES == {source.stem for source in PACK.source_modules(ROOT)}
+
+
 def test_overlay_compiles_without_changing_source(tmp_path):
     """Actually compile/import a small extension; detect accidental source fallback."""
     pytest.importorskip('Cython')

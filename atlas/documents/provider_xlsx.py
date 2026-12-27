@@ -1,9 +1,11 @@
 """Sparse Excel structure with independent formula and saved-cache evidence."""
 
+from io import BytesIO
 from pathlib import Path
 
 from .models import TreeBuilder
-from .office_package import OfficePackage, provider_fingerprint
+from .office_package import OfficePackage
+from .providers import XLSX_PROVIDER_VERSION, runtime_fingerprint
 
 S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -13,20 +15,51 @@ class XlsxProvider:
     """Read only cells present in OOXML; never evaluate formulas or update links."""
 
     id = "document-xlsx"
-    version = "1"
-    capabilities = {"sparseCells": True, "formulasEvaluated": False, "readOnly": True}
+    version = XLSX_PROVIDER_VERSION
+    capabilities = {"sparseCells": True, "formulaReferences": True, "formulasEvaluated": False, "readOnly": True}
 
     @property
     def runtime_fingerprint(self):
-        return provider_fingerprint(__file__, "openpyxl")
+        """
+        Invalidate captured revisions when the reader or reference rules change.
+        """
+        return runtime_fingerprint("openpyxl", __file__, "office_package.py",
+                                   "xlsx_references.py", "xlsx_formulas.py")
 
     def parse(self, path: Path, options: dict, context: dict):
-        """Expose workbook metadata and sparse coordinates under validated ZIP limits."""
-        from openpyxl import load_workbook
+        """
+        Return the sparse workbook tree and static formula links from path.
 
-        builder = TreeBuilder(path.name, max_nodes=int(options.get("max_nodes", 100000)), max_text_bytes=int(options.get("max_text_bytes", 16 * 1024 * 1024)))
-        with OfficePackage(path, options) as package:
-            workbook = load_workbook(path, read_only=True, data_only=False, keep_links=False)
+        Apply package and tree limits from options. The host context cannot
+        override workbook contents or supply external targets.
+        """
+        return self._parse(path, path.name, options)
+
+    def parse_bytes(self, source: bytes, name: str, options: dict):
+        """
+        Read a captured workbook from source under the same options as parse.
+
+        Use name only as a document label. No source path is reopened and no
+        temporary file is created. Package and tree errors propagate to the host.
+        """
+        with BytesIO(source) as stream:
+            return self._parse(stream, name, options)
+
+    def _parse(self, source, name, options):
+        """
+        Validate source, read physical cells, then resolve forward references.
+
+        The resulting tree uses name for its root. Invalid package contents or
+        cell addresses raise ValueError, tree limits in options raise DocumentError.
+        """
+        from openpyxl import load_workbook
+        from .xlsx_formulas import FormulaGraph
+
+        builder = TreeBuilder(name, max_nodes=int(options.get("max_nodes", 100000)),
+                              max_text_bytes=int(options.get("max_text_bytes", 16 * 1024 * 1024)))
+        missing_sheets = 0
+        with OfficePackage(source, options) as package:
+            workbook = load_workbook(source, read_only=True, data_only=False, keep_links=False)
             try:
                 root = package.xml("xl/workbook.xml")
                 if root is None:
@@ -39,6 +72,7 @@ class XlsxProvider:
                     node = builder.add("sheet", builder.root_id, sheet.get("name", ""), source_locator=self._locator(sheet_id), attributes={"sheetId": sheet_id, "ordinal": index, "state": sheet.get("state", "visible")})
                     sheet_root = package.xml(part)
                     if sheet_root is None:
+                        missing_sheets += 1
                         builder.warnings.append("Missing worksheet part: " + str(part))
                         continue
                     self._sheet(sheet_root, node, sheet_id, part, package, shared, builder, options)
@@ -48,7 +82,11 @@ class XlsxProvider:
                         builder.add("reference", builder.root_id, name.get("name", ""), name.text or "", {"type": "xlsx", "precision": "structural", "part": "xl/workbook.xml", "definedName": name.get("name")}, {"localSheetId": name.get("localSheetId"), "evaluated": False})
             finally:
                 workbook.close()
-        return builder.build({"status": "partial", "reasonCodes": ["xlsx_noncell_objects_not_extracted"], "formulasEvaluated": False, "cacheFreshness": "unknown", "sparse": True})
+        coverage = FormulaGraph(builder).build()
+        if missing_sheets:
+            coverage["reasonCodes"].append("xlsx_missing_worksheet")
+        coverage.update(status="partial", formulasEvaluated=False, cacheFreshness="unknown", sparse=True)
+        return builder.build(coverage)
 
     @staticmethod
     def _locator(sheet_id, address=None):
@@ -85,9 +123,16 @@ class XlsxProvider:
         return raw
 
     def _sheet(self, root, parent, sheet_id, part, package, shared, builder, options):
-        """Extract actual sparse row/cell elements, merges and explicit table metadata."""
+        """
+        Add sparse rows, cells and tables from worksheet root to builder.
+
+        Use parent for the containing sheet, sheet_id for locators, shared for
+        indexed strings and part for table relationships inside package. Reject
+        invalid cell coordinates and sheets exceeding max_cells in options.
+        """
         from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
 
+        sheet_name = builder.nodes[int(parent)]["label"]
         merges = root.find(S + "mergeCells")
         merged_ranges = [] if merges is None else [item.get("ref") for item in merges]
         merge_anchors = {}
@@ -106,13 +151,17 @@ class XlsxProvider:
                 count += 1
                 if count > int(options.get("max_cells", 100000)):
                     raise ValueError("xlsx_cell_limit")
-                address = cell.get("r")
+                address = cell.get("r", "").upper()
                 row_index, column_index = coordinate_to_tuple(address)
                 if not 1 <= row_index <= 1048576 or not 1 <= column_index <= 16384:
                     raise ValueError("xlsx_invalid_cell_coordinate")
                 formula = cell.find(S + "f")
                 value = self._value(cell, shared)
-                attributes = {"row": row_index - 1, "column": column_index - 1, "cellType": cell.get("t", "n"), "value": value, "valueStatus": "empty" if value is None else "present", "styleIndex": cell.get("s")}
+                attributes = {
+                    "sheetName": sheet_name, "row": row_index - 1, "column": column_index - 1,
+                    "cellType": cell.get("t", "n"), "value": value,
+                    "valueStatus": "empty" if value is None else "present", "styleIndex": cell.get("s"),
+                }
                 attributes.update(merge_anchors.get(address, {}))
                 if formula is not None:
                     cache = cell.find(S + "v")

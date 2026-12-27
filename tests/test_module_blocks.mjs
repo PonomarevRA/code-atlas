@@ -119,6 +119,38 @@ await folderDetail;
 assert.equal(requests[11].signal.aborted,true);
 console.log('Module blocks pinned pagination, late responses, focus and cancellation PASS');
 
+// A header-only direction stays separate from imports, including on drill-down and return.
+{
+  const start = requests.length;
+  const headers = {...coverage, includes:8, crossBlockIncludes:8, includeCoverage:{raw:8}};
+  const site = {file:'src/main.cpp', line:2, targetFile:'include/api.h',
+    provider:'native-cpp', confidence:'EXTRACTED', relation:'includes'};
+  const src = {...block, id:'src', label:'src', outgoing:[], outgoingCount:0, incomingIncludes:[],
+    incomingIncludesCount:0, outgoingIncludesCount:1, outgoingIncludes:[{id:'include', count:8, evidence:[site]}]};
+  const first = mountModuleBlocks({projectId:'demo', snapshotId:'pinned', signal:new AbortController().signal,
+    isCurrent:() => true, fetcher, content, status, title});
+  respond(start, [src], {depth:2, coverage:headers});
+  await first;
+  const shallow = content.action(/Верхний уровень папок/).listeners.click();
+  const scope = {depth:1, grouping:'folder', coverage:headers};
+  respond(start+1, [src], scope);
+  await shallow;
+  const detail = content.action(/\bsrc\b/).listeners.click();
+  assert.equal(requests[start+2].body.depth, 1);
+  respond(start+2, [src], scope);
+  await detail;
+  assert.ok(content.action(/^include · 8$/));
+  const page = content.action(/Все #include блока/).listeners.click();
+  assert.equal(requests[start+3].body.collection, 'includes');
+  assert.equal(requests[start+3].body.depth, 1);
+  respond(start+3, [site], {...scope, blockId:'src', collection:'includes'});
+  await page;
+  assert.match(content.textContent, /src\/main.cpp:2 → include\/api.h · #include · native-cpp · EXTRACTED/);
+  content.action(/К блоку/).listeners.click();
+  assert.ok(content.action(/Все импорты блока/));
+}
+console.log('Header navigation, depth and independent import evidence PASS');
+
 // Exercise the real lazy host too. Dismissal during import must not start an HTTP request.
 const {SystemArchitectureView} = await import('../web/system-architecture.js');
 const elements = new Map();

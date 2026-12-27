@@ -120,6 +120,22 @@ def test_direct_projection_matches_export_with_line_shifts(tmp_path, tools, prof
     assert ids[0] == ids[1]
 
 
+def test_test_case_markers_survive_both_projections(tmp_path, tools):
+    """A unittest method in a pytest file keeps its framework even when names overlap."""
+    binary, library = tools
+    snapshot = tmp_path / "tests"
+    source = (b"import unittest\nclass TestSuite(unittest.TestCase):\n"
+              b"    def test_method(self): pass\ndef test_free(): pass\n")
+    path = b"test_mix.py"
+    frame = f"CTSTREAM1\nPUT {len(path)} {len(source)}\n".encode() + path + source + b"END\n"
+    subprocess.run([binary, "stream", snapshot, "--semantic"], input=frame, check=True, stdout=subprocess.DEVNULL)
+    exported = json.loads(subprocess.check_output([binary, "export", snapshot]))
+    graph = native.read_graph(library, snapshot)
+    assert graph == project_graph(exported)
+    assert sorted(edge["name"] for edge in graph["edges"] if edge["relation"] == "test_case") == [
+        "pytest", "unittest.TestCase"]
+
+
 def test_truncated_snapshot_rejected(tmp_path, tools):
     """An incomplete graph cannot masquerade as a complete, empty snapshot."""
     binary, library = tools

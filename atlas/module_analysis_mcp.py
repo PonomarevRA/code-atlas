@@ -53,14 +53,15 @@ def register_module_analysis_tools(server, request, selected_project) -> None:
         depth: Annotated[int, Field(strict=True, ge=1, le=32)] = 2,
         grouping: Literal['functional', 'folder'] = 'functional',
         blockId: Annotated[str, Field(min_length=1, max_length=4096)] | None = None,
-        collection: Literal['blocks', 'imports', 'interfaces'] = 'blocks',
+        collection: Literal['blocks', 'imports', 'includes', 'interfaces'] = 'blocks',
         offset: Annotated[int, Field(strict=True, ge=0, le=1000000)] = 0,
         limit: Annotated[int, Field(strict=True, ge=1, le=20)] = 20,
     ) -> dict:
         """List folder blocks or pass blockId for interfaces, imports and advisory file groups.
 
-        Keep depth and snapshot pinned. Page collection=imports for file-level evidence,
-        or interfaces with a blockId. Missing static evidence does not prove independence.
+        Keep depth and snapshot pinned. Page imports or includes separately for file-level
+        evidence, or interfaces with a blockId. Local includes list cross-block sites first.
+        Missing static evidence does not prove independence.
         """
         path = "/api/projects/" + quote(selected_project(projectId), safe="") + "/module-blocks"
         return await request("POST", path, {"snapshotId": snapshotId, "depth": depth,

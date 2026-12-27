@@ -1,6 +1,12 @@
 import { el } from './dom.js';
+import { excelDetails } from './excel-details.js';
+import { dependencyFocus, tracePanel, traceParameters } from './key-map-trace.js';
+import { createKeyMapHistory } from './key-map-history.js';
+import { extendTrail } from './key-map-journey.js';
+import { journeyLabels } from './key-map-journey-labels.js';
+import { renderKeyNeighbors } from './key-map-neighbors.js';
 import { paintKeyMap, svgElement } from './key-map-scene.js';
-import { closestPatternFile, paintPatternOverview } from './key-map-pattern-scene.js';
+import { closestPatternFile, fileEdgeKey, paintPatternOverview } from './key-map-pattern-scene.js';
 import { preparePatternOverview } from './key-map-pattern-progress.js';
 import { createKeyMapWheelZoom, FULL_MAP_MAX_SCALE, keyMapZoomBand, keyMapZoomCamera,
   keyMapZoomStep, nextKeyMapZoomScale } from './key-map-zoom.js';
@@ -40,10 +46,15 @@ function contains(outer, inner) {
     && outer.x + outer.width >= inner.x + inner.width && outer.y + outer.height >= inner.y + inner.height;
 }
 
-/** Control one snapshot, aborting stale reads and keeping at most one window of graph facts. */
-export function createFullKeyMap({ view, request, level, status, caption, inspector, openSource, revealDetails }) {
+/**
+ * Control one snapshot, abort stale reads and keep at most one window of graph facts.
+ * @param {object} options Camera, inspector, API and optional notification after creating a view.
+ * @returns {object} Full map lifecycle and viewport handlers for the shared workspace.
+ */
+export function createFullKeyMap({ view, request, level, status, caption, inspector, openSource, revealDetails, onViewSaved }) {
   let context, layout, layer, page, preparation, viewportRequest, detailRequest, timer, frame, selected;
-  let root, traceStatus;
+  let root, trace, current;
+  const history = createKeyMapHistory(captureSelection, restoreSelection);
   let pattern, patternPending, patternVisible, patternCamera, patternBands, patternFocus;
   let indexedBands;
   let overviewScale = .000001;
@@ -55,8 +66,11 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     return `/projects/${encodeURIComponent(context.repository)}/map-key-${name}?${params}`;
   }
 
-  /** Release the previous spatial scene before another graph view takes the shared camera. */
+  /**
+   * Cancel active reads and release the spatial scene before another view takes the shared camera.
+   */
   function stop() {
+    trace?.dispose();
     preparation?.abort();
     viewportRequest?.controller.abort();
     detailRequest?.abort();
@@ -69,7 +83,9 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     if (view.onZoomRequest === zoom) view.onZoomRequest = null;
     wheelZoom.reset();
     context = layout = layer = page = preparation = viewportRequest = detailRequest = frame = selected = null;
-    root = traceStatus = null;
+    if (trace && inspector.contains(trace.element)) inspector.replaceChildren();
+    history.reset();
+    current = root = trace = null;
     pattern = patternCamera = patternFocus = null;
     patternPending = patternVisible = false;
   }
@@ -176,6 +192,10 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
 
   /** Move from a simulated particle to the corresponding file in the full snapshot. */
   function openPatternFile(block) {
+    if (patternVisible) {
+      history.visit();
+      inspector.querySelector('.key-map-history')?.replaceWith(history.controls());
+    }
     wheelZoom.reset();
     level.value = 'auto';
     if (patternVisible) enterIndexedMap();
@@ -270,8 +290,17 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     view.transform();
   }
 
-  /** Navigate directly to an offscreen neighbor at code-card scale. */
-  function focusNode(node) {
+  /**
+   * Navigate to a card unless this click only specifies a path endpoint.
+   * @param {object} node Symbol in the current snapshot, with indexed world coordinates.
+   * @param {boolean} direct Only direct neighbor visits extend the manual chain.
+   */
+  function focusNode(node, direct = true) {
+    if (trace?.picking) {
+      selectNode(node);
+      return;
+    }
+    history.visit();
     wheelZoom.reset();
     if (patternVisible) enterIndexedMap();
     const {cardThreshold} = keyMapDetail(view.camera.scale, overviewScale);
@@ -279,31 +308,43 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     level.value = 'auto';
     view.camera = {scale, x: view.svg.clientWidth / 2 - node.x * scale, y: view.svg.clientHeight / 2 - node.y * scale};
     view.transform();
-    void selectNode(node, false);
+    void inspectNode(node, null, '', extendTrail(node, direct ? current?.trail : []));
   }
 
-  /** Keep outgoing reachability anchored while the camera or inspector moves. */
-  function setRoot(node) {
+  /** Keep reachability anchored while the camera or inspector moves. */
+  function setRoot(focus) {
+    clearTimeout(timer);
+    viewportRequest?.controller.abort();
+    viewportRequest = null;
     patternFocus?.controller.abort();
     patternFocus = null;
-    root = node;
+    root = focus;
     viewportChanged();
   }
 
   /** Select a file's key symbol while leaving all simulated coordinates and the camera in place. */
   function selectPatternFile(block) {
     const node = {ord: block.rootOrdinal, label: block.label, file: block.file, kind: 'Файл'};
-    void selectNode(node, true, block);
+    selectNode(node, block);
   }
 
-  /** Request a compact membership projection for this focus, once per selection. */
-  async function readPatternFocus(ordinal) {
+  /**
+   * Request the matching file IDs and, for a path, its exact file edges without replacing the pattern.
+   * @param {object} focus Immutable traversal for the current snapshot.
+   */
+  async function readPatternFocus(focus) {
     const controller = new AbortController();
-    const pending = patternFocus = {controller, ordinal};
+    const pending = patternFocus = {controller, focus};
     try {
-      const data = await request(endpoint('pattern', {dependencyRoot: ordinal}), undefined, {signal: controller.signal});
+      const data = await request(endpoint('pattern', traceParameters(focus)), undefined, {signal: controller.signal});
       if (patternFocus !== pending || data.snapshotId !== context?.snapshotId) return;
       pending.files = new Set(data.focusedFiles);
+      if (data.focusedFileEdges) {
+        pending.edges = new Set();
+        for (const [from, to] of data.focusedFileEdges) {
+          pending.edges.add(fileEdgeKey(from, to));
+        }
+      }
       pending.rootFile = data.rootFile;
       pending.dependencyCount = data.dependencyCount;
     } catch (error) {
@@ -311,14 +352,6 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       pending.error = error.message;
     }
     viewportChanged();
-  }
-
-  /** Show identical trace status across the simulated overview and the full indexed view. */
-  function reportTrace(count, error) {
-    if (!traceStatus || !root) return;
-    if (error) traceStatus.textContent = error;
-    else if (count === undefined) traceStatus.textContent = `Считаем зависимости · ${root.label}`;
-    else traceStatus.textContent = `Исходящие зависимости · ${root.label} · ${count.toLocaleString('ru-RU')}`;
   }
 
   /** Use the raw symbol's ID when opening the snapshot source reader. */
@@ -329,16 +362,91 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     return source;
   }
 
-  /** Show source and direct links, optionally starting an outgoing dependency trace. */
-  async function selectNode(node, startTrace = true, block = null) {
+  /** Record view state without retaining the inspector or a spatial page. */
+  function captureSelection() {
+    if (!current) return null;
+    return {...current, root, level: level.value, patternVisible, camera: {...view.camera},
+      // While neighbors load the input is absent. A cleared input is a real edit.
+      query: inspector.querySelector('#key-neighbor-search')?.value ?? current.query};
+  }
+
+  /**
+   * Restore the selection and direct walk without running the pattern worker again.
+   * @param {object} entry Local history entry for the current snapshot and camera.
+   */
+  function restoreSelection(entry) {
+    wheelZoom.reset();
+    if (entry.patternVisible !== patternVisible) {
+      if (entry.patternVisible) showPattern();
+      else enterIndexedMap();
+    }
+    level.value = entry.level;
+    view.camera = entry.camera;
+    view.transform();
+    if (entry.root !== root) setRoot(entry.root);
+    void inspectNode(entry.node, entry.block, entry.query, entry.trail);
+  }
+
+  /**
+   * A map click normally starts a new traversal. While picking it completes a pinned pair.
+   * @param {object} node Symbol or representative from the active snapshot.
+   * @param {object|null} block Pattern file for an overview selection, otherwise null.
+   */
+  function selectNode(node, block = null) {
+    const picking = trace?.picking;
+    if (current && (picking || node.ord !== current.node.ord || block !== current.block)) history.visit();
+    const next = picking ? {...root, target: {ord: node.ord, label: node.label}}
+      : dependencyFocus(node, 'outgoing', root?.depth);
+    setRoot(next);
+    void inspectNode(node, block);
+  }
+
+  /**
+   * Read a shortest path separately from the cropped viewport, including offscreen steps.
+   * @param {object} focus Pinned endpoints and traversal settings.
+   * @param {AbortSignal} signal Cancelled whenever the selection changes.
+   * @returns {Promise<object>} Ordered path or a bounded search outcome.
+   * @throws {Error} When the server cannot read this snapshot or sends another revision.
+   */
+  async function readPath(focus, signal) {
+    const data = await request(endpoint('path', traceParameters(focus)), undefined, {signal});
+    if (data.snapshotId !== context?.snapshotId) throw new Error(journeyLabels().stale);
+    return data;
+  }
+
+  /**
+   * Save a full selection on the server even when the current viewport contains few of its members.
+   * @param {object} selection Title and either trace parameters or ordered manual ordinals.
+   * @returns {Promise<string>} Local view ID for the immutable viewer.
+   * @throws {Error} When the server rejects the selection or snapshot.
+   */
+  async function saveView(selection) {
+    const url = '/projects/' + encodeURIComponent(context.repository) + '/map-key-view';
+    const {view} = await request(url, {snapshotId: context.snapshotId, ...selection});
+    onViewSaved?.();
+    return view.id;
+  }
+
+  /**
+   * Read the selected node's direct neighbors, ignoring responses for a past visit.
+   * @param {object} node Symbol in the active snapshot.
+   * @param {object|null} block File context for a pattern click.
+   * @param {string} query Filter restored from the local navigation history.
+   * @param {Array} trail Compact sequence of direct visits ending at this selection.
+   */
+  async function inspectNode(node, block = null, query = '', trail = extendTrail(node)) {
+    current = {node, block, query, trail};
     selected = node.id;
-    if (startTrace) setRoot(node);
+    trace?.dispose();
     detailRequest?.abort();
     const controller = detailRequest = new AbortController();
-    const content = [el('h2', node.label), el('p', node.kind, 'muted')];
+    const title = el('h2', node.label);
+    title.tabIndex = -1;
+    const navigation = history.controls();
+    const content = [navigation, title, el('p', node.kind, 'muted')];
     if (node.file) {
       content.push(el('p', node.file + (node.line ? `:${node.line}` : ''), 'muted'));
-      if (!block) content.push(sourceButton(node));
+      if (!block && !node.id.startsWith('xlsx:')) content.push(sourceButton(node));
     }
     if (block) {
       const zoom = el('button', 'Приблизить к файлу');
@@ -346,60 +454,49 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       zoom.addEventListener('click', () => openPatternFile(block));
       content.push(zoom);
     }
-    traceStatus = null;
-    if (root) {
-      const clear = el('button', 'Снять подсветку зависимостей');
-      clear.type = 'button';
-      traceStatus = el('p', '', 'muted');
-      traceStatus.setAttribute('role', 'status');
-      clear.addEventListener('click', () => {
-        setRoot(null);
-        traceStatus?.remove();
-        traceStatus = null;
-        clear.remove();
-      });
-      content.push(clear, traceStatus);
-    }
+    trace = tracePanel({node, initial: root, trail, change: setRoot, readPath, saveView,
+      visitStep: step => focusNode(step, false)});
+    content.push(trace.element);
     const links = el('div', 'Загружаем связи…');
     inspector.replaceChildren(...content, links);
     revealDetails();
+    title.focus({preventScroll: true});
+    (navigation.childElementCount ? navigation : title).scrollIntoView({block: 'nearest'});
     viewportChanged();
     try {
       const result = await request(endpoint('neighbors', {ordinal: node.ord}), undefined, {signal: controller.signal});
       if (controller !== detailRequest || result.snapshotId !== context?.snapshotId) return;
-      if (block && result.node?.file) links.before(sourceButton(result.node));
-      const list = el('ul');
-      for (const peer of result.neighbors) {
-        const item = el('li');
-        const button = el('button', `${peer.direction === 'incoming' ? '←' : '→'} ${peer.node.label} · ${peer.relation}`);
-        button.type = 'button';
-        button.addEventListener('click', () => focusNode(peer.node));
-        item.append(button);
-        list.append(item);
+      if (block && result.node?.file) {
+        const symbol = el('p', 'Ключевой узел · ' + result.node.label, 'key-map-representative');
+        trace.element.before(symbol);
+        if (!result.node.excel) trace.element.before(sourceButton(result.node));
       }
-      links.replaceChildren(list.children.length ? list : el('p', 'У узла нет прямых связей.', 'muted'));
-      if (result.truncated) links.append(el('p', 'Показана первая часть связей.', 'muted'));
+      if (result.node?.excel) trace.element.before(excelDetails(result.node));
+      renderKeyNeighbors(links, result, focusNode, query);
     } catch (error) {
       if (controller === detailRequest && !controller.signal.aborted) links.textContent = error.message;
     }
   }
 
   /** Fetch a padded window once, and continue cropping its DOM to the exact screen. */
-  async function readWindow(bounds, detail, ordinal) {
+  async function readWindow(bounds, detail, focus) {
     const controller = new AbortController();
-    const pending = viewportRequest = {controller, detail, bounds, ordinal};
+    const pending = viewportRequest = {controller, detail, bounds, focus};
     try {
       const parameters = {level: detail.level, cards: detail.cards, x: bounds.x, y: bounds.y,
         right: bounds.x + bounds.width, bottom: bounds.y + bounds.height};
-      if (ordinal !== undefined) parameters.dependencyRoot = ordinal;
+      Object.assign(parameters, traceParameters(focus));
       const data = await request(endpoint('window', parameters), undefined, {signal: controller.signal});
-      if (pending !== viewportRequest || data.snapshotId !== context?.snapshotId || ordinal !== root?.ord) return;
+      if (pending !== viewportRequest || data.snapshotId !== context?.snapshotId || focus !== root) return;
       const current = keyMapDetail(view.camera.scale, overviewScale, level.value);
       if (current.level !== detail.level || current.cards !== detail.cards) return;
-      page = {bounds, detail, data, ordinal};
+      page = {bounds, detail, data, focus};
       viewportChanged();
     } catch (error) {
-      if (pending === viewportRequest && !controller.signal.aborted) status.textContent = error.message;
+      if (pending === viewportRequest && !controller.signal.aborted) {
+        status.textContent = error.message;
+        trace?.report(undefined, error.message);
+      }
     } finally {
       if (pending === viewportRequest) viewportRequest = null;
     }
@@ -422,8 +519,8 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       if (!area || !layer) return;
       if (patternVisible) {
         const index = zoomBand();
-        if (root && patternFocus?.ordinal !== root.ord) void readPatternFocus(root.ord);
-        reportTrace(patternFocus?.dependencyCount, patternFocus?.error);
+        if (root && patternFocus?.focus !== root) void readPatternFocus(root);
+        trace?.report(patternFocus?.dependencyCount, patternFocus?.error);
         const focus = patternFocus?.files ? patternFocus : null;
         const fileLabels = index === 1;
         const count = paintPatternOverview(layer, pattern.data, pattern.frame, area, camera.scale,
@@ -439,12 +536,12 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       const stage = detail.cards ? 'Карточки кода' : LEVEL_LABELS[detail.index];
       setZoomStatus(stage, indexedBands[detail.cards ? 4 : detail.index],
         sameLevel && page.data.truncated ? ' · Приблизьте для деталей' : '');
-      const ordinal = root?.ord;
-      const matchingTrace = sameLevel && page.ordinal === ordinal;
-      reportTrace(matchingTrace ? page.data.dependencyCount : undefined);
+      const focus = root;
+      const matchingTrace = sameLevel && page.focus === focus;
+      trace?.report(matchingTrace ? page.data.dependencyCount : undefined);
       if (page) {
         const count = paintKeyMap(layer, page.data, area, camera.scale, page.detail.cards, selected, openBlock, selectNode,
-          page.ordinal === ordinal && ordinal !== undefined && page.data.dependencyCount !== undefined);
+          page.focus === focus && focus != null && page.data.dependencyCount !== undefined);
         let hint = '';
         if (!sameLevel) hint = ' · Загружаем слой';
         else if (page.data.truncated) hint = ' · Часть элементов свёрнута';
@@ -461,13 +558,13 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
         return;
       }
       if (viewportRequest?.detail.level === detail.level && viewportRequest.detail.cards === detail.cards
-          && viewportRequest.ordinal === ordinal
+          && viewportRequest.focus === focus
           && contains(viewportRequest.bounds, area)) return;
       viewportRequest?.controller.abort();
       viewportRequest = null;
       timer = setTimeout(() => {
         const padded = cameraWindow(view.camera, svg.clientWidth, svg.clientHeight, 100);
-        if (context && padded) void readWindow(padded, detail, ordinal);
+        if (context && padded && focus === root) void readWindow(padded, detail, focus);
       }, 85);
     });
   }

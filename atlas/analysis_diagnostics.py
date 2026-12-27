@@ -30,6 +30,8 @@ def diagnostic_summary(graph: dict) -> dict:
         coverage['scope'] = 'detected-files; extraction only, not resolved runtime behavior'
         coverage['message'] = (f'Ошибок извлечения файлов: {failed}; файлов для отдельного анализа данных: {deferred}. '
                                'Отложенные данные не означают потерю программных функций; связи могут быть неполными.')
+    if 'nativeDetails' in diagnostics:
+        coverage['nativeDetails'] = diagnostics['nativeDetails']
     recovered = diagnostics.get('filesWithRecoveredMembers')
     if recovered:
         coverage['filesWithRecoveredMembers'] = recovered
@@ -78,7 +80,7 @@ def attach_diagnostics(graph: dict, diagnostics: dict) -> None:
             raise ValueError('Analysis diagnostic identifier collision')
         ids.add(identifier)
         graph['nodes'].append({'id': identifier, 'kind': 'analysis-error',
-            'label': issue['path'], 'file': issue['path'], 'line': None,
+            'label': issue['path'], 'file': issue['path'], 'line': issue.get('line'),
             'description': issue['message'], 'analysisIssue': deepcopy(issue),
             'sourceKind': 'analysis-diagnostic', 'runtimeStatus': 'not-applicable'})
     graph['metadata']['diagnosticNodeCount'] = len(diagnostics.get('issues', []))

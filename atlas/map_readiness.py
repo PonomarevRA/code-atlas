@@ -2,6 +2,38 @@
 
 from copy import deepcopy
 
+IDLE_LIMIT_MS = 60_000
+
+
+def wait_advice(progress, status=None):
+    """Separate the next bounded check from the estimated time until graph publication.
+
+    A long stage can be healthy even when no counter has moved. Report the gap
+    and prompt a diagnostic check, without inferring failure or a permission error.
+    """
+    stage = progress.get('stage') or ('queued' if status == 'queued' else 'unknown')
+    idle = progress.get('idleMs')
+    elapsed = progress.get('elapsedMs')
+    quiet = idle is not None and idle >= IDLE_LIMIT_MS
+    if stage == 'queued':
+        activity = 'queued'
+    elif idle is None:
+        activity = 'unknown'
+    else:
+        activity = 'quiet' if quiet else 'recent'
+    wait = 1000
+    # File and HTTP error projections intentionally omit the inventory outline.
+    measured = progress.get('readiness', {}).get('map', {}).get('percent')
+    if progress.get('outline') or measured or (elapsed or 0) >= 15_000:
+        wait = 10_000
+    elif (elapsed or 0) >= 3000:
+        wait = 3000
+    if stage == 'publication' and not quiet:
+        wait = min(wait, 3000)
+    return {'action': 'check-progress' if quiet else 'wait', 'activity': activity,
+            'stage': stage, 'elapsedMs': elapsed, 'stageElapsedMs': progress.get('stageElapsedMs'),
+            'idleMs': idle, 'eta': None if quiet else progress.get('eta'), 'waitMs': wait}
+
 
 def ratio(done, total):
     """Report only measured fractions with a meaningful denominator, rounded down."""
@@ -38,11 +70,15 @@ def build_readiness(project, job=None):
         state = status if status in ('running', 'queued', 'failed') else 'unavailable'
         value = {'status': state, 'percent': 0 if state == 'queued' else None}
         current = {'map': value, 'indexes': {'graph': dict(value)}, 'analysis': dict(value)}
+    eta = None
+    if status in ('running', 'queued'):
+        current['wait'] = wait_advice(progress, status)
+        eta = current['wait']['eta']
     return {'projectId': project.get('id'), 'jobId': job.get('id'),
             'snapshotId': snapshot if status == 'completed' else None,
             'previousSnapshotId': snapshot if status != 'completed' else None,
             'stage': progress.get('stage') if status in ('running', 'queued') else current['map']['status'],
-            'elapsedMs': progress.get('elapsedMs'), 'eta': progress.get('eta'), **current}
+            'elapsedMs': progress.get('elapsedMs'), 'eta': eta, **current}
 
 
 def documentation_progress(status, job, index):

@@ -1,4 +1,5 @@
 const RELATIONS = {
+  formula_reference: ['Ссылка из формулы', 'dependencies'],
   reads: ['Читает поле', 'dependencies'], writes: ['Записывает поле', 'dependencies'], initializes_from: ['Инициализируется из', 'dependencies'],
   calls: ['Вызов', 'calls'], dispatches_to: ['Возможная реализация', 'calls'],
   method: ['Владелец метода', 'ownership'], defines: ['Объявление', 'ownership'],

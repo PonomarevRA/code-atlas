@@ -1,8 +1,10 @@
 /** Exercise actual app loading functions with deferred transport and isolated committed state. */
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {isSnapshotView, isSystemMode} from '../web/view-modes.js';
 import {beginLoading, loadingSnapshot} from '../web/loading-state.js';
-import {mapOverviewGraph, mapPartPath} from '../web/progressive-map.js';
+import {mapOverviewGraph, mapPartPath, needsFullMap} from '../web/progressive-map.js';
+import {GraphModel} from '../web/graph-model.js';
 import {openCompletedMap} from '../web/map-rebuild-navigation.js';
 import {beginPathNavigation} from '../web/path-navigation.js';
 
@@ -16,6 +18,7 @@ assert.equal(await getBudget(mapPartPath(scope, 'map-overview')), 120000);
 assert.equal(await getBudget(mapPartPath(scope, 'map-group')), 30000);
 assert.equal(await getBudget('/projects/p/graph?algorithm=graphistry'), 120000);
 const mapCode = source.slice(source.indexOf('function commitProjectContext('), source.indexOf('/** Строит checklist'));
+const filterCode = source.slice(source.indexOf('function populateFilter('), source.indexOf('function applyFilters('));
 const drawCode = source.slice(source.indexOf('function draw('),source.indexOf('/** Переходит по архитектуре'));
 assert.match(drawCode, /const progressive = system \? null : state\.progressiveMap;/,
   'draw preserves the loaded map object rather than converting it to a truthy flag');
@@ -43,30 +46,35 @@ function graph(id, algorithm = 'old') {
 function harness({empty = false, ingress = null} = {}) {
   const projects = ['a', 'b', 'c'].map(id => ({id, name: id.toUpperCase(), path: '/' + id, snapshotId: id + '-snapshot'}));
   const original = graph('a');
+  const model = new GraphModel(original);
   const state = {projects, project: empty ? null : projects[0], graph: empty ? {nodes: [], edges: []} : original,
     nodes: new Map(empty ? [] : [[original.nodes[0].id, original.nodes[0]]]), selected: empty ? null : 'a-node',
     algorithm: 'old', loadedAlgorithm: 'old', algorithms: [{id: 'old'}, {id: 'one'}, {id: 'two'}],
-    revision: 7, answerRevision: 3, loading: false, pendingMapLoad: null,
+    revision: 7, answerRevision: 3, loading: false, pendingMapLoad: null, codeProjectIds: null,
     ingress: {revision: 0, data: {old: true}}, comparison: null};
   const elements = new Map();
   const $ = id => {
     if (!elements.has(id)) elements.set(id, {value: id === 'view-mode' ? 'architecture' : id === 'algorithm' ? 'old' : '',
-      options: [], replaceChildren(...children) {this.options = children;}});
+      options: [], append(option) {this.options.push(option);},
+      replaceChildren(...children) {
+        this.options = children;
+        if (id === 'kind' || id === 'relation') this.value = children[0].value;
+      }});
     return elements.get(id);
   };
   const requests = [], effects = [], messages = [];
   /** Every callback must observe either a complete old scope or a complete new scope. */
   function effect(name) {
-    if (state.project?.snapshotId) assert.equal(state.graph.metadata?.snapshotId, state.project.id + '-snapshot', name);
+    if (state.project?.snapshotId) assert.equal(state.graph.metadata?.snapshotId, state.project.snapshotId, name);
     else if(state.project) assert.equal(state.graph.metadata?.snapshotId,undefined,name);
     effects.push(name);
   }
-  const host = {state, $, mapLoadRevision: 0, AbortController, mapOverviewGraph, mapPartPath,
+  const host = {state, $, projectPicker: {sync() {}}, mapLoadRevision: 0, AbortController, mapOverviewGraph, mapPartPath, needsFullMap,
     progressiveMap:{hide:()=>{},cancel:()=>{}}, pathViewer:{close:()=>effect('path.close'),open(){this.opened=true;}},
     pathWalkthrough:{clear(){}},
     beginPathNavigation, searchNavigation:{cancel(){}}, methodWorkbench:{leave(){}},
     showTestClassOverview:()=>false, selectNode:id=>{state.selected=id;}, updateDisplayProvider(){}, showStudy(){}, discoveryShell:{setOpen(){}},
-    model: {setGraph: () => effect('model')},
+    model: {setGraph(graph) {model.setGraph(graph); effect('model');}, filter: options => model.filter(options)},
     healthRefresh: {watch: () => effect('health')}, navigationHistory: {checkpoint: () => effect('checkpoint'), commit: () => effect('history')},
     wikiViewer: {close: () => effect('wiki.close')}, mapBlocks: {reset: () => effect('blocks.reset')},
     systemView: {reset: () => effect('system.reset'),suspend(){}}, ingressController: {catalog: {reset: () => effect('ingress.reset')}},
@@ -79,18 +87,18 @@ function harness({empty = false, ingress = null} = {}) {
       assert.equal(options?.automatic, true, 'mount must respect the automatic scan budget');
       effect('ingress.load');
       return ingress?.promise;
-    }, populateFilter: () => {}, renderCodeProjects: () => effect('projects.render'),
+    }, renderCodeProjects: () => effect('projects.render'),
     status: (message, error) => messages.push({message, error}), draw: () => effect('draw'),
     controls: () => effects.push(state.loading ? 'controls.empty-busy' : 'controls.interactive'),
-    isSystemMode: mode => mode === 'system',
+    isSnapshotView, isSystemMode,
     api: (path, body, options) => {
       const request = {...deferred(), path, signal: options.signal}; requests.push(request); return request.promise;
     },
   };
   const names = Object.keys(host);
-  const factory = new Function(...names, 'let discoveryUserChoice = false;\n' + mapCode + '\n' + analyzeCode + '\nreturn {openProject,analyzePath};');
-  const {openProject,analyzePath} = factory(...names.map(name => host[name]));
-  return {state, original, requests, effects, messages, openProject, analyzePath, $};
+  const factory = new Function(...names, 'let discoveryUserChoice = false;\n' + mapCode + '\n' + filterCode + '\n' + analyzeCode + '\nreturn {openProject,analyzePath,filteredNodes};');
+  const methods = factory(...names.map(name => host[name]));
+  return {state, original, requests, effects, messages, ...methods, $};
 }
 
 /** Committed references and selection must survive every unsuccessful pending operation. */
@@ -189,13 +197,13 @@ for (const failure of ['network', 'shape']) {
   assert.equal(h.state.loading, false);
 }
 
-{
+for (const viewMode of ['system', 'centers']) {
   const h = harness();
-  const loading = h.openProject('b', false, {viewMode: 'system'});
+  const loading = h.openProject('b', false, {viewMode});
   assert.equal(h.requests[0].path,'/projects');
   h.requests[0].resolve({projects:h.state.projects.map(x=>({...x,snapshotAvailable:true}))});
   assert.equal(await loading, true);
-  assert.equal(h.requests.length, 1, 'system projection checks current metadata but does not eagerly fetch the full code graph');
+  assert.equal(h.requests.length, 1, viewMode + ' checks current metadata without fetching the full graph');
   assert.equal(h.state.project.id, 'b'); assert.equal(h.state.graph.metadata.snapshotId, 'b-snapshot');
 }
 
@@ -459,3 +467,75 @@ console.log('Actual path click cancels ordinary pending map load before late com
   assert.equal(h.$('view-mode').value,'architecture');
 }
 console.log('Path opened from system architecture switches the canvas to code ownership PASS');
+
+/** Switch revisions in the same project. Only the full graph knows node kinds and relations. */
+function graphistryRebuild() {
+  const h = harness();
+  h.state.algorithm = h.state.loadedAlgorithm = 'graphistry';
+  h.state.projects[0] = {...h.state.project, snapshotId: 'a-next'};
+  const metadata = {snapshotId: 'a-next', groupingAlgorithm: 'graphistry', nodeCount: 3, edgeCount: 1};
+  const overview = {metadata, snapshotId: 'a-next', codeProjects: [{id: 'p', nodeCount: 3}],
+    communities: [{id: 'group', nodeCount: 3}], communityEdges: [], groupProjects: {}};
+  const full = {...overview, nodes: [
+    {id: 'caller', kind: 'function', codeProjectId: 'p'},
+    {id: 'callee', kind: 'function', codeProjectId: 'p'},
+    {id: 'type', kind: 'class', codeProjectId: 'p'},
+  ], edges: [{source: 'caller', target: 'callee', relation: 'calls'}]};
+  const complete = () => openCompletedMap({state: h.state, job: {id: 'build'}, projectId: 'a',
+    refreshProjects: async () => {}, openProject: h.openProject, hasActivePath: () => false, status() {}});
+  return {...h, complete, full, overview};
+}
+
+for (const [field, value, expected] of [
+  ['codeProjectIds', [], []], ['search', 'NO_MATCH', []], ['kind', 'class', ['type']],
+  ['relation', 'calls', ['caller', 'callee']], ['codeProjectIds', ['p'], ['caller', 'callee', 'type']],
+]) {
+  const h = graphistryRebuild();
+  if (field === 'codeProjectIds') h.state.codeProjectIds = value;
+  else h.$(field).value = value;
+  const loading = h.complete();
+  await Promise.resolve();
+  assert.match(h.requests[0].path, /\/a\/graph\?algorithm=graphistry/, field);
+  h.requests[0].resolve(h.full);
+  await loading;
+  assert.equal(h.state.graph.metadata.snapshotId, 'a-next');
+  assert.equal(h.state.progressiveMap, null);
+  assert.deepEqual(field === 'codeProjectIds' ? h.state.codeProjectIds : h.$(field).value, value);
+  assert.deepEqual(h.filteredNodes().map(node => node.id), expected);
+  assert.equal(h.requests.length, 1);
+}
+
+{
+  const h = graphistryRebuild(), loading = h.complete();
+  await Promise.resolve();
+  assert.match(h.requests[0].path, /\/a\/map-overview\?snapshotId=a-next/);
+  h.requests[0].resolve(h.overview);
+  await loading;
+  assert.equal(h.requests.length, 1, 'an unfiltered rebuild stays compact');
+  assert.equal(h.state.progressiveMap.snapshotId, 'a-next');
+}
+
+{
+  const h = graphistryRebuild(), before = committed(h), loading = h.complete();
+  await Promise.resolve();
+  h.$('kind').value = 'class';
+  h.requests[0].resolve(h.overview);
+  await Promise.resolve();
+  unchanged(h, before);
+  assert.match(h.requests[1].path, /\/a\/graph\?algorithm=graphistry/);
+  h.requests[1].resolve(h.full);
+  await loading;
+  assert.deepEqual(h.filteredNodes().map(node => node.id), ['type']);
+}
+
+{
+  const h = graphistryRebuild(), before = committed(h);
+  h.state.codeProjectIds = [];
+  const loading = h.complete();
+  await Promise.resolve();
+  h.requests[0].resolve(graph('a', 'graphistry'));
+  await loading;
+  unchanged(h, before);
+  assert.deepEqual(h.state.codeProjectIds, []);
+}
+console.log('Graphistry rebuild keeps filters, rejects obsolete revisions and retains unfiltered overview PASS');

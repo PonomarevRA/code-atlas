@@ -19,7 +19,7 @@ SEARCH_STAGING = re.compile(r'\.atlas-search\.idx\.[a-f0-9]{32}\.tmp')
 KEY_MAP_STAGING = re.compile(rf'\.{re.escape(KEY_MAP_INDEX)}\.[a-f0-9]{{32}}\.tmp(?:-journal)?')
 CODE_FILES = {PREVIEW_INDEX, KEY_MAP_INDEX, 'atlas-search.idx', 'atlas-graph.json', 'mcp-graph.json',
               'semantic-overlay.json', 'semantic-status.json', 'code-health-overlay.json',
-              'code-health-refresh.json'}
+              'code-health-refresh.json', 'atlas-context-v1.bin'}
 GROUPED = re.compile(r'atlas-grouped-(?:providers-v[0-9]+-[a-z0-9_.-]+|louvain-v[0-9]+)\.json')
 SEMANTIC = re.compile(r'mcp-semantic-[a-f0-9]{16,64}\.json')
 VENDOR_FILES = {'graph.json', 'manifest.json', 'atlas-chunks.json', '.graphify_root', '.cloud-cta-shown', '.graphify_analysis.json'}

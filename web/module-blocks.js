@@ -14,6 +14,13 @@ function action(label, run, className) {
 function renderCoverage(coverage) {
   const summary = coverage.partial ? 'Покрытие частичное.' : 'Статический анализ.';
   const facts = [summary, `Файлов: ${coverage.files}. Импортов: ${coverage.imports}.`];
+  const headers = coverage.includeCoverage;
+  if (headers?.raw) {
+    facts.push(`Локальных #include: ${coverage.includes}, между блоками: ${coverage.crossBlockIncludes}.`);
+    if (headers.external) facts.push(`Внешних заголовков: ${headers.external}.`);
+    if (headers.unresolved) facts.push(`Не найдены в снимке: ${headers.unresolved}.`);
+    if (headers.ambiguous || headers.uncertain) facts.push(`Неоднозначных или неподтверждённых #include: ${headers.ambiguous + headers.uncertain}.`);
+  }
   if (coverage.unresolved) facts.push(`Не удалось разрешить: ${coverage.unresolved}.`);
   if (coverage.external) facts.push(`Внешних: ${coverage.external}.`);
   if (coverage.uncertain) facts.push(`Неоднозначных: ${coverage.uncertain}.`);
@@ -23,16 +30,25 @@ function renderCoverage(coverage) {
 /** Render only the current page and retain the server's continuation offset. */
 function renderList(page, load) {
   const folders = page.grouping === 'folder';
-  const caption = folders ? 'Папки до второго уровня.' : 'Знак :: отмечает предполагаемую область по именам файлов и импортам.';
+  let caption = 'Знак :: отмечает предполагаемую область по именам файлов и импортам.';
+  if (folders) caption = page.depth === 1 ? 'Папки верхнего уровня.' : 'Папки до второго уровня.';
   const toggle = action(folders ? 'Выделить функциональные блоки' : 'Только папки',
-    () => load({grouping:folders ? 'functional' : 'folder'}));
-  const nodes = [el('p', caption), toggle, renderCoverage(page.coverage)];
+    () => load({grouping:folders ? 'functional' : 'folder', depth:2}));
+  const nodes = [el('p', caption), toggle];
+  if (page.coverage.includeCoverage?.raw) {
+    const depth = page.depth === 1 ? 2 : 1;
+    nodes.push(action(depth === 1 ? 'Верхний уровень папок' : 'Два уровня папок', () => load({grouping:'folder', depth})));
+  }
+  nodes.push(renderCoverage(page.coverage));
   if (!page.items.length) nodes.push(el('p', 'В этом снимке блоки кода не найдены.'));
   for (const block of page.items) {
     const button = action(undefined, () => load({blockId:block.id}), 'module-block');
     button.append(el('strong', block.id === '.' ? 'Корень репозитория' : block.id),
       el('span', block.responsibility),
-      el('span', `Файлов: ${block.fileCount} · Входящих: ${block.incomingCount} · Исходящих: ${block.outgoingCount}`));
+      el('span', `Файлов: ${block.fileCount} · Импорты · Входящих блоков: ${block.incomingCount} · Исходящих: ${block.outgoingCount}`));
+    if (block.incomingIncludesCount || block.outgoingIncludesCount) {
+      button.append(el('span', `#include · Входящих блоков: ${block.incomingIncludesCount} · Исходящих: ${block.outgoingIncludesCount}`));
+    }
     nodes.push(button);
   }
   return nodes;
@@ -52,6 +68,9 @@ function renderPager(page, request, load) {
 /** Keep source line numbers and the target file in the original direction of the dependency. */
 function renderImport(site) {
   const source = site.file + (site.line ? ':' + site.line : '');
+  if (site.relation === 'includes') {
+    return el('p', `${source} → ${site.targetFile} · #include · ${site.provider} · ${site.confidence}`);
+  }
   return el('p', source + ' → ' + site.targetFile + (site.deferred ? ' · отложенный' : ''));
 }
 
@@ -66,7 +85,8 @@ function renderNeighbors(heading, neighbors, load) {
     item.append(action(`${label} · ${edge.count}`, () => load({blockId:edge.id})));
     if (edge.evidence?.length) {
       const examples = el('details');
-      examples.append(el('summary', `Импорты · ${edge.evidence.length} из ${edge.count}`));
+      const label = edge.evidence[0].relation === 'includes' ? '#include' : 'Импорты';
+      examples.append(el('summary', `${label} · ${edge.evidence.length} из ${edge.count}`));
       for (const site of edge.evidence) examples.append(renderImport(site));
       item.append(examples);
     }
@@ -110,9 +130,15 @@ function renderDetail(block, coverage, load, back) {
   const nodes = [action('← К списку блоков', back), el('h4', block.label), el('code', block.id),
     el('p', block.responsibility), files];
   if (coverage.imports) nodes.push(action('Все импорты блока', () => load({blockId:block.id, collection:'imports'})));
+  if (coverage.includes) nodes.push(action('Все #include блока', () => load({blockId:block.id, collection:'includes'})));
   if (coverage.partial || block.truncated) nodes.push(el('p', 'Данные показаны частично.', 'muted'));
   nodes.push(renderNeighbors('Кто импортирует этот блок', block.incoming, load),
-    renderNeighbors('Какие блоки он импортирует', block.outgoing, load), renderInterfaces(block.interfaces));
+    renderNeighbors('Какие блоки он импортирует', block.outgoing, load));
+  if (coverage.includes) {
+    nodes.push(renderNeighbors('Кто подключает его заголовки', block.incomingIncludes, load),
+      renderNeighbors('Чьи заголовки он подключает', block.outgoingIncludes, load));
+  }
+  nodes.push(renderInterfaces(block.interfaces));
   if (block.interfaceCount > block.interfaces.length) {
     nodes.push(action(`Все интерфейсы · ${block.interfaceCount}`, () => load({blockId:block.id, collection:'interfaces'})));
   }
@@ -132,6 +158,7 @@ export function mountModuleBlocks({projectId, snapshotId, signal, isCurrent, fet
     pending?.abort();
     const controller = pending = new AbortController();
     const {blockId, offset = 0, collection, grouping = lastList?.page.grouping || 'functional'} = request;
+    const depth = request.depth ?? lastList?.page.depth ?? 2;
     const visible = () => !controller.signal.aborted && isCurrent();
     if (status.contains(document.activeElement)) title.focus();
     status.textContent = blockId ? 'Загружаем связи блока…' : 'Загружаем блоки…';
@@ -139,10 +166,11 @@ export function mountModuleBlocks({projectId, snapshotId, signal, isCurrent, fet
     try {
       const page = await requestJson('/api/projects/' + encodeURIComponent(projectId) + '/module-blocks', {
         method:'POST', headers:{'Content-Type':'application/json'}, signal:controller.signal,
-        body:JSON.stringify({snapshotId, depth:2, offset, limit:20, blockId, collection, grouping}),
+        body:JSON.stringify({snapshotId, depth, offset, limit:20, blockId, collection, grouping}),
       }, {fetcher, activity:false});
       if (!visible()) return;
-      if (page.snapshotId !== snapshotId || page.grouping !== grouping || !Array.isArray(page.items) || !page.coverage ||
+      if (page.snapshotId !== snapshotId || page.grouping !== grouping || (page.depth != null && page.depth !== depth) ||
+          !Array.isArray(page.items) || !page.coverage ||
           (collection && (page.collection !== collection || page.blockId !== blockId)) ||
           (blockId && !collection && page.items[0]?.id !== blockId)) throw new Error('Unexpected block response');
       const focusInContent = content.contains(document.activeElement);
@@ -167,8 +195,9 @@ export function mountModuleBlocks({projectId, snapshotId, signal, isCurrent, fet
       nodes = [action('← К блоку', () => restore(lastDetail)), el('code', blockId)];
       if (collection === 'interfaces') nodes.push(renderInterfaces(page.items));
       else {
-        nodes.push(el('h4', 'Импорты блока, включая внутренние'));
-        if (!page.items.length) nodes.push(el('p', 'Импорты не найдены.'));
+        const headers = collection === 'includes';
+        nodes.push(el('h4', headers ? 'Локальные #include, сначала между блоками' : 'Импорты блока, включая внутренние'));
+        if (!page.items.length) nodes.push(el('p', headers ? 'Локальные #include не найдены.' : 'Импорты не найдены.'));
         for (const site of page.items) nodes.push(renderImport(site));
       }
     } else if (blockId) {

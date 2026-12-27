@@ -14,7 +14,7 @@ from .mcp_transport import CheckoutBuildPending, CheckoutSlotsFull
 from .checkout_compact import compact_checkout_search, first_page_limit
 from .checkout_fallback import permanent_fallback
 from .checkout_guidance import guide_comparison, guide_next_calls
-from .checkout_wait import StatusPoller, guide_search, guide_status
+from .checkout_wait import StatusPoller, guide_search, guide_status, pending_search
 from .checkout_node_pages import CURSOR_PATTERN
 
 
@@ -123,7 +123,9 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None, 
         Use a stable task-specific ownerKey. Different agents/tasks receive separate folders;
         permanent registrations/maps and checkout files stay unchanged. The map expires one
         hour after its last successful useful read. When mapState=building follow nextCalls
-        until ready. activeJob.progress contains an approximate eta and provisional folders;
+        until ready. wait.eta estimates remaining seconds. wait.waitMs bounds one check.
+        Use search_checkout_nodes with waitMs for dependencies once you have a query.
+        activeJob.progress contains provisional folders;
         polling, list and ensure reuse do not keep it alive. Use search_checkout_file for a
         known source path during the build. Never infer graph readiness from a handle.
         Set overlayBase only to build a clean, exact Git root for the worktree pilot.
@@ -220,7 +222,8 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None, 
                                waitMs: Annotated[int, Field(strict=True, ge=0, le=10000)] = 10000) -> dict:
         """Check status without keepalive. Wait up to 10 seconds by default only during a build. Pass waitMs=0 for an immediate check.
 
-        For mapState=building call again with the suggested waitMs without extra sleep.
+        For mapState=building follow wait.action. While active, use the suggested waitMs
+        without extra sleep. On check-progress inspect idleMs and the queue before retrying.
         Inspect activeJob.progress.readiness for map, index and analysis percentages.
         Inspect activeJob.progress.outline for provisional folders and eta for approximate seconds.
         earlySearch reports file and provisional search by language. For HTML use search_checkout_file.
@@ -244,11 +247,16 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None, 
                                     snapshotId: Identity | None = None,
                                     limit: Annotated[int, Field(strict=True, ge=1, le=120)] | None = None,
                                     compact: bool = False, explore: bool = False,
-                                    codeProjectId: str | None = None, file: str | None = None) -> dict:
+                                    codeProjectId: str | None = None, file: str | None = None,
+                                    waitMs: Annotated[int, Field(strict=True, ge=0, le=10000)] = 0) -> dict:
         """
         Find actual raw nodes in the temporary Atlas map; save snapshotId for later reads.
 
-        During builds, unpinned search may return state=building, retryAfterMs and nextCalls.
+        For dependencies omit snapshotId and pass waitMs=10000 to wait for publication,
+        pin the ready snapshot and search in this call. A timeout returns mapState=building
+        with wait and nextCalls, never a negative result. Stop on failure or retirement.
+        An explicit snapshotId is always read immediately, even with waitMs.
+        With waitMs=0 (default), unpinned search may return provisional declarations.
         Provisional language declarations have file coordinates only. Missing hits do not exclude
         other languages or pending files. Retry after publication for graph IDs and links.
         During rebuilds use previousSnapshotId to pin the previous published graph.
@@ -266,6 +274,14 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None, 
                                             explore=explore, codeProjectId=codeProjectId, file=file)
         if compact:
             body['compact'] = True
+        if waitMs and snapshotId is None:
+            status = await poller.poll(sessionId, waitMs, until_published=True)
+            if status.get('sessionId') != sessionId:
+                raise ValueError('Checkout status belongs to a different session.')
+            if status.get('mapState') != 'ready':
+                return pending_search(status, body)
+            # Pin before the POST so a concurrent rebuild cannot redirect this lookup.
+            body['snapshotId'] = status['project']['snapshotId']
         try:
             return await call('POST', sessionId, '/search', body,
                               projection=compact_checkout_search if compact and not explore else None)
@@ -324,7 +340,10 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None, 
                                          analysisId: Identity | None = None) -> dict:
         """Read C# conditions and unit/Gherkin inventory for this private session.
 
-        For Python test names or JS/TS test files use section='candidates' with query
+        summary.tests counts only C# and Gherkin declarations. summary.staticCandidates
+        counts distinct test_case targets by provider and framework, including pytest
+        and unittest.TestCase. Check mapStatus, truncation and summary.runtime separately.
+        For lexical Python test names or JS/TS test files use section='candidates' with query
         and no nodeId. These are lexical matches, never proof of coverage or execution.
         nodeId scopes conditions only. Tests are never executed.
         Continue with pagination.nextOffset and analysisId. Recheck unknown coverage.
@@ -359,15 +378,16 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None, 
         depth: Annotated[int, Field(strict=True, ge=1, le=32)] = 2,
         grouping: Literal['functional', 'folder'] = 'functional',
         blockId: Annotated[str, Field(min_length=1, max_length=4096)] | None = None,
-        collection: Literal['blocks', 'imports', 'interfaces'] = 'blocks',
+        collection: Literal['blocks', 'imports', 'includes', 'interfaces'] = 'blocks',
         offset: Annotated[int, Field(strict=True, ge=0, le=1000000)] = 0,
         limit: Annotated[int, Field(strict=True, ge=1, le=20)] = 20,
     ) -> dict:
         """Inspect the checkout's folder boundaries before moving code.
 
         List blocks, then select blockId at the same depth for incoming/outgoing
-        imports and advisory file/function groups. Page imports or interfaces
-        for evidence; partial coverage is not proof of independence.
+        imports, local headers and advisory file/function groups. Page imports,
+        includes or interfaces separately. Local includes list cross-block sites first.
+        Partial coverage is not proof of independence.
         """
         return await call('POST', sessionId, '/module-blocks', {'snapshotId': snapshotId,
             'depth': depth, 'blockId': blockId, 'grouping': grouping, 'collection': collection, 'offset': offset, 'limit': limit})

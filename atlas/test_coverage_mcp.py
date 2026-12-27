@@ -6,6 +6,7 @@ analysisId связывает страницы со всем результат�
 import hashlib
 import json
 from urllib.parse import urlencode, urlsplit
+from .test_coverage_evidence import FRAMEWORKS, PROVIDERS
 
 DATA_BUDGET_BYTES = 30_000
 ENVELOPE_BUDGET_BYTES = 64_000
@@ -258,6 +259,27 @@ def _matches(row: dict, query: dict, section: str, tests: dict) -> bool:
     return not needle or any(needle in str(value).casefold() for value in text)
 
 
+def _summary(raw: dict, compact: _Compact) -> dict:
+    """Сохраняет область старых счётчиков и отдельные доказательства без произвольных ключей графа."""
+    summary = compact.fields(raw, ("tests", "methods", "conditions", "namespaces", "reports"), "summary")
+    groups = (("testsByKind", ("unit", "gherkin")),
+              ("testsByDeclaredStatus", ("enabled", "disabled", "unknown")),
+              ("conditionsByStatus", ("covered", "partial", "uncovered", "unknown")),
+              ("inventoryScope", ("unit", "gherkin")),
+              ("runtime", ("reportStatus", "conditionCoverage", "testExecution")))
+    for key, names in groups:
+        if key in raw or key not in {"inventoryScope", "runtime"}:
+            summary[key] = compact.fields(raw.get(key, {}), names, "summary." + key, 64)
+    candidates = raw.get("staticCandidates")
+    if isinstance(candidates, dict):
+        prefix = "summary.staticCandidates"
+        counts = compact.fields(candidates, ("relation", "total", "mapStatus"), prefix, 64)
+        for key, names in (("byProvider", PROVIDERS), ("byFramework", FRAMEWORKS)):
+            counts[key] = compact.fields(candidates.get(key), names, prefix + "." + key, 64)
+        summary["staticCandidates"] = counts
+    return summary
+
+
 def _header(result: dict, query: dict, analysis_id: str, base_url: str) -> dict:
     """Сохраняет bounded summary/provenance; ссылка ведёт на существующую отдельную coverage page."""
     parsed = urlsplit(base_url)
@@ -267,9 +289,7 @@ def _header(result: dict, query: dict, analysis_id: str, base_url: str) -> dict:
     header = compact.fields(result, ("schemaVersion", "analyzerVersion", "snapshotId", "projectId", "sourceKind", "status"), text_limit=1024)
     header.update(schemaVersion=1, analysisId=analysis_id, section=query["section"])
     header["scope"] = compact.fields(result.get("scope", {}), ("nodeId", "mode"), "scope", 1024)
-    header["summary"] = compact.fields(result.get("summary", {}), ("tests", "methods", "conditions", "namespaces", "reports"), "summary")
-    for key, names in (("testsByKind", ("unit", "gherkin")), ("testsByDeclaredStatus", ("enabled", "disabled", "unknown")), ("conditionsByStatus", ("covered", "partial", "uncovered", "unknown"))):
-        header["summary"][key] = compact.fields(result.get("summary", {}).get(key, {}), names, "summary." + key)
+    header["summary"] = _summary(result.get("summary", {}), compact)
     header["truncation"] = {key: value for key, value in list(result.get("truncation", {}).items())[:24] if isinstance(key, str) and len(key) <= 64 and type(value) is bool}
     header["limits"] = {key: value for key, value in list(result.get("limits", {}).items())[:40] if isinstance(key, str) and len(key) <= 64 and type(value) is int}
     header["warnings"] = compact.texts(result.get("warnings", []), "warnings", 4, 350)

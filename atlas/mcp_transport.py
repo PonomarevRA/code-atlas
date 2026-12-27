@@ -112,8 +112,12 @@ def _pending_progress(progress):
     if type(elapsed) is not int or not 0 <= elapsed <= 2**53:
         return None
     clean = {'stage': stage, 'elapsedMs': elapsed, 'eta': None}
+    for field in ('stageElapsedMs', 'idleMs'):
+        duration = progress.get(field)
+        if type(duration) is int and 0 <= duration <= elapsed:
+            clean[field] = duration
     eta = progress.get('eta')
-    if isinstance(eta, dict) and eta.get('basis') in ('previous-build', 'inventory-heuristic'):
+    if isinstance(eta, dict) and eta.get('basis') in ('previous-build', 'inventory-heuristic', 'stage-progress'):
         low, high = eta.get('minSeconds'), eta.get('maxSeconds')
         if type(low) is int and type(high) is int and 0 <= low <= high <= 2**31:
             clean['eta'] = {'minSeconds': low, 'maxSeconds': high, 'basis': eta['basis']}

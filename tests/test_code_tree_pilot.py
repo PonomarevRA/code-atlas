@@ -43,6 +43,24 @@ def test_binary_and_output_boundaries(tmp_path, monkeypatch):
     assert not (root / 'out').exists()
 
 
+def test_default_cli_can_be_discovered_outside_the_project(tmp_path, monkeypatch):
+    """Source runs may use an installed CLI, while project-supplied binaries remain blocked."""
+    root = tmp_path / 'repo'
+    host = tmp_path / 'bin'
+    root.mkdir()
+    host.mkdir()
+    for folder in (root, host):
+        binary = folder / 'code-tree'
+        binary.touch()
+        binary.chmod(0o755)
+    monkeypatch.delenv('ATLAS_CODE_TREE_BIN', raising=False)
+    monkeypatch.setenv('PATH', str(host))
+    assert pilot.executable(root) == str((host / 'code-tree').resolve())
+    monkeypatch.setenv('PATH', str(root))
+    with pytest.raises(pilot.CodeTreeError, match='outside'):
+        pilot.executable(root)
+
+
 def test_coverage_rejects_extra_inputs():
     """Only a validated export can become a published snapshot."""
     meta = {'providers': {'native-go': {'files': 1, 'errors': 0}}}
@@ -53,8 +71,8 @@ def test_coverage_rejects_extra_inputs():
 
 
 @pytest.mark.parametrize('index, abi, supported', [
-    ('CTI014', 1, True), ('CTI019', 1, True), ('CTI020', 1, False),
-    ('CTI019', 2, False), ('CTI019', True, False),
+    ('CTI014', 1, True), ('CTI019', 1, True), ('CTI020', 1, True), ('CTI021', 1, True), ('CTI022', 1, False),
+    ('CTI020', 2, False), ('CTI020', True, False),
 ])
 def test_native_index_contract(tmp_path, monkeypatch, index, abi, supported):
     """Keep the existing provider usable and reject unqualified formats before extraction."""
@@ -75,8 +93,8 @@ def test_native_index_contract(tmp_path, monkeypatch, index, abi, supported):
 
 def test_proof_and_ir_inputs(binary, tmp_path):
     """Check native provider routing without treating general text or logs as source code."""
-    if pilot.check_installation()['index'] != 'CTI019':
-        pytest.skip('Requires the CTI019 language providers')
+    if pilot.check_installation()['index'] not in ('CTI019', 'CTI020', 'CTI021'):
+        pytest.skip('Requires the CTI019–CTI021 language providers')
     root = tmp_path / 'src'
     root.mkdir()
     sources = {
@@ -97,6 +115,56 @@ def test_proof_and_ir_inputs(binary, tmp_path):
     for language in ('lean', 'agda', 'idris', 'mlir', 'jit'):
         assert providers['native-' + language] == {'files': 1, 'errors': 0}
     assert any(node['file'] == 'Proof.lean' and node['label'] == 'answer' for node in graph['nodes'])
+
+
+def test_lean_iff_retargets_after_edit(binary, tmp_path):
+    """A library-only change must invalidate a projected field on the unchanged consumer."""
+    if pilot.check_installation()['index'] != 'CTI021':
+        pytest.skip('Quantified Iff projections require CTI021')
+    root = tmp_path / 'src'
+    root.mkdir()
+    (root / 'Core.lean').write_text(
+        'structure Iff (a b : Prop) : Prop where\n  intro ::\n  mp : a → b\n  mpr : b → a\n')
+    (root / 'Use.lean').write_text('import Lib\ndef useForward := fact.mp\ndef useBack := fact.mpr\n')
+    previous = None
+    for i, prop in enumerate(('P ↔ ∃ n : Nat, n = n', 'P ∨ Q', 'P ↔ Q')):
+        (root / 'Lib.lean').write_text(f'import Core\ntheorem fact : {prop} := sorry\n')
+        out = tmp_path / str(i)
+        graph = pilot.build_graph(root, out, previous_raw=previous)
+        labels = {node['id']: node['label'] for node in graph['nodes']}
+        calls = [(labels[edge['source']], labels[edge['target']]) for edge in graph['edges']
+                 if edge['relation'] == 'uses' and labels[edge['source']] in {'useForward', 'useBack'}]
+        expected = [('useForward', 'mp'), ('useForward', 'fact'), ('useBack', 'mpr'), ('useBack', 'fact')]
+        assert sorted(calls) == (sorted(expected) if i != 1 else [])
+        if previous:
+            info = graph['metadata']['integration']
+            assert info['mode'] == 'update'
+            assert info['transfer']['put'] == 1 and info['transfer']['unchanged'] == 2
+        previous = Path(graph['metadata']['rawGraphPath'])
+
+
+def test_lean_member_resolution_after_edit(binary, tmp_path):
+    """CTI020 must retarget a dotted Lean call without resending its unchanged library."""
+    if pilot.check_installation()['index'] not in ('CTI020', 'CTI021'):
+        pytest.skip('Typed Lean receivers require CTI020')
+    root = tmp_path / 'src'
+    root.mkdir()
+    (root / 'Lib.lean').write_text(
+        'structure Data where\n  n : Nat\ndef Data.double (d : Data) := d.n + d.n\n'
+        'structure Other where\n  n : Nat\ndef Other.double (d : Other) := d.n + d.n\n')
+    previous = None
+    for receiver in ('Data', 'Other'):
+        (root / 'Use.lean').write_text(f'import Lib\ndef step (d : {receiver}) := d.double\n')
+        graph = pilot.build_graph(root, tmp_path / receiver, previous_raw=previous)
+        labels = {node['id']: node['label'] for node in graph['nodes']}
+        uses = [labels[edge['target']] for edge in graph['edges']
+                if edge['relation'] == 'uses' and labels[edge['source']] == 'step']
+        assert sorted(uses) == [receiver, f'{receiver}.double']
+        if previous:
+            info = graph['metadata']['integration']
+            assert info['mode'] == 'update'
+            assert info['transfer']['put'] == info['transfer']['unchanged'] == 1
+        previous = Path(graph['metadata']['rawGraphPath'])
 
 
 def test_stream_and_evidence(binary, tmp_path):
@@ -122,7 +190,7 @@ def test_stream_and_evidence(binary, tmp_path):
 
 
 def test_native_errors_are_not_file_counts(tmp_path, binary):
-    """An aggregate parser error cannot identify the failing path or number of files."""
+    """The adapter distinguishes native file detail from legacy aggregate counts."""
     root = tmp_path / 'src'
     root.mkdir()
     (root / 'ok.py').write_text('def healthy(): return 1\n')
@@ -130,7 +198,14 @@ def test_native_errors_are_not_file_counts(tmp_path, binary):
     graph = pilot.build_graph(root, tmp_path / 'out')
     diag = graph['metadata']['analysisDiagnostics']
     assert diag['nativeErrorCount'] > 0 and diag['analysisStatus'] == 'partial'
-    assert diag['failedFileCount'] is None and diag['issues'] == []
+    if 'diagnostics' in graph['metadata']['codeTree']:
+        assert diag['failedFileCount'] == diag['processedFileCount'] == 1
+        issue, = diag['issues']
+        assert issue['path'] == 'bad.py' and issue['code'] == 'PYTHON_ANALYSIS'
+        assert issue['line'] == 1 and issue['column'] == 1
+    else:
+        assert diag['failedFileCount'] is None and diag['issues'] == []
+        assert diag['nativeDetails'] == 'unavailable'
     assert any(node.get('name') == 'healthy' for node in graph['nodes'])
 
 

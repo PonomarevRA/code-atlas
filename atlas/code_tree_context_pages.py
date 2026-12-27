@@ -40,11 +40,11 @@ def _health_references(batch):
 class PageDirectory:
     """Keep page references and cumulative row counts, never the decoded graph or header."""
 
-    def __init__(self, path, topology):
-        """Validate every object and all endpoints before allowing indexed reads."""
+    def __init__(self, path, topology=None, *, manifest=None):
+        """Use a verified saved topology or validate every object when opening an older map."""
         self.root = object_root(path)
         self.snapshot_id = path.parent.name
-        self.manifest = None
+        self.manifest = manifest
 
         def consume(manifest, header, key, batch):
             """Reduce each checked page before it is appended to the temporary projection."""
@@ -60,10 +60,11 @@ class PageDirectory:
                 topology.edges(batch)
                 batch.clear()
 
-        graph = read_snapshot(path, project_page=consume)
-        if self.manifest is None:
-            raise UnsupportedLayout()
-        decode_health_payloads(graph, read_only=True)
+        if manifest is None:
+            graph = read_snapshot(path, project_page=consume)
+            if self.manifest is None:
+                raise UnsupportedLayout()
+            decode_health_payloads(graph, read_only=True)
         self.ends = {}
         for key in ('nodes', 'edges'):
             self.ends[key] = list(accumulate(page['count'] for page in self.manifest[key]))
@@ -77,6 +78,8 @@ class PageDirectory:
             if page != previous:
                 ref = self.manifest[key][page]
                 batch = read_object(self.root, {'hash': ref['hash'], 'bytes': ref['bytes']})
+                if not isinstance(batch, list) or len(batch) != ref['count']:
+                    raise ValueError('Invalid snapshot page contents')
                 previous = page
             start = self.ends[key][page - 1] if page else 0
             result.append(batch[row - start])
@@ -86,6 +89,8 @@ class PageDirectory:
         """Rehydrate the validated header and unique selected nodes using the standard codec."""
         fragments = (read_object(self.root, ref) for ref in self.manifest['parts'])
         graph = json.loads(''.join(fragments))
+        if graph['metadata'].get('provider') != 'Code Tree':
+            raise ValueError('Unexpected provider for Code Tree page selection')
         graph['metadata']['snapshotId'] = self.snapshot_id
         graph['nodes'] = nodes + self.rows('nodes', peers)
         graph['edges'] = self.rows('edges', edges)

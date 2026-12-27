@@ -185,7 +185,7 @@ def _view_nodes(graph: dict, selected: list[str]) -> tuple[list[dict], list[dict
     return deepcopy(projects), [by_id[node_id] for node_id in selected]
 
 
-def build_view(project_path: Path, graph: dict, request: dict) -> dict:
+def build_view(project_path: Path, graph: dict, request: dict, *, journey=None) -> dict:
     """Фиксирует выбранные исходные узлы/связи, размещение и отдельные пояснения агента."""
     if graph.get("metadata", {}).get("snapshotId") not in {None, request.get("snapshotId")}:
         raise AgentViewError("Карта обновилась. Загрузите актуальный снимок.", 409)
@@ -211,7 +211,20 @@ def build_view(project_path: Path, graph: dict, request: dict) -> dict:
         annotation_ids.add(note_id)
         note["nodeIds"] = list(dict.fromkeys(targets))
         note.update({"kind": "explanation", "author": "agent"})
-    projects, nodes = _view_nodes(graph, selected)
+    if journey is not None and graph.get('codeProjects'):
+        # A bounded projection lacks unselected manifests. Keep captured owners instead.
+        projects = deepcopy(graph['codeProjects'])
+        nodes = deepcopy(graph['nodes'])
+        known = {project['id'] for project in projects}
+        for project in projects:
+            project.setdefault('label', project['id'])
+        for node in nodes:
+            if node.get('codeProjectId') not in known:
+                node['codeProjectId'] = '__unassigned__'
+        if '__unassigned__' not in known and any(node['codeProjectId'] == '__unassigned__' for node in nodes):
+            projects.append({'id': '__unassigned__', 'label': 'Вне подпроектов'})
+    else:
+        projects, nodes = _view_nodes(graph, selected)
     owners = {node["codeProjectId"] for node in nodes}
     projects = [project for project in projects if project["id"] in owners]
     for project in projects:
@@ -252,9 +265,14 @@ class AgentViewStore:
         except ValueError:
             raise AgentViewError("Небезопасный путь или конфликт объектов хранилища видов.", 409) from None
 
-    def create(self, project_path: Path, graph: dict, request: dict) -> dict:
+    def create(self, project_path: Path, graph: dict, request: dict, *, journey=None) -> dict:
         """Создаёт immutable JSON атомарным переименованием после полной валидации."""
-        view = build_view(project_path, graph, request)
+        view = build_view(project_path, graph, request, journey=journey)
+        if journey is not None:
+            source = graph['metadata']
+            view['metadata'].update(journey=journey, author='user', note='',
+                                    sourceNodeCount=source['nodeCount'], sourceEdgeCount=source['edgeCount'])
+            view['metadata']['selection']['neighborDirection'] = journey['direction'] or 'both'
         payload = json.dumps(view, ensure_ascii=False)
         if len(payload.encode()) > 16 * 1024 * 1024:
             raise AgentViewError("Сохранённый вид превышает 16 МиБ.")

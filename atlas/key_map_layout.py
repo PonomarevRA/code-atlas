@@ -40,13 +40,24 @@ def _spiral(index):
 
 
 def _capture_subjects(db):
-    """Rank distinct semantic neighbors on disk, then collect file fragments per expert area."""
+    """
+    Index incoming semantic links and rank distinct neighbors for the layout.
+
+    db stages this snapshot with its preview attached read-only. Only the reverse
+    lookup survives publication. The temporary undirected pairs drive layout scores.
+    """
     marks = ','.join('?' for _ in _STRUCTURAL)
-    db.execute('CREATE TEMP TABLE pairs (a,b,PRIMARY KEY(a,b)) WITHOUT ROWID')
+    # The preview indexes source first. Store only distinct ordinals for reverse walks
+    # and reuse the filtered rows so layout preparation decodes each relation once.
+    db.execute('CREATE TABLE incoming_edges (target INTEGER, source INTEGER, PRIMARY KEY(target,source)) WITHOUT ROWID')
     db.execute(f"""
-        INSERT OR IGNORE INTO pairs SELECT min(source,target),max(source,target) FROM preview.edges
+        INSERT OR IGNORE INTO incoming_edges SELECT target,source FROM preview.edges
         WHERE source <> target AND json_extract(data, '$.relation') NOT IN ({marks})
     """, _STRUCTURAL)
+    db.execute('CREATE TEMP TABLE pairs (a,b,PRIMARY KEY(a,b)) WITHOUT ROWID')
+    db.execute("""
+        INSERT OR IGNORE INTO pairs SELECT min(source,target),max(source,target) FROM incoming_edges
+    """)
     db.execute('CREATE TEMP TABLE degrees (node INTEGER PRIMARY KEY, total INTEGER NOT NULL)')
     db.execute("""
         INSERT INTO degrees

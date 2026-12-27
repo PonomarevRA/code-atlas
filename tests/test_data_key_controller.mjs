@@ -39,3 +39,31 @@ release({...path,nodes:[{id:'unrelated'}]}); await delayed;
 assert.equal(graph,lastGraph); assert.equal(explorer.path,null);
 assert.ok(calls.every(([operation])=>!['create','refresh'].includes(operation)));
 console.log('PASS: values, isolated/restored path and stale reply suppression; no build requests');
+
+// Values from a previous key must disappear before the next response, even on failure.
+controls.select.value = 'k';
+await explorer.chooseKey();
+explorer.valueCursor = 'next-A';
+let rejectB;
+explorer.query = async (operation, body) => {
+  calls.push([operation, body]);
+  if (operation === 'key-values') return new Promise((_, reject) => { rejectB = reject; });
+  return path;
+};
+controls.select.value = 'B';
+const pendingB = explorer.chooseKey();
+const beforeStaleClick = calls.length;
+function assertPreviousKeyGone() {
+  assert.deepEqual(graph.nodes, []);
+  assert.equal(explorer.keyNode, null);
+  assert.equal(explorer.valueCursor, null);
+  assert.equal(controls.moreValues.hidden, true);
+}
+assertPreviousKeyGone();
+await explorer.select(values[0]);
+rejectB(new Error('B failed'));
+await assert.rejects(pendingB, /B failed/);
+assertPreviousKeyGone();
+await explorer.select(values[0]);
+await explorer.select(key);
+assert.equal(calls.length, beforeStaleClick);

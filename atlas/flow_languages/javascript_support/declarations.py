@@ -41,9 +41,14 @@ def name_of(declaration, source):
     return text(declaration.child_by_field_name('name'), source).strip('\"\'')
 
 
-def anchor_sites(declaration):
+def anchor_sites(declaration, *, native=False):
     """Keep binding/callable coordinate pairs together for multiline declarations."""
     sites = {(declaration.start_point.row + 1, declaration.start_point.column + 1)}
+    if native:
+        # Code Tree records the identifier after modifiers such as "async function".
+        name = declaration.child_by_field_name('name')
+        if name is not None:
+            sites.add((name.start_point.row + 1, name.start_point.column + 1))
     parent = binding_parent(declaration)
     if parent is not None and parent.type in {'variable_declarator', 'pair', 'field_definition', 'assignment_expression'}:
         sites.add((parent.start_point.row + 1, parent.start_point.column + 1))
@@ -64,9 +69,10 @@ def select(declarations, node, source):
     line = node.get('line') or node.get('source_line')
     column = node.get('column')
     if line is not None or column is not None:
+        native = node.get('provider') == 'native-javascript'
         matches = [item for item in matches
                    if any((line is None or row == line) and (column is None or col == column)
-                          for row, col in anchor_sites(item))]
+                          for row, col in anchor_sites(item, native=native))]
     owner = (node.get('callableFacts') or {}).get('declaringType')
     if owner and not any(char in owner for char in '/\\') and not owner.endswith(('.js', '.jsx', '.mjs', '.cjs')):
         owned = []

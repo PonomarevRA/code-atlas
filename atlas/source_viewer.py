@@ -1,6 +1,8 @@
 """Ограниченное чтение исходного файла узла из текущей рабочей директории."""
 
 from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
 import errno
 import hashlib
 import os
@@ -11,6 +13,7 @@ import stat
 
 
 MAX_SOURCE_BYTES = 1024 * 1024
+_capture = ContextVar("snapshot_source_check", default=None)
 # Разрешены табуляция, LF, FF и CR. Остальные управляющие байты C0 считаем бинарными.
 _BINARY_CONTROL = re.compile(rb"[\x00-\x08\x0b\x0e-\x1f]")
 
@@ -22,6 +25,43 @@ class SourceError(RuntimeError):
         """Сохраняет понятное сообщение и рекомендуемый HTTP-статус."""
         super().__init__(message)
         self.status = status
+
+
+class SnapshotSourceChanged(RuntimeError):
+    """Обогащение получило данные другой ревизии. Публиковать такой снимок нельзя."""
+
+
+@contextmanager
+def pin_source_reads(root: Path, hashes: dict | None):
+    """Сверяет повторно прочитанные файлы с входом Code Tree в рамках одной сборки."""
+    if not hashes:
+        yield
+        return
+    changed = set()
+    token = _capture.set((root.resolve(), hashes, changed))
+    try:
+        yield
+        # Некоторые поставщики изолируют ошибки чтения. Даже в таком случае
+        # межфайловое связывание могло принять решение по неполному набору.
+        if changed:
+            raise SnapshotSourceChanged(f"Файл изменился во время анализа: {min(changed)}")
+    finally:
+        _capture.reset(token)
+
+
+def _check_capture(root: Path, relative: Path, content: bytes) -> bytes:
+    """Проверяет фактические байты до разбора без дополнительного чтения файла."""
+    capture = _capture.get()
+    if capture is not None:
+        project, hashes, changed = capture
+        path = root / relative
+        if path.is_relative_to(project):
+            name = path.relative_to(project).as_posix()
+            expected = hashes.get(name)
+            if expected is not None and hashlib.sha256(content).hexdigest() != expected:
+                changed.add(name)
+                raise SnapshotSourceChanged(f"Файл изменился во время анализа: {name}")
+    return content
 
 
 def _source_path(project_path: Path, node: dict) -> tuple[Path, Path]:
@@ -58,7 +98,7 @@ def _read_regular_file(
     """
     if os.name == "nt":
         from .windows_source import read_windows_file
-        return read_windows_file(root, relative, max_bytes)
+        return _check_capture(root, relative, read_windows_file(root, relative, max_bytes))
     directory_fd = None
     file_fd = None
     try:
@@ -84,7 +124,7 @@ def _read_regular_file(
             if not chunk:
                 if observe is not None:
                     observe(info, os.fstat(file_fd))
-                return bytes(content)
+                return _check_capture(root, relative, bytes(content))
             content.extend(chunk)
         raise SourceError(size_message, 413)
     except OSError as exc:

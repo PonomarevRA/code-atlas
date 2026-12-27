@@ -1,5 +1,7 @@
 # Code Atlas
 
+[Atlas 0.1.17](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.17) · [Отчёты анализаторов и история совместных изменений](docs/report-layers.md) · [Маршруты на карте](docs/full-map-journeys.md)
+
 **Русский** · [English](README.en.md)
 
 **Локальный статический анализ и навигация по коду для разработчиков и AI-агентов.** Графы вызовов, карты зависимостей и исходники доступны в настольном приложении, браузере и через MCP.
@@ -23,7 +25,7 @@ Atlas помогает понять незнакомый проект: найт�
 
 | Сборка | Движок по умолчанию |
 | --- | --- |
-| Standalone для macOS и Linux из этой ветки | [Code Tree 0.1.0 / CTI019](https://github.com/PonomarevRA/code-tree/tree/74e97333ce01b25d672f1d2afdd2440eaa5870db). В комплект входят CLI и библиотека с C ABI 1. |
+| Standalone для macOS и Linux из этой ветки | [Code Tree 0.1.0 / CTI021](https://github.com/PonomarevRA/code-tree/tree/95512e1713cb22cabe0bf04aec466962bdab4ab9). В комплект входят CLI и библиотека с C ABI 1. |
 | Windows | Для индексации используйте Linux в WSL. |
 | Запуск из исходников Python | Локальный Code Tree подключается по [инструкции](docs/engineering/code-tree-pilot.md#запуск). |
 

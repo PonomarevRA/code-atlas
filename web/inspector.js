@@ -1,6 +1,7 @@
 import { $, el } from './dom.js';
 import { presentRelation } from './relation-presentation.js';
 import { renderHtmlFacts } from './html-facts.js';
+import { excelDetails } from './excel-details.js';
 /** Показывает контекст символа и два направления связей, используя готовый индекс инцидентности. */
 export function renderInspector(state, model, nodes, relation, onSelect, extras = {}) {
   const id = state.selected;
@@ -13,6 +14,9 @@ export function renderInspector(state, model, nodes, relation, onSelect, extras 
   panel.append(el('code', `${node.file || 'Исходный файл не указан'}${node.line ? `:${node.line}` : ''}`, 'source'));
   if (node.communityAssociation === 'inferred') panel.append(el('p', node.communityAssociationAmbiguous ? 'Группа предположена по связям; есть несколько вариантов. Владение файлом из этого не следует.' : 'Группа предположена по связям. Владение файлом из этого не следует.', 'small muted'));
   if (node.description) panel.append(el('p', node.description));
+  if (String(id).startsWith('xlsx:')) {
+    panel.append(excelDetails(node, {projectId: state.project?.id, snapshotId: state.graph.metadata?.snapshotId}));
+  }
   renderHtmlFacts(panel, node, onSelect, {projectId: state.project?.id, snapshotId: state.graph?.metadata?.snapshotId,
     nodeLabel: nodeId => model.nodes.get(nodeId)?.label});
   if (state.comparison?.changedNodeIds.includes(id)) panel.append(el('p', 'Узел относится к изменённому файлу; изменение символа не определялось.', 'change-note'));

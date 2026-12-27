@@ -1,13 +1,18 @@
 """Статические interface receiver calls и совместимые реализации, без выбора DI/runtime."""
 from collections import defaultdict, deque
 from datetime import datetime, timezone
+from hashlib import sha256
 
-from .interface_source import SourceModel, name_of, text, type_parts, walk, TYPE_KINDS, METHOD_KINDS, MAX_FILES, MAX_BYTES, MAX_AST_NODES, interface_source_stamp
+from .interface_source import (
+    MAX_AST_NODES, MAX_BYTES, MAX_PREFILTER_BYTES, METHOD_KINDS, TYPE_KINDS,
+    SourceModel, name_of, text, type_parts, walk,
+)
 from .source_structure import enrich_source_structure
 
-MODULE_VERSION = "csharp-interface-dispatch-v1"
+MODULE_VERSION = "csharp-interface-dispatch-v3"
 MAX_DERIVED_EDGES = 12000
 MAX_INHERITANCE_DEPTH = 48
+MAX_SITE_IMPLEMENTATIONS = 256
 
 
 def graph_dispatch_edges(graph: dict, nodes: dict | None = None) -> list[dict]:
@@ -16,7 +21,9 @@ def graph_dispatch_edges(graph: dict, nodes: dict | None = None) -> list[dict]:
     Enriched snapshots already contain signature-checked AST edges, so this fallback cannot
     reintroduce a candidate rejected by their overload/type checks.
     """
-    if graph.get("metadata", {}).get("interfaceDispatch", {}).get("version") == MODULE_VERSION:
+    if graph.get("metadata", {}).get("interfaceDispatch", {}).get("version") in {
+        "csharp-interface-dispatch-v1", "csharp-interface-dispatch-v2", MODULE_VERSION,
+    }:
         return []
     nodes = nodes or {node["id"]: node for node in graph.get("nodes", [])}
     methods, bases, implements = defaultdict(list), defaultdict(list), defaultdict(list)
@@ -108,11 +115,18 @@ class _ReceiverResolver:
             pending.extend(reversed(node.named_children))
 
     def lookup(self, name, at):
-        """Сначала ближайшая visible local binding, затем объявленный instance field."""
+        """Сначала ближайшая переменная, затем объявленное поле или свойство."""
         values = [binding for binding in self.bindings if binding[0] == name and binding[3] <= at.start_byte and _within(at, binding[2])]
         if values:
             return min(values, key=lambda value: (value[2].end_byte - value[2].start_byte, -value[3]))[1]
-        return self.model.resolve(self.owner["fields"].get(name, ""), self.owner)
+        return self.owner_member(name)
+
+    def owner_member(self, name):
+        """Read a declared property type only for an instance receiver."""
+        spelling = self.owner["fields"].get(name)
+        if spelling is None and "static" not in self.method["modifiers"]:
+            spelling = self.owner["properties"].get(name)
+        return self.model.resolve(spelling or "", self.owner)
 
     def infer(self, expression, at):
         """Локальные returns/aliases/array indexing/LINQ materializers имеют консервативные правила."""
@@ -124,7 +138,7 @@ class _ReceiverResolver:
             receiver = expression.child_by_field_name("expression")
             if receiver and receiver.type in {"this_expression", "this"}:
                 field = text(expression.child_by_field_name("name"), self.source)
-                return self.model.resolve(self.owner["fields"].get(field, ""), self.owner)
+                return self.owner_member(field)
             return None
         if kind == "parenthesized_expression" and expression.named_children: return self.infer(expression.named_children[0], at)
         if kind == "cast_expression": return self.model.resolve(text(expression.child_by_field_name("type"), self.source), self.owner)
@@ -160,7 +174,7 @@ class _ReceiverResolver:
             function = invocation.child_by_field_name("function")
             if not function or function.type != "member_access_expression": continue
             receiver = self.infer(function.child_by_field_name("expression"), invocation)
-            definition = self.model.definition(receiver) if receiver else None
+            definition = self.model.definition(receiver, self.owner) if receiver else None
             if not definition or definition["kind"] != "interface": continue
             name_node = function.child_by_field_name("name")
             name = name_of(text(name_node, self.source))
@@ -181,8 +195,8 @@ class _ReceiverResolver:
                         expression = argument.named_children[-1] if argument.named_children else argument
                         actual = self.infer(expression, invocation)
                         if actual_modifier != modifier or (actual is not None and actual != expected and not expected.startswith("!")): compatible = False; break
-                    if compatible: candidates.append((method, signature))
-            if len(candidates) == 1: yield invocation, receiver, candidates[0][0], candidates[0][1]
+                    if compatible: candidates.append((method, signature, _contract_key(interface, substitution)))
+            if len(candidates) == 1: yield invocation, receiver, *candidates[0]
 
 
 def _base_tree(model, definition, resolved=None):
@@ -199,7 +213,7 @@ def _base_tree(model, definition, resolved=None):
         yield current, substitutions
         for base in current["baseTypes"]:
             canonical = model.resolve(base, current, substitutions)
-            target = model.definition(canonical) if canonical else None
+            target = model.definition(canonical, current) if canonical else None
             if target: pending.append((target, canonical, depth + 1))
 
 
@@ -214,11 +228,142 @@ def _signature_text(signature):
     return (signature[0] + f"`{signature[1]}(" + ",".join((modifier + " " if modifier else "") + value for modifier, value in signature[2]) + ")")[:700]
 
 
+def _contract_key(definition, substitution):
+    """Identify a constructed interface, including its type arguments."""
+    parameters = definition["typeParameters"]
+    return definition["qualifiedName"], tuple(substitution.get(name) for name in parameters)
+
+
+def _interface_boundaries(model, classes):
+    """Find the nearest class declaration that maps or remaps each interface."""
+    boundaries = {}
+    for index, (owner, substitution) in enumerate(classes):
+        for spelling in owner["baseTypes"]:
+            resolved = model.resolve(spelling, owner, substitution)
+            target = model.definition(resolved, owner) if resolved else None
+            if not target or target["kind"] != "interface":
+                continue
+            for interface, arguments in _interface_tree(model, target, resolved):
+                boundaries.setdefault(_contract_key(interface, arguments), index)
+    return boundaries
+
+
+def _implementation_method(model, classes, boundary, interface_key, expected, static):
+    """Map a contract at its declaration boundary and follow its existing virtual slot."""
+    for index in range(boundary, len(classes)):
+        owner, substitution = classes[index]
+        explicit, implicit = [], []
+        for candidate in owner["methods"]:
+            if candidate["constructor"] or model.signature(candidate, substitution) != expected:
+                continue
+            modifiers = candidate["modifiers"]
+            if static != ("static" in modifiers):
+                continue
+            spelling = candidate["explicitInterface"]
+            if spelling:
+                resolved = model.resolve(spelling, owner, substitution)
+                if resolved:
+                    name, arguments, _ = type_parts(resolved)
+                    if (name, tuple(arguments)) == interface_key:
+                        explicit.append(candidate)
+            elif "public" in modifiers:
+                implicit.append(candidate)
+        candidates = explicit or implicit
+        if not candidates:
+            continue
+        if len(candidates) != 1 or not candidates[0]["id"]:
+            return None
+        selected = candidates[0]
+        if explicit or static:
+            return selected
+        return _override_slot(model, classes[:index], selected, expected)
+    return None
+
+
+def _override_slot(model, derived_classes, selected, signature):
+    """Follow true overrides from the base towards the receiver class."""
+    if not {"virtual", "abstract", "override"}.intersection(selected["modifiers"]):
+        return selected
+    for owner, substitution in reversed(derived_classes):
+        if "sealed" in selected["modifiers"]:
+            break
+        candidates = [
+            method for method in owner["methods"]
+            if not (method["constructor"] or method["explicitInterface"] or "static" in method["modifiers"])
+            and model.signature(method, substitution) == signature
+        ]
+        if not candidates:
+            continue
+        if len(candidates) != 1:
+            return None
+        candidate = candidates[0]
+        modifiers = candidate["modifiers"]
+        if "override" in modifiers:
+            if not candidate["id"]:
+                return None
+            selected = candidate
+        elif {"virtual", "abstract"}.intersection(modifiers):
+            # A new slot can have overrides of its own, outside the interface mapping.
+            break
+    return selected
+
+
+def _captured_sources(graph, files):
+    """Limit call-site recovery to the exact source bytes used by Code Tree."""
+    metadata = graph.get("metadata", {})
+    if metadata.get("provider") != "Code Tree":
+        return set()
+    hashes = metadata.get("sourceFileHashes", {})
+    return {name for name, source in files.items() if hashes.get(name) == sha256(source).hexdigest()}
+
+
+def _closed_receiver(definition, captured_files):
+    """Require a captured concrete class with no unbound class type parameters."""
+    ast = definition["ast"]
+    return (definition["file"] in captured_files and not definition["typeParameters"]
+            and ast.type in {"class_declaration", "record_declaration"}
+            and all(part.text not in {b"abstract", b"static"} for part in ast.named_children
+                    if part.type == "modifier"))
+
+
+def _site_candidates(choices, receiver, contract_id):
+    """Select mapped bodies for the static interface type within the captured source set."""
+    name, arguments, _ = type_parts(receiver)
+    key = name, tuple(arguments)
+    return sorted({target for types, target in choices if key in types and target != contract_id})
+
+
+def _dispatch_metadata(model, additions, ambiguous_ids, truncated):
+    """Describe observed C# coverage, unresolved domains and known work budgets."""
+    warnings = []
+    if truncated:
+        warnings.append("Достигнут бюджет AST/derived edges, исходник содержит ошибки или часть файлов недоступна.")
+    if ambiguous_ids:
+        warnings.append("Merged raw IDs разных generic types не разрешены по догадке.")
+    return {
+        "version": MODULE_VERSION, "sourceKind": "working-tree-ast",
+        "capturedAt": datetime.now(timezone.utc).isoformat(), "sourceFingerprint": model.fingerprint,
+        **model.capture_stats(),
+        "derivedCalls": sum(edge["relation"] == "calls" for edge in additions),
+        "derivedDispatch": sum(edge["relation"] == "dispatches_to" for edge in additions),
+        "ambiguousTypeIds": len(ambiguous_ids), "truncated": truncated,
+        "warnings": (warnings + model.warnings)[:10],
+        "limits": {"maxBytes": MAX_BYTES, "maxAstNodes": MAX_AST_NODES,
+                   "maxPrefilterBytes": MAX_PREFILTER_BYTES, "maxDerivedEdges": MAX_DERIVED_EDGES},
+    }
+
+
 def enrich_interface_dispatch(graph: dict, project_root, *, dotnet_projects=None, consume=False) -> dict:
     """Возвращает новый граф с existing raw IDs; captured AST — кандидаты, не доказательство DI."""
-    model = SourceModel(project_root, graph)
+    model = SourceModel(project_root, graph, focus_indexed_receivers=True)
+    captured = _captured_sources(graph, model.files)
+    native = graph.get("metadata", {}).get("provider") == "Code Tree"
+    implementations = defaultdict(list)
     nodes, existing, seen_dispatch = {}, set(), set()
     additions = []
+    calls = []
+    site_dispatch = []
+    site_limited = False
     if model.types or model.methods:
         nodes = {node["id"]: node for node in graph.get("nodes", [])}
         for edge in graph.get("edges", []):
@@ -245,36 +390,35 @@ def enrich_interface_dispatch(graph: dict, project_root, *, dotnet_projects=None
     for implementation in model.types:
         if implementation["kind"] != "class" or not implementation["id"] or implementation["id"] in ambiguous_ids: continue
         hierarchy = list(_base_tree(model, implementation))
+        classes = [entry for entry in hierarchy if entry[0]["kind"] == "class"]
+        boundaries = _interface_boundaries(model, classes)
+        receiver_types = None
+        facet = model.scope.facet(implementation["file"])
+        if ((not facet or facet[1] != "ref") and _closed_receiver(implementation, captured)
+                and all(owner["file"] in captured for owner, _ in hierarchy)):
+            receiver_types = boundaries.keys()
         for interface, substitution in hierarchy:
             if interface["kind"] != "interface" or not interface["id"] or interface["id"] in ambiguous_ids: continue
+            interface_key = _contract_key(interface, substitution)
+            boundary = boundaries.get(interface_key)
+            if boundary is None: continue
             for method in interface["methods"]:
                 expected = model.signature(method, substitution)
                 if not expected or not method["id"]: continue
                 contract_modifiers = method.get("modifiers", [])
                 # Concrete static helpers are not interface implementation contracts.
                 if "static" in contract_modifiers and not {"abstract", "virtual"}.intersection(contract_modifiers): continue
-                selected = None
-                for owner, owner_substitution in hierarchy:
-                    if owner["kind"] != "class": continue
-                    candidates = []
-                    for candidate in owner["methods"]:
-                        if not candidate["id"] or candidate["constructor"] or model.signature(candidate, owner_substitution) != expected: continue
-                        modifiers = candidate.get("modifiers", [])
-                        if ("static" in modifiers) != ("static" in contract_modifiers): continue
-                        explicit = candidate.get("explicitInterface")
-                        if explicit:
-                            target = model.resolve(explicit, owner, owner_substitution)
-                            target_definition = model.definition(target) if target else None
-                            if target_definition != interface: continue
-                        elif "public" not in modifiers:
-                            # Private/new hiding members do not replace inherited public implementations.
-                            continue
-                        candidates.append(candidate)
-                    if len(candidates) == 1: selected = candidates[0]; break
-                    if candidates: break
+                selected = _implementation_method(model, classes, boundary, interface_key, expected,
+                                                  "static" in contract_modifiers)
                 if not selected or selected["id"] == method["id"]:
                     continue
                 pair = (method["id"], selected["id"])
+                if (receiver_types and "static" not in contract_modifiers
+                        and interface["file"] in captured and selected["owner"]["file"] in captured
+                        and "abstract" not in selected["modifiers"]):
+                    choices = implementations[method["id"], interface_key]
+                    if len(choices) <= MAX_SITE_IMPLEMENTATIONS:
+                        choices.append((receiver_types, selected["id"]))
                 if di_pairs is not None and all(matching_hash(file) for file in (
                         interface['file'], implementation['file'], selected['owner']['file'])):
                     di_pairs[pair].add((interface["qualifiedName"], implementation["qualifiedName"]))
@@ -285,16 +429,43 @@ def enrich_interface_dispatch(graph: dict, project_root, *, dotnet_projects=None
     for method in model.methods:
         if not method["id"] or method["constructor"]: continue
         resolver = _ReceiverResolver(model, method)
-        for invocation, receiver, target, signature in resolver.interface_calls():
+        for invocation, receiver, target, signature, contract_key in resolver.interface_calls():
             if target["owner"]["id"] in ambiguous_ids: continue
-            line = invocation.start_point.row + 1
+            sources_match = method["owner"]["file"] in captured and target["owner"]["file"] in captured
+            if native and not sources_match:
+                continue
+            function = invocation.child_by_field_name("function")
+            site = function.child_by_field_name("name") or invocation
+            line = site.start_point.row + 1
             key = (method["id"], target["id"], "calls", f"L{line}")
             if key in existing: continue
             existing.add(key)
-            additions.append({"source": method["id"], "target": target["id"], "relation": "calls", "confidence": "INFERRED", "_origin": "interface-dispatch", "source_file": method["owner"]["file"], "source_location": f"L{line}", "lineKind": "working-tree-ast", "evidence": {"kind": "typed-interface-call", "receiverType": receiver, "interfaceType": target["owner"]["qualifiedName"], "signature": _signature_text(signature), "sourceKind": "working-tree-ast", "file": method["owner"]["file"], "line": line, "runtimeSelectionKnown": False}})
-    truncated = model.truncated or len(additions) > MAX_DERIVED_EDGES
-    additions = additions[:MAX_DERIVED_EDGES]
-    metadata = {**graph.get("metadata", {}), "interfaceDispatch": {"version": MODULE_VERSION, "sourceKind": "working-tree-ast", "capturedAt": datetime.now(timezone.utc).isoformat(), "sourceFingerprint": model.fingerprint, "files": len(model.files), "bytes": model.bytes, "astNodes": model.ast_nodes, "derivedCalls": sum(edge["relation"] == "calls" for edge in additions), "derivedDispatch": sum(edge["relation"] == "dispatches_to" for edge in additions), "ambiguousTypeIds": len(ambiguous_ids), "truncated": truncated, "warnings": ((["Достигнут бюджет AST/derived edges, исходник содержит ошибки или часть файлов недоступна."] if truncated else []) + (["Merged raw IDs разных generic types не разрешены по догадке."] if ambiguous_ids else []) + model.warnings)[:10], "limits": {"maxFiles": MAX_FILES, "maxBytes": MAX_BYTES, "maxAstNodes": MAX_AST_NODES, "maxDerivedEdges": MAX_DERIVED_EDGES}}}
+            calls.append({"source": method["id"], "target": target["id"], "relation": "calls", "confidence": "INFERRED", "_origin": "interface-dispatch", "source_file": method["owner"]["file"], "source_location": f"L{line}", "lineKind": "working-tree-ast", "evidence": {"kind": "typed-interface-call", "receiverType": receiver, "interfaceType": target["owner"]["qualifiedName"], "signature": _signature_text(signature), "sourceKind": "working-tree-ast", "file": method["owner"]["file"], "line": line, "runtimeSelectionKnown": False}})
+            if not sources_match:
+                continue
+            choices = implementations.get((target["id"], contract_key), [])
+            if len(choices) > MAX_SITE_IMPLEMENTATIONS:
+                site_limited = True
+                continue
+            for candidate in _site_candidates(choices, receiver, target["id"]):
+                if len(site_dispatch) >= MAX_DERIVED_EDGES:
+                    site_limited = True
+                    break
+                site_dispatch.append({
+                    "source": method["id"], "target": candidate, "relation": "dispatches_to",
+                    "confidence": "INFERRED", "_origin": "interface-call-dispatch",
+                    "source_file": method["owner"]["file"], "source_location": f"L{line}",
+                    "column": site.start_point.column + 1, "lineKind": "snapshot",
+                    "evidence": {"kind": "typed-interface-dispatch", "receiverType": receiver,
+                                 "signature": _signature_text(signature), "runtimeSelectionKnown": False,
+                                 "sourceKind": "snapshot-captured-source",
+                                 "file": method["owner"]["file"], "line": line},
+                })
+    truncated = model.truncated or site_limited or len(calls) + len(additions) + len(site_dispatch) > MAX_DERIVED_EDGES
+    # Keep a recovered call before any optional edges derived from it.
+    additions = (calls + site_dispatch + additions)[:MAX_DERIVED_EDGES]
+    metadata = {**graph.get("metadata", {}),
+                "interfaceDispatch": _dispatch_metadata(model, additions, ambiguous_ids, truncated)}
     result = {**graph, "nodes": list(graph.get("nodes", [])), "edges": [*graph.get("edges", []), *additions], "metadata": metadata}
     # Release dispatch-only lookups before building the source structure indexes.
     del existing, nodes, seen_dispatch, signatures

@@ -1,0 +1,21 @@
+{
+  "apiVersion": 1,
+  "id": "lean-analogues",
+  "name": "Lean · аналоги утверждений",
+  "version": "1.0.0",
+  "description": "Группирует теоремы Lean с одинаковыми соседями. Для проверки типов и доказательств ↔ запустите Equivalence.lean отдельно по инструкции в вики.",
+  "grouping": [
+    {
+      "id": "neighbours",
+      "label": "Lean · кандидаты по общим соседям",
+      "mode": "python",
+      "worker": "grouping.py"
+    }
+  ],
+  "wiki": {
+    "section": "Explore-Code",
+    "pages": [
+      {"id": "usage", "title": "Lean · поиск аналогов и проверка эквивалентности", "path": "wiki/Usage.md"}
+    ]
+  }
+}

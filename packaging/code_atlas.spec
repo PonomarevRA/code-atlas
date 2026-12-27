@@ -66,14 +66,14 @@ if sys.platform not in ('darwin', 'linux') or not Path(pilot_dir).is_absolute():
     raise RuntimeError('ATLAS_BUILD_CODE_TREE_DIR requires an absolute path on macOS or Linux')
 # Validate the actual pair before PyInstaller relocates it into the application.
 sys.path.insert(0, str(root))
-from atlas.code_tree_adapter import check_installation
+from atlas.code_tree_adapter import CURRENT_INDEX, check_installation
 binary = Path(pilot_dir) / 'code-tree'
 library = binary.with_name('libcodetree.dylib' if sys.platform == 'darwin' else 'libcodetree.so')
 os.environ['ATLAS_CODE_TREE_BIN'] = str(binary)
 os.environ['ATLAS_CODE_TREE_LIB'] = str(library)
 info = check_installation()
-if info['index'] != 'CTI019':
-    raise RuntimeError('Code Tree CTI019 is required for automatic map upgrades and C# tracing')
+if info['index'] != CURRENT_INDEX:
+    raise RuntimeError(f'Code Tree {CURRENT_INDEX} is required for automatic map upgrades and C# tracing')
 provider_info = {'AtlasGraphProvider': 'code-tree', 'AtlasCodeTreeVersion': info['version'],
                  'AtlasCodeTreeIndex': info['index']}
 binaries.extend((str(path), 'ct-pilot') for path in (binary, library))

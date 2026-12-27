@@ -122,6 +122,47 @@ function freshnessDescription(value) {
   }[value] || 'Актуальность отчёта не подтверждена.';
 }
 
+/** Имена поставщиков и фреймворков относятся к одним и тем же целям test_case. */
+function candidateCounts(counts) {
+  const labels = { unknown: 'Не определено', other: 'Другие' };
+  const parts = [];
+  for (const [name, count] of Object.entries(counts || {})) {
+    parts.push(`${labels[name] || name} · ${count}`);
+  }
+  return parts.join(' / ');
+}
+
+/** Счётчики отчёта привязаны к условиям и не подтверждают запуск отдельного теста. */
+function evidenceSummary(summary, counts, truncation) {
+  const candidates = counts.staticCandidates;
+  if (candidates) {
+    const row = el('div', undefined, 'coverage-evidence');
+    row.append(el('strong', `Статические кандидаты в графе · ${candidates.total}`));
+    if (candidates.total) {
+      row.append(el('span', candidateCounts(candidates.byFramework)));
+      row.append(el('span', candidateCounts(candidates.byProvider), 'coverage-muted'));
+    }
+    if (candidates.mapStatus === 'partial') row.append(el('span', 'Карта неполная.'));
+    if (candidates.mapStatus === 'unknown') row.append(el('span', 'Полнота карты неизвестна.'));
+    if (truncation?.graph) row.append(el('span', 'Проверена только часть графа.'));
+    summary.append(row);
+  }
+  const runtime = counts.runtime;
+  if (!runtime) return;
+  const report = {
+    'not-found': 'Отчёт Cobertura не найден.',
+    'search-incomplete': 'Поиск отчётов Cobertura не завершён.',
+    rejected: 'Отчёты Cobertura отклонены.',
+    parsed: 'Отчёты Cobertura прочитаны.',
+    partial: 'Отчёты Cobertura обработаны частично.',
+  }[runtime.reportStatus];
+  const row = el('div', undefined, 'coverage-evidence');
+  if (report) row.append(el('strong', report));
+  if (runtime.conditionCoverage === 'unknown') row.append(el('span', 'Покрытие условий неизвестно.'));
+  row.append(el('span', 'Запуск отдельных тестов не подтверждён.'));
+  summary.append(row);
+}
+
 /** Страница условий: безопасный текст, локальная фильтрация, отдельные доказательства источника/отчёта/тестов. */
 export class CoverageView {
   constructor(elements, { onSelect = () => {}, onPage = () => {}, onRuntimeFilter = () => {}, onSource = async () => null } = {}) {
@@ -160,10 +201,14 @@ export class CoverageView {
     const counts = this.data.summary || {};
     const summary = this.elements.summary;
     summary.replaceChildren();
-    for (const [key, label] of [['conditions', 'условий'], ['methods', 'методов'], ['tests', 'объявлений тестов в инвентаре'], ['reports', 'отчётов']]) {
+    for (const [key, label] of [['conditions', 'Условия'], ['methods', 'Методы'], ['reports', 'Отчёты']]) {
       const fallback = this.data[key]?.length || 0;
-      summary.append(el('span', `${counts[key] ?? fallback} ${label}`, 'coverage-stat'));
+      summary.append(el('span', `${label} · ${counts[key] ?? fallback}`, 'coverage-stat'));
     }
+    const inventory = counts.testsByKind;
+    const label = inventory ? `Тесты C# · ${inventory.unit} / Сценарии Gherkin · ${inventory.gherkin}`
+      : `Объявления C# и Gherkin · ${counts.tests ?? this.data.tests?.length ?? 0}`;
+    summary.append(el('span', label, 'coverage-stat'));
     const statuses = { covered: 0, partial: 0, uncovered: 0, unknown: 0 };
     for (const condition of this.data.conditions || []) {
       const status = Object.hasOwn(statuses, condition.runtime?.status) ? condition.runtime.status : 'unknown';
@@ -180,12 +225,16 @@ export class CoverageView {
     if (counts.conditions > (this.data.conditions || []).length) {
       summary.append(el('span', `Возвращено ${(this.data.conditions || []).length} из ${counts.conditions} найденных условий`, 'coverage-stat'));
     }
-    if (this.data.scope?.mode === 'node-chain') summary.append(el('p', 'Условия относятся к выбранной цепочке; инвентарь тестов — к просканированным файлам репозитория. Связи с условиями показаны отдельно.', 'coverage-muted'));
+    evidenceSummary(summary, counts, this.data.truncation);
+    if (this.data.scope?.mode === 'node-chain') summary.append(el('p', 'Цепочка ограничивает только условия. Объявления и статические кандидаты относятся ко всей проверенной части репозитория.', 'coverage-muted'));
     const warnings = [...(this.data.warnings || [])];
     if (this.data.status !== 'ready' || Object.values(this.data.truncation || {}).some(Boolean)) {
       warnings.unshift('Анализ ограничен: найденные элементы не являются полным инвентарём репозитория.');
     }
-    if (!(this.data.reports || []).some(report => report.status === 'parsed' || report.status === 'partial')) {
+    if (this.data.truncation?.catalogue) {
+      warnings.unshift('Каталог усечён. Часть сценариев Gherkin и локальных отчётов могла не попасть в выборку.');
+    }
+    if (!counts.runtime && !(this.data.reports || []).some(report => report.status === 'parsed' || report.status === 'partial')) {
       warnings.unshift('Нет принятого отчёта выполнения. Покрытие условий неизвестно.');
     }
     this.elements.warnings.replaceChildren(...warnings.slice(0, 12).map(warning => el('p', String(warning))));
@@ -289,7 +338,7 @@ export class CoverageView {
     this.testPage = Math.min(this.testPage, pages - 1);
     this.elements.tests.replaceChildren();
     for (const test of tests.slice(this.testPage * PAGE_SIZE, (this.testPage + 1) * PAGE_SIZE)) this.elements.tests.append(this.testCard(test));
-    if (!tests.length) this.elements.tests.append(el('p', 'Тестов с выбранными фильтрами нет.'));
+    if (!tests.length) this.elements.tests.append(el('p', 'В выборке нет подходящих объявлений C# и сценариев Gherkin.'));
     this.elements.testsCount.textContent = `${tests.length} из ${(this.data.tests || []).length} объявлений · страница ${this.testPage + 1} из ${pages}`;
     if (pages > 1) this.pagination(this.elements.tests, this.testPage, pages, next => { this.testPage = next; this.renderInventory(); });
   }

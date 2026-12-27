@@ -61,8 +61,10 @@ class Steps {
         {'id': 'negative', 'kind': 'method', 'label': 'Negative()', 'file': 'CalculatorTests.cs', 'line': 2},
         {'id': 'zero', 'kind': 'method', 'label': 'Zero()', 'file': 'CalculatorTests.cs', 'line': 4},
         {'id': 'step', 'kind': 'method', 'label': 'Calculate()', 'file': 'Steps.cs', 'line': 3},
+        {'id': 'suite', 'kind': 'file', 'provider': 'native-csharp', 'file': 'CalculatorTests.cs', 'line': 1},
     ], 'edges': [{'source': identifier, 'target': 'run', 'relation': 'calls'}
                  for identifier in ('negative', 'zero', 'step')], 'metadata': original['metadata']}
+    graph['edges'].append({'source': 'suite', 'target': 'negative', 'relation': 'test_case', 'name': 'xunit.Fact'})
     store.write_json(snapshot, graph)
     state.projects[project_id]['path'] = str(root)
     store.write_json(state.registry, state.projects)
@@ -123,6 +125,12 @@ def test_coverage_real_stdio_pages_details_and_changed_analysis(coverage_stdio_s
                 summary = await coverage()
                 assert summary['summary']['conditionsByStatus'] == {'partial': 1, 'uncovered': 1, 'covered': 1, 'unknown': 0}
                 assert summary['summary']['testsByKind'] == {'unit': 2, 'gherkin': 2}
+                assert summary['summary']['tests'] == 4
+                assert summary['summary']['inventoryScope'] == {'unit': 'C#', 'gherkin': 'Gherkin'}
+                assert summary['summary']['staticCandidates']['byFramework'] == {'xunit': 1}
+                assert summary['summary']['staticCandidates']['byProvider'] == {'native-csharp': 1}
+                assert summary['summary']['runtime'] == {
+                    'reportStatus': 'parsed', 'conditionCoverage': 'reported', 'testExecution': 'unknown'}
                 assert len(summary['analysisId']) == 64
                 assert summary['records'] == []
                 seen, offset = [], 0
@@ -155,6 +163,7 @@ def test_coverage_real_stdio_pages_details_and_changed_analysis(coverage_stdio_s
                 assert rejected.isError and 'analysisId=' in rejected.content[0].text
                 fresh = await coverage(section='conditions')
                 assert fresh['analysisId'] != summary['analysisId']
+                assert fresh['summary']['runtime']['conditionCoverage'] == 'unknown'
                 assert all(row['runtime']['status'] == 'unknown' for row in fresh['records'])
                 assert (await coverage(section='conditions', runtimeStatus='uncovered'))['records'] == []
 

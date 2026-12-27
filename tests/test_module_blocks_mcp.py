@@ -13,7 +13,9 @@ def test_blocks_across_both_scopes(atlas_server, tmp_path):
     port, _ = atlas_server
     root = tmp_path / 'block-checkout'
     for path, source in [('service/entry.py', 'from logic.calc import start\nstart()\n'),
-                         ('logic/calc.py', 'def start():\n    return 1\n')]:
+                         ('logic/calc.py', 'def start():\n    return 1\n'),
+                         ('src/main.c', '#include "../include/api.h"\n'),
+                         ('include/api.h', 'void work(void);\n')]:
         file = root / path
         file.parent.mkdir(parents=True)
         file.write_text(source, encoding='utf-8')
@@ -45,6 +47,12 @@ def test_blocks_across_both_scopes(atlas_server, tmp_path):
                 call = detail['nextCalls'][0]
                 imports = unpack(await client.call_tool(call['tool'], call['arguments']))
                 assert imports['items'][0]['targetFile'] == 'logic/calc.py'
+                headers = unpack(await client.call_tool(tool, dict(pin, blockId='src', depth=1, grouping='folder')))
+                call = headers['nextCalls'][0]
+                assert call['arguments']['collection'] == 'includes' and call['arguments']['depth'] == 1
+                evidence = unpack(await client.call_tool(call['tool'], call['arguments']))
+                site, = evidence['items']
+                assert (site['file'], site['line'], site['targetFile']) == ('src/main.c', 1, 'include/api.h')
             finally:
                 await client.call_tool('finish_checkout_map', scope)
 

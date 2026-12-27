@@ -10,6 +10,8 @@ import tempfile
 from threading import Event, Lock, Thread
 import time
 
+from .process_children import descendants
+
 
 class SemanticProcessError(RuntimeError):
     """A stable reason code without leaking local command arguments into map status."""
@@ -195,7 +197,7 @@ def run_bounded(command, *, cwd, timeout=3, max_output_bytes=1024 * 1024,
                 rss = 0
                 try:
                     rss = observed.memory_info().rss
-                    for child in observed.children(recursive=True):
+                    for child in descendants(observed, psutil):
                         children[child.pid] = child
                         try:
                             rss += child.memory_info().rss

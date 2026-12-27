@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from atlas.grouping import GROUPING_VERSION
+from atlas.agent_views import AgentViewStore
 from atlas.progressive_map import write_progressive_map
 from atlas.progressive_map_api import register_progressive_map_routes
 from atlas.store import ProjectStore, StoreError
@@ -40,6 +41,7 @@ def project(tmp_path):
     snapshot.write_text(json.dumps(graph), encoding='utf-8')
     store.projects['example'] = {'id': 'example', '_graph': str(snapshot)}
     app = FastAPI()
+    app.state.agent_views = AgentViewStore(tmp_path)
 
     @app.exception_handler(StoreError)
     async def store_error(request, error):
@@ -280,6 +282,124 @@ def test_full_map_traces_outgoing_dependencies_across_windows(project):
         for second in projects[index + 1:]:
             assert (first['x'] + first['width'] <= second['x'] or second['x'] + second['width'] <= first['x']
                     or first['y'] + first['height'] <= second['y'] or second['y'] + second['height'] <= first['y'])
+
+
+def test_key_map_direction_switches_across_windows_and_pattern(project, monkeypatch):
+    """
+    Check both projections against a cycle, parallel edges and a structural parent.
+
+    The project fixture uses separate files so each particle corresponds to one symbol.
+    monkeypatch rejects canonical graph reads after the preview has been published.
+    """
+    client, store, snapshot, graph = project
+    graph['nodes'].extend({'id': key, 'label': key} for key in ('d', 'owner'))
+    for node in graph['nodes']:
+        node['file'] = f"src/{node['id']}.py"
+    graph['edges'] = [
+        {'source': 'a', 'target': 'b', 'relation': 'calls'},
+        {'source': 'c', 'target': 'a', 'relation': 'calls'},
+        {'source': 'c', 'target': 'a', 'relation': 'uses'},
+        {'source': 'd', 'target': 'c', 'relation': 'calls'},
+        {'source': 'c', 'target': 'd', 'relation': 'calls'},
+        {'source': 'owner', 'target': 'a', 'relation': 'defines'},
+        {'source': 'a', 'target': 'a', 'relation': 'calls'},
+    ]
+    snapshot.write_text(json.dumps(graph), encoding='utf-8')
+    write_progressive_map(store.data_dir, snapshot, graph)
+    monkeypatch.setattr('atlas.progressive_map.read_snapshot', lambda *_: pytest.fail('unexpected hydration'))
+    base = '/api/projects/example/map-key-'
+    scope = {'snapshotId': 'rev1'}
+    bounds = client.get(base + 'layout', params=scope).json()['bounds']
+    window = {**scope, 'level': 'symbols', 'x': 0, 'y': 0, 'right': bounds['width'], 'bottom': bounds['height']}
+    incoming = {'dependencyRoot': 0, 'dependencyDirection': 'incoming'}
+    for route, params in (('window', window), ('pattern', scope)):
+        url = base + route
+        plain = client.get(url, params=params).json()
+        assert client.get(url, params={**params, 'dependencyDirection': 'incoming'}).json() == plain
+        default = client.get(url, params={**params, 'dependencyRoot': 0}).json()
+        assert default['dependencyCount'] == 1
+        assert client.get(url, params={**params, **incoming}).json()['dependencyCount'] == 2
+        assert client.get(url, params={**params, 'dependencyRoot': 0, 'dependencyDirection': 'outgoing'}).json() == default
+        assert client.get(url, params={**params, 'dependencyRoot': 0, 'dependencyDirection': 'both'}).status_code == 422
+        assert client.get(url, params={**params, **incoming, 'snapshotId': 'old'}).status_code == 409
+
+    page = client.get(base + 'window', params={**window, **incoming}).json()
+    nodes = {node['id']: node for node in page['nodes']}
+    assert {name for name, node in nodes.items() if node['focused']} == {'a', 'c', 'd'}
+    scene = client.get(base + 'pattern', params=scope).json()
+    files = {item['block']['file']: item['block']['id'] for item in scene['files']}
+    focus = client.get(base + 'pattern', params={**scope, **incoming}).json()
+    assert focus['rootFile'] == files['src/a.py']
+    assert set(focus['focusedFiles']) == {files[f'src/{key}.py'] for key in ('a', 'c', 'd')}
+    root = nodes['a']
+    cropped = client.get(base + 'window', params={**window, **incoming,
+        'x': root['x'] - 1, 'y': root['y'] - 1, 'right': root['x'] + 1, 'bottom': root['y'] + 1}).json()
+    assert [node['id'] for node in cropped['nodes']] == ['a']
+    assert cropped['dependencyCount'] == 2
+    assert {(edge['source'], edge['target']) for edge in cropped['boundaryEdges'] if edge['focused']} == {('c', 'a')}
+
+
+def test_incoming_focus_refreshes_when_snapshot_is_replaced(project):
+    """
+    Reusing the project fixture's path and root must invalidate the index and cached mask.
+    """
+    client, store, snapshot, graph = project
+    url = '/api/projects/example/map-key-pattern'
+    params = {'snapshotId': 'rev1', 'dependencyRoot': 0, 'dependencyDirection': 'incoming'}
+    assert client.get(url, params=params).json()['dependencyCount'] == 0
+    graph['edges'].append({'source': 'c', 'target': 'a', 'relation': 'uses'})
+    snapshot.write_text(json.dumps(graph), encoding='utf-8')
+    write_progressive_map(store.data_dir, snapshot, graph)
+    assert client.get(url, params=params).json()['dependencyCount'] == 1
+
+
+def test_incoming_index_upgrades_legacy_layout_atomically(project):
+    """
+    Preserve the project fixture's old layout on failure, then retry from its unchanged preview.
+    """
+    from contextlib import closing
+    import sqlite3
+    from unittest.mock import patch
+    from atlas.map_storage import KEY_MAP_INDEX, PREVIEW_INDEX
+    from atlas.progressive_map import _source_identity
+
+    client, store, snapshot, graph = project
+    write_progressive_map(store.data_dir, snapshot, graph)
+    preview = snapshot.parent / PREVIEW_INDEX
+    originals = snapshot.read_bytes(), preview.read_bytes()
+    sidecar = snapshot.parent / KEY_MAP_INDEX
+    with closing(sqlite3.connect(sidecar)) as db:
+        db.execute('CREATE TABLE layout (identity TEXT PRIMARY KEY, data TEXT NOT NULL)')
+        db.execute('INSERT INTO layout VALUES (?, ?)', (_source_identity(snapshot) + ':patterns-2', '{}'))
+        db.commit()
+    legacy = sidecar.read_bytes()
+    url = '/api/projects/example/map-key-pattern'
+    params = {'snapshotId': 'rev1', 'dependencyRoot': 1, 'dependencyDirection': 'incoming'}
+    with patch('atlas.key_map_view.build_layout', side_effect=sqlite3.OperationalError('staging failed')):
+        assert client.get(url, params=params).status_code == 503
+    assert sidecar.read_bytes() == legacy
+    assert client.get(url, params=params).json()['dependencyCount'] == 1
+    assert (snapshot.read_bytes(), preview.read_bytes()) == originals
+
+
+@pytest.mark.parametrize('outgoing,incoming,expected', [
+    (40, 40, []), (41, 40, ['outgoing']), (40, 41, ['incoming']), (41, 41, ['outgoing', 'incoming']),
+])
+def test_key_map_neighbor_overflow_by_direction(project, outgoing, incoming, expected):
+    """
+    Check the project fixture's outgoing and incoming row counts against the expected overflow list.
+    """
+    client, store, snapshot, graph = project
+    graph['nodes'].extend({'id': str(i), 'label': str(i)} for i in range(max(outgoing, incoming)))
+    graph['edges'] = [{'source': 'a', 'target': str(i), 'relation': 'calls'} for i in range(outgoing)]
+    graph['edges'].extend({'source': str(i), 'target': 'a', 'relation': 'calls'} for i in range(incoming))
+    snapshot.write_text(json.dumps(graph), encoding='utf-8')
+    write_progressive_map(store.data_dir, snapshot, graph)
+    result = client.get('/api/projects/example/map-key-neighbors', params={'snapshotId': 'rev1', 'ordinal': 0}).json()
+    assert result['truncated'] is bool(expected)
+    assert result['truncatedDirections'] == expected
+    for direction in ('incoming', 'outgoing'):
+        assert sum(peer['direction'] == direction for peer in result['neighbors']) == 40
 
 
 def test_legacy_bootstrap_and_snapshot_fence(project):
@@ -693,3 +813,129 @@ def test_close_drains_background_refresh(project, monkeypatch):
     assert snapshot.with_name(progressive_map._FILENAME).is_file()
     with store.maintenance.exclusive():
         assert store.maintenance.workers == 0
+
+
+@pytest.fixture
+def journey(project, monkeypatch):
+    """A cycle, parallel edges, a longer detour, and a structural shortcut off the valid path."""
+    client, store, snapshot, graph = project
+    graph['nodes'].extend({'id': key, 'label': key} for key in ('d', 'e', 'f', 'g'))
+    for node in graph['nodes']:
+        node['file'] = node['id'] + '.py'
+    graph['edges'] = [
+        {'source': a, 'target': b, 'relation': 'calls'} for a, b in
+        ('ab', 'ac', 'bd', 'cd', 'df', 'fb', 'de', 'ea', 'bc')
+    ] + [
+        {'source': 'a', 'target': 'b', 'relation': 'uses'},
+        {'source': 'a', 'target': 'e', 'relation': 'contains'},
+    ]
+    snapshot.write_text(json.dumps(graph), encoding='utf-8')
+    write_progressive_map(store.data_dir, snapshot, graph)
+    monkeypatch.setattr('atlas.progressive_map.read_snapshot', lambda *_: pytest.fail('unexpected hydration'))
+    monkeypatch.setattr(store, 'comparison_snapshot', lambda *_: pytest.fail('unexpected full graph'))
+    return client, store, '/api/projects/example/map-key-', {'snapshotId': 'rev1', 'dependencyRoot': 0}
+
+
+def test_directed_path_status_and_budget(journey, monkeypatch):
+    """A hop limit is distinct from disconnection, missing data and an exhausted search budget."""
+    client, _, base, scope = journey
+
+    def path(**params):
+        return client.get(base+'path', params={**scope, 'dependencyTarget': 4, **params})
+
+    result = path(dependencyDepth=3).json()
+    assert result['status'] == 'found' and result['distance'] == 3
+    assert [n['id'] for n in result['nodes']] == ['a', 'b', 'd', 'e']
+    assert path(dependencyDepth=2).json()['status'] == 'depth-exhausted'
+    assert path(dependencyTarget=6).json()['status'] == 'no-path'
+    assert path(dependencyTarget=0, dependencyDepth=0).json()['distance'] == 0
+    assert path(dependencyTarget=91).status_code == 404
+    assert path(snapshotId='stale').status_code == 409
+    assert path(dependencyDepth=120).status_code == 422
+    assert path(dependencyDirection='incoming').json()['distance'] == 1
+    monkeypatch.setattr('atlas.key_map_walk.EDGE_BUDGET', 1)
+    limited = path(dependencyTarget=3).json()
+    assert limited['status'] == 'budget-exhausted' and not limited['nodes']
+
+
+def test_path_focus_and_depth_use_same_graph(journey):
+    """Ensure chords and the closing edge of the cycle stay muted at every zoom."""
+    client, _, base, scope = journey
+    window = dict(level='symbols', x=0, y=0, right=100000, bottom=100000)
+    for depth, count in [(0, 0), (1, 2), (2, 3), (3, 5), (1, 2)]:
+        for route, extra in [('window', window), ('pattern', {})]:
+            result = client.get(base+route, params={**scope, **extra, 'dependencyDepth': depth})
+            assert result.json()['dependencyCount'] == count
+    params = {**scope, 'dependencyTarget': 4}
+    scene = client.get(base+'window', params={**params, **window}).json()
+    assert {n['id'] for n in scene['nodes'] if n['focused']} == set('abde')
+    assert {(e['source'], e['target']) for e in scene['edges'] if e['focused']} == {
+        ('a', 'b'), ('b', 'd'), ('d', 'e')}
+    pattern = client.get(base+'pattern', params=params).json()
+    assert len(pattern['focusedFileEdges']) == 3
+    files = client.get(base+'window', params={**params, **window, 'level':'files'}).json()
+    assert sum(edge['focused'] for edge in files['blockLinks']) == 3
+    assert client.get(base+'pattern', params={'snapshotId':'rev1','dependencyDepth':1}).status_code == 400
+
+
+def test_independent_path_and_manual_views(journey):
+    """Saved ordinals preserve repeat visits and do not pull in unrelated edges or projects."""
+    client, store, base, scope = journey
+    api = base+'view'
+    params = dict(scope, title='Via D', dependencyRoot=4, dependencyTarget=0, dependencyDirection='incoming')
+    view = client.post(api, json=params).json()['view']
+    assert view['metadata']['journey']['nodeIds'] == ['e', 'd', 'b', 'a']
+    assert view['metadata']['sourceNodeCount'] == 7
+    assert all(e['relation'] != 'contains' and e['source'] != 'e' for e in view['edges'])
+    assert [n['id'] for n in view['nodes']] == ['e','d','b','a']
+    assert view['nodes'][-1]['codeProjectId'] == 'p'
+    near = client.post(api, json=dict(scope, title='One', dependencyDepth=1)).json()['view']
+    assert near['metadata']['journey']['kind'] == 'neighborhood'
+    assert set(n['id'] for n in near['nodes']) == set('abc')
+    manual = {'snapshotId':'rev1','ordinals':[0,1,0,2],'title':'Visited'}
+    recorded = client.post(api, json=manual).json()['view']
+    assert recorded['metadata']['journey']['nodeIds'] == ['a','b','a','c']
+    assert {e['source'] for e in recorded['edges']} == {'a'}
+    assert client.post(api, json=dict(manual, ordinals=[0,6])).status_code == 400
+    assert client.post(api, json=dict(manual, ordinals=[999])).status_code == 404
+    assert client.post(api, json=dict(manual, dependencyRoot=0)).status_code == 422
+    assert client.post(api, json=dict(params, snapshotId='rev0')).status_code == 409
+    assert client.post(api, json=dict(params, dependencyDepth=1)).status_code == 400
+    store.projects.pop('example')
+    assert client.app.state.agent_views.get(view['id']) == view
+    assert len(client.app.state.agent_views.list()['views']) == 3
+
+
+def test_path_not_limited_to_neighbor_panel(project):
+    """Search beyond the 40 direct previews and never silently truncate a large view."""
+    client, store, snapshot, graph = project
+    graph['nodes'] += [{'id': f'n{i}', 'label': f'Node {i}'} for i in range(150)]
+    graph['edges'] = [{'source': 'a','target': n['id'], 'relation': 'calls'} for n in graph['nodes'][1:]]
+    snapshot.write_text(json.dumps(graph), encoding='utf-8')
+    write_progressive_map(store.data_dir, snapshot, graph)
+    params = dict(snapshotId='rev1',dependencyRoot=0,dependencyDepth=1)
+    base = '/api/projects/example/map-key-'
+    result = client.get(base+'path',params=dict(params,dependencyTarget=152)).json()
+    assert result['nodes'][-1]['id'] == 'n149'
+    assert client.post(base+'view',json=dict(params,title='Too many')).status_code == 400
+    assert not client.app.state.agent_views.list()['views']
+
+
+def test_longest_savable_path_includes_both_endpoints(project):
+    """119 hops fit exactly, and a farther target must never produce a shortened view."""
+    client, store, snapshot, graph = project
+    graph['nodes'] = [{'id': f'n{i}', 'label': f'Node {i}'} for i in range(121)]
+    graph['edges'] = [{'source': f'n{i}', 'target': f'n{i+1}', 'relation': 'calls'} for i in range(120)]
+    snapshot.write_text(json.dumps(graph), encoding='utf-8')
+    write_progressive_map(store.data_dir, snapshot, graph)
+    base = '/api/projects/example/map-key-'
+    params = dict(snapshotId='rev1', dependencyRoot=0, dependencyTarget=119)
+    path = client.get(base+'path', params=params).json()
+    assert path['distance'] == 119
+    view = client.post(base+'view', json=dict(params, title='Exact fit')).json()['view']
+    assert view['metadata']['journey']['nodeIds'] == [f'n{i}' for i in range(120)]
+    assert len(view['edges']) == 119
+    params['dependencyTarget'] = 120
+    assert client.get(base+'path', params=params).json()['status'] == 'depth-exhausted'
+    assert client.post(base+'view', json=dict(params, title='Over limit')).status_code == 400
+    assert len(client.app.state.agent_views.list()['views']) == 1

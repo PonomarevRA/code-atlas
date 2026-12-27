@@ -62,6 +62,53 @@ def project_directories(root: Path, project_id: str) -> tuple[Path, ...]:
                                                        ("maps", "projects", project_id)))
 
 
+def published_snapshots(root: Path, project: dict, candidate: Path | None = None) -> dict[str, str]:
+    """
+    Copy the publication history for an offline inventory or a single registry commit.
+
+    Args:
+        root: Application storage root.
+        project: Private registration. Its current pointer confirms a legacy revision
+            even when a later rebuild failed. Sibling directories prove nothing.
+        candidate: Graph being committed with the new current pointer, if any.
+    Returns:
+        Snapshot IDs and relative graph paths that survive relocation of the data root.
+        Mutating this copy cannot expose a failed registry write to readers.
+    """
+    accepted = dict(project.get('_publishedSnapshots', {}))
+    for value in (project.get('_graph'), candidate):
+        if value:
+            path = Path(value)
+            if path.is_relative_to(root):
+                accepted[path.parent.name] = path.relative_to(root).as_posix()
+    return accepted
+
+
+def historical_graph(root: Path, project: dict, snapshot_id: str) -> Path | None:
+    """
+    Resolve a previously committed revision in its original project layout.
+
+    Args:
+        root: Application storage root.
+        project: Registration owning the requested history.
+        snapshot_id: Validated historical revision ID.
+    Returns:
+        The exact registered file, or None for unpublished, unsafe or missing paths.
+    """
+    relative = project.get('_publishedSnapshots', {}).get(snapshot_id)
+    if not isinstance(relative, str):
+        return None
+    try:
+        for directory in project_directories(root, project['id']):
+            graph = directory / snapshot_id / 'atlas-graph.json'
+            if graph.relative_to(root).as_posix() == relative:
+                path = checked_path(directory, snapshot_id, graph.name, directory=False)
+                return path if path.is_file() else None
+    except ValueError:
+        return None
+    return None
+
+
 def _snapshots(root: Path, projects: dict):
     """Inspect only registered IDs in legacy and new layouts; unknown directories are untouched."""
     for project_id, project in projects.items():
@@ -90,7 +137,17 @@ def _cache_candidates(root: Path, projects: dict):
 
 
 def storage_report(data_dir: Path) -> dict:
-    """Return a read-only inventory; a report alone never authorizes deletion of arbitrary files."""
+    """
+    Count physical snapshot directories separately from registry-confirmed publications.
+
+    Args:
+        data_dir: Atlas storage root to inspect without modifying any files.
+    Returns:
+        Disk usage, cache candidates and snapshot counts. Unpublished directories include
+        failed or interrupted builds and legacy history without proof of acceptance.
+    Raises:
+        RuntimeError: The project registry is a link or has an invalid structure.
+    """
     root = Path(data_dir).resolve()
     registry = root / 'projects.json'
     if not _contained(registry, root):
@@ -102,8 +159,18 @@ def storage_report(data_dir: Path) -> dict:
     for path, kind in _cache_candidates(root, projects):
         candidates.append({'path': path.relative_to(root).as_posix(), 'kind': kind,
                            'bytes': _size(path)})
+    published = set()
+    for project in projects.values():
+        published.update(published_snapshots(root, project).values())
+    total = accepted = 0
+    for directory, _ in _snapshots(root, projects):
+        total += 1
+        graph = directory / 'atlas-graph.json'
+        if graph.relative_to(root).as_posix() in published:
+            accepted += 1
     return {'dataDirectory': str(root), 'newProjectsDirectory': str(root / 'maps' / 'projects'),
-            'projectCount': len(projects), 'snapshotCount': sum(1 for _ in _snapshots(root, projects)),
+            'projectCount': len(projects), 'snapshotCount': total,
+            'publishedSnapshotCount': accepted, 'unpublishedSnapshotCount': total - accepted,
             'totalBytes': _size(root), 'reclaimableBytes': sum(row['bytes'] for row in candidates),
             'candidates': candidates,
             'preserved': ['source-repositories', 'snapshots', 'raw-graphs', 'mcp-projections',

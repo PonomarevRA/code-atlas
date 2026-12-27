@@ -10,7 +10,7 @@ MAX_EDGES = 50_000
 MAX_UNITS = 2_000
 MAX_SOURCE_NODES = 100_000
 MAX_SOURCE_EDGES = 500_000
-DEPENDENCIES = frozenset({'calls', 'imports', 'references', 'inherits', 'implements', 'depends_on'})
+DEPENDENCIES = frozenset({'calls', 'imports', 'includes', 'references', 'inherits', 'implements', 'depends_on'})
 CONTAINMENT = frozenset({'contains', 'defines', 'method', 'case_of'})
 CLASS_KINDS = frozenset({'class', 'interface', 'struct', 'record'})
 

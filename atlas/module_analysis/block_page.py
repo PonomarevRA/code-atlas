@@ -44,32 +44,46 @@ def _responsibility(block):
 
 def _neighbor(edge, key):
     """Show a bounded witness without copying the full set of raw symbol IDs."""
-    evidence = [{k: site[k] for k in ('file', 'line', 'targetFile')} for site in edge['evidence'][:2]]
+    fields = ('file', 'line', 'targetFile')
+    if edge.get('relation') == 'includes':
+        fields += ('relation', 'provider', 'confidence')
+    evidence = [{k: site[k] for k in fields} for site in edge['evidence'][:2]]
     return {'id': edge[key], 'count': edge['count'], 'evidence': evidence}
 
 
-def _summary(block, incoming, outgoing):
-    """Counts are distinct neighbor blocks; edge weights represent import sites."""
+def _neighbors(view):
+    """Index both directions while keeping imports and header inclusions in separate lists."""
+    groups = {name: defaultdict(list) for name in ('incoming', 'outgoing', 'incomingIncludes', 'outgoingIncludes')}
+    for edges, suffix in ((view['edges'], ''), (view['includeEdges'], 'Includes')):
+        for edge in edges:
+            groups['incoming' + suffix][edge['target']].append(edge)
+            groups['outgoing' + suffix][edge['source']].append(edge)
+    return groups
+
+
+def _summary(block, groups):
+    """Counts are distinct neighbor blocks per relation; edge weights represent sites."""
     key = block['id']
     return {'id': key, 'label': key.rsplit('/', 1)[-1], 'responsibility': _responsibility(block),
             'fileCount': len(block['files']), 'interfaceCount': len(block['interfaces']),
-            'incomingCount': len(incoming.get(key, ())), 'outgoingCount': len(outgoing.get(key, ()))}
+            **{name + 'Count': len(edges.get(key, ())) for name, edges in groups.items()}}
 
 
-def _detail(block, incoming, outgoing, imports, graph, cancelled):
+def _detail(block, groups, imports, graph, cancelled):
     """Fetch recommendations only on explicit selection of the block."""
     from .cohesion import recommendations
 
-    item = _summary(block, incoming, outgoing)
+    item = _summary(block, groups)
     key = block['id']
     item.update(files=block['files'][:30], interfaces=block['interfaces'][:20],
                 recommendations=recommendations(block, imports, graph, cancelled))
-    for name, edges, other in [('incoming', incoming[key], 'source'), ('outgoing', outgoing[key], 'target')]:
-        ordered = sorted(edges, key=lambda e: (-e['count'], e[other]))
+    for name, edges in groups.items():
+        other = 'source' if name.startswith('incoming') else 'target'
+        ordered = sorted(edges[key], key=lambda e: (-e['count'], e[other]))
         item[name] = [_neighbor(edge, other) for edge in ordered[:20]]
-    item['truncated'] = any(item[name+'Count'] > len(item[field]) for name, field in
-                            [('file', 'files'), ('interface', 'interfaces'), ('incoming', 'incoming'), ('outgoing', 'outgoing')])
-    return bound_list_response(item, ('files', 'interfaces', 'incoming', 'outgoing', 'recommendations'), budget=56000)
+    item['truncated'] = (item['fileCount'] > len(item['files']) or item['interfaceCount'] > len(item['interfaces'])
+                         or any(item[name + 'Count'] > len(item[name]) for name in groups))
+    return bound_list_response(item, ('files', 'interfaces', *groups, 'recommendations'), budget=56000)
 
 
 def _page(body, values, coverage, render=None):
@@ -107,18 +121,15 @@ def block_page(graph, body, cancelled=None):
             raise ModuleAnalysisError('Unknown block at this depth', code='module_block_unknown', status=404)
     if body.collection == 'interfaces':
         return _page(body, block['interfaces'], coverage)
-    if body.collection == 'imports':
-        sites = view['imports']
+    if body.collection in ('imports', 'includes'):
+        sites = view[body.collection]
         if block:
             files = set(block['files'])
             sites = [s for s in sites if s['file'] in files or s['targetFile'] in files]
-        return _page(body, sites, coverage, _import_row)
-    incoming, outgoing = defaultdict(list), defaultdict(list)
-    for edge in view['edges']:
-        incoming[edge['target']].append(edge)
-        outgoing[edge['source']].append(edge)
+        return _page(body, sites, coverage, _import_row if body.collection == 'imports' else None)
+    groups = _neighbors(view)
     if block:
-        detail = _detail(block, incoming, outgoing, view['imports'], graph, cancelled)
+        detail = _detail(block, groups, view['imports'], graph, cancelled)
         return _page(body, [detail], coverage)
     blocks = sorted(view['blocks'], key=lambda b: (-len(b['files']), b['id']))
-    return _page(body, blocks, coverage, lambda b: _summary(b, incoming, outgoing))
+    return _page(body, blocks, coverage, lambda b: _summary(b, groups))

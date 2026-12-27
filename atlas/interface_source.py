@@ -6,11 +6,14 @@ import re
 
 from .syntax_traversal import walk_named
 from .source_viewer import _source_path, _read_regular_file, SourceError
+from .interface_scope import CSharpSourceScope
 
-MAX_FILES = 1200
 MAX_BYTES = 32 * 1024 * 1024
 MAX_FILE_BYTES = 1024 * 1024
 MAX_AST_NODES = 1500000
+MAX_PREFILTER_BYTES = 128 * 1024 * 1024
+MAX_BUDGET_REJECTIONS = 32
+MAX_PROJECT_BYTES = 64 * 1024
 TYPE_KINDS = {"class_declaration", "interface_declaration", "struct_declaration", "record_declaration"}
 METHOD_KINDS = {"method_declaration", "constructor_declaration"}
 COLLECTIONS = {"IEnumerable", "IReadOnlyList", "IList", "ICollection", "IReadOnlyCollection", "List", "HashSet", "ImmutableArray"}
@@ -83,9 +86,11 @@ def source_files(graph: dict) -> list[str]:
 
 
 def interface_source_stamp(root: Path, graph: dict) -> list[list]:
-    """Дешёвый stat stamp для внешнего cache; не заменяет fingerprint прочитанного содержимого."""
+    """Cover every candidate so additions outside the previous analysis window invalidate the stamp."""
     result = []
-    for file in source_files(graph)[:MAX_FILES]:
+    projects = {file for file in graph.get("metadata", {}).get("sourceFileHashes") or ()
+                if file.lower().endswith(".csproj")}
+    for file in sorted(set(source_files(graph)) | projects):
         try:
             source_root, relative = _source_path(root, {"file": file})
             stat = (source_root / relative).stat()
@@ -95,16 +100,62 @@ def interface_source_stamp(root: Path, graph: dict) -> list[list]:
     return result
 
 
+def _source_bytes(root, file, max_bytes=MAX_FILE_BYTES):
+    """Read one safe project source with the same limit used by the syntax model."""
+    source_root, relative = _source_path(root, {"file": file})
+    return _read_regular_file(source_root, relative, max_bytes)
+
+
+def _hash_source(digest, file, source):
+    """Bind both the file's path and bytes to the enrichment fingerprint."""
+    content_hash = hashlib.sha256(source)
+    digest.update(file.encode())
+    digest.update(b"\0")
+    digest.update(content_hash.digest())
+    return content_hash.hexdigest()
+
+
+def _indexed_receiver_priority(root, scope, digest):
+    """Scan known contract participants and prioritize manageable groups with receiver hints."""
+    bytes_read = files_read = 0
+    incomplete = False
+    cohorts = set()
+    for file in sorted(scope.contracts):
+        remaining = MAX_PREFILTER_BYTES - bytes_read
+        if remaining <= 0:
+            incomplete = True
+            break
+        try:
+            source = _source_bytes(root, file, min(remaining, MAX_FILE_BYTES))
+        except (OSError, SourceError):
+            incomplete = True
+            continue
+        files_read += 1
+        bytes_read += len(source)
+        _hash_source(digest, file, source)
+        for cohort in scope.indexed_receiver_cohorts(file, source):
+            cohorts.add((len(cohort), file, cohort))
+    preferred = {}
+    seen_cohorts = set()
+    for _, file, cohort in sorted(cohorts):
+        preferred[file] = None
+        if cohort not in seen_cohorts:
+            preferred.update(dict.fromkeys(cohort))
+            seen_cohorts.add(cohort)
+    return preferred, files_read, bytes_read, incomplete
+
+
 class SourceModel:
     """Сохраняет AST объявления и связывает их только с подтверждёнными raw IDs снимка."""
 
-    def __init__(self, root: Path, graph: dict):
+    def __init__(self, root: Path, graph: dict, *, focus_indexed_receivers=False):
         """
         Загружает объявления C# в пределах бюджетов файлов, байтов и узлов AST.
 
         Args:
             root: Корень рабочей копии для чтения исходников.
             graph: Неизменяемый снимок с файлами и идентификаторами объявлений.
+            focus_indexed_receivers: Prioritize incomplete collection dispatch when enriching call sites.
         Raises:
             ImportError: Недоступна грамматика C# или Tree-sitter.
         """
@@ -114,34 +165,55 @@ class SourceModel:
         self.types, self.methods = [], []
         self.type_index = defaultdict(list)
         self.files = {}; self.bytes = 0; self.ast_nodes = 0; self.truncated = False; self.warnings = []
-        files = source_files(graph)
-        self.truncated |= len(files) > MAX_FILES
-        selected = set(files[:MAX_FILES])
+        self.manifest_files = self.manifest_bytes = 0
+        digest = hashlib.sha256()
+        hashes = graph.get("metadata", {}).get("sourceFileHashes") or {}
+
+        def read_manifest(file):
+            """Authorize a manifest only when its content still matches the snapshot."""
+            expected = hashes.get(file)
+            if not expected:
+                return None
+            try:
+                content = _source_bytes(root, file, MAX_PROJECT_BYTES)
+            except (OSError, SourceError):
+                return None
+            self.manifest_files += 1
+            self.manifest_bytes += len(content)
+            return content if _hash_source(digest, file, content) == expected else None
+
+        self.scope = CSharpSourceScope(graph, read_manifest, include_receiver_cohorts=focus_indexed_receivers)
+        self.candidate_files = len(self.scope.files)
+        self.scanned_files = 0
         self.nodes_by_name = defaultdict(list)
         self.method_owners = defaultdict(set)
         for edge in graph.get("edges", []):
             if edge.get("relation") == "method": self.method_owners[edge.get("target")].add(edge.get("source"))
-        for node in graph.get("nodes", []):
-            file = str(node.get("file") or node.get("source_file") or "")
-            if file in selected:
-                self.nodes_by_name[file, name_of(node.get("label", ""))].append(node)
-        digest = hashlib.sha256()
-        for file in files[:MAX_FILES]:
+        preferred, self.prefilter_files, self.prefilter_bytes, incomplete = _indexed_receiver_priority(root, self.scope, digest)
+        self.truncated |= incomplete
+        unretained = 0
+        for file in self.scope.ordered_files(preferred):
+            if self.bytes >= MAX_BYTES or self.ast_nodes >= MAX_AST_NODES:
+                self.truncated = True
+                break
             try:
-                source_root, relative = _source_path(root, {"file": file})
-                source = _read_regular_file(source_root, relative)
+                source = _source_bytes(root, file)
             except (OSError, SourceError):
                 self.truncated = True; continue
+            self.scanned_files += 1
+            _hash_source(digest, file, source)
             if self.bytes + len(source) > MAX_BYTES:
-                self.truncated = True; break
-            self.bytes += len(source)
+                self.truncated = True
+                unretained += 1
+                if unretained >= MAX_BUDGET_REJECTIONS:
+                    break
+                continue
             try:
                 source.decode("utf-8-sig")
             except UnicodeDecodeError:
                 self.truncated = True
                 self.warnings.append(f"Файл {file} не является UTF-8 C# исходником.")
                 continue
-            digest.update(file.encode()); digest.update(hashlib.sha256(source).digest())
             tree = self.parser.parse(source)
             if tree.root_node.has_error:
                 self.truncated = True
@@ -152,16 +224,32 @@ class SourceModel:
             count = 0
             for node in walk_named(tree.root_node):
                 count += 1
+                if self.ast_nodes + count > MAX_AST_NODES:
+                    break
                 if node.type in TYPE_KINDS:
                     declarations.append(node)
             if self.ast_nodes + count > MAX_AST_NODES:
-                self.truncated = True; break
+                self.truncated = True
+                unretained += 1
+                if unretained >= MAX_BUDGET_REJECTIONS:
+                    break
+                continue
+            self.bytes += len(source)
             self.ast_nodes += count
             self.files[file] = source
+            for node in self.scope.files[file]:
+                self.nodes_by_name[file, name_of(node.get("label", ""))].append(node)
             self._collect(file, source, tree.root_node, declarations)
         self.fingerprint = digest.hexdigest()
         for definition in self.types:
             self.type_index[(definition["qualifiedName"], len(definition["typeParameters"]))].append(definition)
+
+    def capture_stats(self):
+        """Expose separate counts for capture attempts, retained AST and the receiver prefilter."""
+        return {"files": len(self.files), "candidateFiles": self.candidate_files,
+                "scannedFiles": self.scanned_files, "bytes": self.bytes, "astNodes": self.ast_nodes,
+                "prefilterFiles": self.prefilter_files, "prefilterBytes": self.prefilter_bytes,
+                "facetManifestFiles": self.manifest_files, "facetManifestBytes": self.manifest_bytes}
 
     def _raw_id(self, file, declaration, name, *, is_type=False, owner_id=None):
         """Use exact Roslyn token coordinates and retain line-range matching for legacy snapshots."""
@@ -220,7 +308,7 @@ class SourceModel:
             parameters = next((child for child in declaration.named_children if child.type == "type_parameter_list"), None)
             type_parameters = [text(child.child_by_field_name("name") or child, source).strip() for child in parameters.named_children] if parameters else []
             base_list = next((child for child in declaration.named_children if child.type == "base_list"), None)
-            definition = {"id": self._raw_id(file, declaration, name, is_type=True), "name": name, "qualifiedName": ".".join([namespace, *reversed(parents), name]).strip("."), "namespace": namespace, "usings": usings, "typeParameters": type_parameters, "baseTypes": [text(child, source) for child in base_list.named_children] if base_list else [], "kind": "interface" if declaration.type == "interface_declaration" else "class", "file": file, "ast": declaration, "fields": {}, "methods": []}
+            definition = {"id": self._raw_id(file, declaration, name, is_type=True), "name": name, "qualifiedName": ".".join([namespace, *reversed(parents), name]).strip("."), "namespace": namespace, "usings": usings, "typeParameters": type_parameters, "baseTypes": [text(child, source) for child in base_list.named_children] if base_list else [], "kind": "interface" if declaration.type == "interface_declaration" else "class", "file": file, "ast": declaration, "fields": {}, "properties": {}, "methods": []}
             self.types.append(definition)
             body = declaration.child_by_field_name("body")
             for child in body.named_children if body else []:
@@ -230,6 +318,13 @@ class SourceModel:
                         field_type = text(variable.child_by_field_name("type"), source)
                         for item in variable.named_children:
                             if item.type == "variable_declarator": definition["fields"][text(item.child_by_field_name("name"), source)] = field_type
+                if child.type == "property_declaration" and not any(
+                    part.type == "explicit_interface_specifier"
+                    or (part.type == "modifier" and text(part, source) == "static")
+                    for part in child.named_children
+                ):
+                    property_name = text(child.child_by_field_name("name"), source)
+                    definition["properties"][property_name] = text(child.child_by_field_name("type"), source)
                 if child.type in METHOD_KINDS:
                     self._method(definition, child, source)
             # C# primary-constructor parameters are lexically accessible in instance members.
@@ -283,6 +378,10 @@ class SourceModel:
                 if base in BUILTINS: resolved = BUILTINS[base]
                 elif base in BUILTINS.values(): resolved = base
                 elif base in COLLECTIONS or (base.startswith("System.Collections.Generic.") and base.rsplit(".", 1)[-1] in COLLECTIONS): resolved = "collection:" + base.rsplit(".", 1)[-1]
+                elif base == "System.Action" or (base == "Action" and "System" in owner["usings"]
+                    and not any("=" in item and item.split("=", 1)[0].strip() == base for item in owner["usings"])):
+                    # Project definitions have already taken precedence over framework delegates.
+                    resolved = "System.Action"
                 else: return None
         if arguments:
             resolved_arguments = [self.resolve(argument, owner, substitution) for argument in arguments]
@@ -290,11 +389,27 @@ class SourceModel:
             resolved += "<" + ",".join(resolved_arguments) + ">"
         return resolved + ("[]" if array else "")
 
-    def definition(self, resolved: str) -> dict | None:
-        """Возвращает единственное объявление точной qualified name/generic arity."""
+    def definition(self, resolved: str, owner=None) -> dict | None:
+        """Use a unique declaration or the appropriate facet of a proven ref/src pair."""
         base, arguments, array = type_parts(resolved)
-        matches = self.type_index.get((base, len(arguments)), [])
-        return matches[0] if not array and len(matches) == 1 else None
+        if array:
+            return None
+        matches = self.type_index.get((base, len(arguments)), ())
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) != 2:
+            return None
+        if matches[0]["ast"].type != matches[1]["ast"].type:
+            return None
+        facets = [self.scope.facet(match["file"]) for match in matches]
+        if not all(facets) or facets[0][0] != facets[1][0] or facets[0][1] == facets[1][1]:
+            return None
+        reference = 0 if facets[0][1] == "ref" else 1
+        if not self.scope.is_reference_facade(matches[reference]["file"], facets[reference]):
+            return None
+        owner_facet = self.scope.facet(owner["file"]) if owner else None
+        preferred = "ref" if owner_facet == (facets[0][0], "ref") else "src"
+        return matches[0] if facets[0][1] == preferred else matches[1]
 
     def signature(self, method: dict, substitution=None):
         """Каноническая сигнатура включает типы и модификаторы; неизвестный тип не угадывается."""

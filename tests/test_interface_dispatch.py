@@ -1,5 +1,6 @@
 """Typed C# interfaces preserve raw IDs and reject name/arity/ref/generic collisions."""
 import copy
+from hashlib import sha256
 
 from atlas.interface_dispatch import MODULE_VERSION, enrich_interface_dispatch, graph_dispatch_edges
 from atlas.interface_source import SourceModel
@@ -35,6 +36,112 @@ def fixture(tmp_path, source):
 def derived(graph, relation):
     """Select only owned derived facts, never an unrelated original Graphify edge."""
     return [edge for edge in graph["edges"] if edge.get("_origin") == "interface-dispatch" and edge["relation"] == relation]
+
+
+def _add_source(tmp_path, graph, path, source):
+    """Add one file with independent raw IDs and captured source hash."""
+    partial, temporary = fixture(tmp_path, source)
+    destination = tmp_path / path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary.rename(destination)
+    nodes = {}
+    for node in partial["nodes"]:
+        old_id = node["id"]
+        node.update(id=f"{path}:{old_id}", file=path)
+        nodes[old_id] = node
+        graph["nodes"].append(node)
+    for edge in partial["edges"]:
+        graph["edges"].append({**edge, "source": nodes[edge["source"]]["id"],
+                               "target": nodes[edge["target"]]["id"]})
+    graph["metadata"]["sourceFileHashes"][path] = sha256(source.encode()).hexdigest()
+    return {n["label"]: n["id"] for n in nodes.values()}
+
+
+def _capture_manifest(tmp_path, graph, path, source):
+    """Capture project bytes exactly as the provider inventories build inputs."""
+    destination = tmp_path / path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(source)
+    graph["metadata"]["sourceFileHashes"][path] = sha256(source.encode()).hexdigest()
+
+
+def test_source_model_has_no_fixed_file_window(tmp_path):
+    """Eligible files past the former count limit remain available within the AST budget."""
+    graph = {"nodes": [], "edges": [], "metadata": {}}
+    for index in range(1205):
+        name = f"T{index:04}"
+        file = f"{name}.cs"
+        (tmp_path / file).write_text(f"class {name} {{ }}")
+        graph["nodes"].append({"id": name, "label": name, "file": file, "line": 1, "kind": "class"})
+
+    model = SourceModel(tmp_path, graph)
+
+    assert len(model.files) == 1205
+    assert model.definition("T1204") is not None
+    assert not model.truncated
+
+
+def test_indexed_receiver_prefers_captured_contract_cohort(tmp_path, monkeypatch):
+    """Keep a late consumer and its concrete candidates when earlier files exhaust the AST budget."""
+    from atlas import interface_source
+
+    metadata = {"provider": "Code Tree", "sourceFileHashes": {}}
+    graph = {"nodes": [], "edges": [], "metadata": metadata}
+    for facet in ("ref", "src"):
+        _capture_manifest(tmp_path, graph, f"Z/{facet}/Z.csproj", "<Project />")
+    contract = _add_source(tmp_path, graph, "Z/src/IJob.cs",
+                           "namespace N; interface IJob { void Run(int x); }")
+    facade = _add_source(tmp_path, graph, "Z/ref/Z.cs",
+                         "namespace N; interface IJob { void Run(int x); }")
+    caller = _add_source(tmp_path, graph, "Z/src/Job.cs", """namespace N;
+class Job : IJob {
+    IJob[] jobs;
+    public void Run(int x) { jobs[x].Run(x); }
+}""")
+    implementation = _add_source(tmp_path, graph, "Z/src/Other.cs",
+                                 "namespace N; class Other : IJob { public void Run(int x) {} }")
+    graph["edges"].extend({"source": identifier, "target": contract["IJob"], "relation": "implements"}
+                          for identifier in (caller["Job"], implementation["Other"]))
+    for index in range(10):
+        source = f"class Noise{index} {{ int Work() {{ int x = 0; return x; }} }}"
+        _add_source(tmp_path, graph, f"A{index}/Noise.cs", source)
+    monkeypatch.setattr(interface_source, "MAX_AST_NODES", 120)
+
+    result = enrich_interface_dispatch(graph, tmp_path)
+
+    assert result["metadata"]["interfaceDispatch"]["truncated"]
+    assert {e["target"] for e in derived(result, "calls")} == {contract[".Run()"]}
+    assert not any(e["target"] == facade[".Run()"] for e in derived(result, "calls"))
+    assert {e["target"] for e in result["edges"] if e.get("_origin") == "interface-call-dispatch"} == {
+        caller[".Run()"], implementation[".Run()"],
+    }
+
+
+def test_ref_and_src_facets_require_agreeing_captured_manifest_identity(tmp_path):
+    """Resolve paired surfaces by owner and reject contrary or changed manifest evidence."""
+    graph = {"nodes": [], "edges": [], "metadata": {"sourceFileHashes": {}}}
+    ref_manifest, src_manifest = "Z/ref/Z.csproj", "Z/src/Z.csproj"
+    src = _add_source(tmp_path, graph, "Z/src/IRun.cs", "namespace N; interface IRun {}")
+    ref = _add_source(tmp_path, graph, "Z/ref/Z.cs", "namespace N; interface IRun {}")
+    _capture_manifest(tmp_path, graph, ref_manifest, "<Project />")
+    _capture_manifest(tmp_path, graph, src_manifest, "<Project />")
+
+    model = SourceModel(tmp_path, graph)
+    ref_owner = next(definition for definition in model.types if definition["id"] == ref["IRun"])
+    assert model.definition("N.IRun")["id"] == src["IRun"]
+    assert model.definition("N.IRun", ref_owner)["id"] == ref["IRun"]
+
+    other = "<Project><PropertyGroup><AssemblyName>Other</AssemblyName></PropertyGroup></Project>"
+    (tmp_path / ref_manifest).write_text(other)
+    assert SourceModel(tmp_path, graph).definition("N.IRun") is None
+    _capture_manifest(tmp_path, graph, ref_manifest, other)
+    assert SourceModel(tmp_path, graph).definition("N.IRun") is None
+
+    _capture_manifest(tmp_path, graph, ref_manifest, "<Project />")
+    different_kind = "namespace N; class IRun {}"
+    (tmp_path / "Z/src/IRun.cs").write_text(different_kind)
+    graph["metadata"]["sourceFileHashes"]["Z/src/IRun.cs"] = sha256(different_kind.encode()).hexdigest()
+    assert SourceModel(tmp_path, graph).definition("N.IRun") is None
 
 
 def test_collection_field_foreach_local_and_method_return_chain(tmp_path):
@@ -177,6 +284,62 @@ class StaticOnly : ITask { public static void Go(int value) {} }
     assert next(edge for edge in candidates if edge["target"] == base_method["id"])["evidence"]["line"] == 3
     forbidden = {method["id"] for method in model.methods if method["owner"]["name"] in {"PrivateHiding", "StaticHiding", "PrivateOnly", "StaticOnly"}}
     assert not forbidden.intersection(edge["target"] for edge in candidates)
+
+
+def test_new_slot_requires_a_direct_interface_reimplementation(tmp_path):
+    """A hidden virtual family does not redirect the inherited interface slot."""
+    source = """namespace N;
+interface IJob<T> { void Run(T argument); }
+interface IIntJob : IJob<int> {}
+class Base : IIntJob { public virtual void Run(int argument) {} }
+class Overrides : Base { public override void Run(int argument) {} }
+class Hides : Base { public new virtual void Run(int argument) {} }
+class HidesAgain : Hides { public override void Run(int argument) {} }
+class Reimplements : Hides, IIntJob { public override void Run(int argument) {} }
+class PlainHidden : Base { public new void Run(int argument) {} }
+class BareReimplementation : PlainHidden, IIntJob {}
+"""
+    graph, _ = fixture(tmp_path, source)
+    result = enrich_interface_dispatch(graph, tmp_path)
+    targets = {edge["target"] for edge in derived(result, "dispatches_to")}
+    model = SourceModel(tmp_path, graph)
+    assert {method["owner"]["name"] for method in model.methods if method["id"] in targets} == {
+        "Base", "Overrides", "Reimplements", "PlainHidden",
+    }
+    hidden = next(method for method in model.methods if method["owner"]["name"] == "PlainHidden")
+    edge = next(edge for edge in derived(result, "dispatches_to") if edge["target"] == hidden["id"])
+    assert edge["evidence"]["implementationType"] == "N.BareReimplementation"
+
+
+def test_indexed_property_recovers_sites_only_on_matching_native_snapshot(tmp_path):
+    """Use a captured list element and its mapped interface implementations."""
+    source = """using System;
+using System.Collections.Generic;
+namespace N;
+interface IJob { void Run(Action<object> callback, object value); }
+class Base : IJob { public virtual void Run(Action<object> action, object value) {} }
+class Good : Base { public override void Run(Action<object> action, object value) {} }
+class Hidden : Base { public new void Run(Action<object> action, object value) {} }
+class Client {
+ public IReadOnlyList<IJob> Jobs { get; }
+ private Action<object> handler;
+ public void Invoke(int i) { Jobs[i].Run(handler, this); }
+}
+"""
+    graph, path = fixture(tmp_path, source)
+    graph["metadata"] = {"provider": "Code Tree", "sourceFileHashes": {path.name: sha256(path.read_bytes()).hexdigest()}}
+    model = SourceModel(tmp_path, graph)
+    owners = {method["id"]: method["owner"]["name"] for method in model.methods}
+    result = enrich_interface_dispatch(graph, tmp_path)
+    assert [(owners[edge["source"]], owners[edge["target"]]) for edge in derived(result, "calls")] == [("Client", "IJob")]
+    candidates = [edge for edge in result["edges"] if edge.get("_origin") == "interface-call-dispatch"]
+    assert {owners[edge["target"]] for edge in candidates} == {"Base", "Good"}
+    assert all(edge["source_location"] == "L11" and edge["evidence"]["runtimeSelectionKnown"] is False
+               for edge in candidates)
+    path.write_text(source + "\n")
+    stale = enrich_interface_dispatch(graph, tmp_path)
+    assert not derived(stale, "calls")
+    assert not any(edge.get("_origin") == "interface-call-dispatch" for edge in stale["edges"])
 
 
 def test_static_abstract_interface_matches_static_public_member_only(tmp_path):

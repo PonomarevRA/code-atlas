@@ -19,9 +19,15 @@ def provider_fingerprint(module_path: str, *distributions: str):
 class OfficePackage:
     """Validate package expansion and XML before a native reader sees input."""
 
-    def __init__(self, path: Path, options: dict):
-        """Open an immutable input; reject unsafe or over-budget package members."""
-        if path.stat().st_size > int(options.get("max_source_bytes", 50 * 1024 * 1024)):
+    def __init__(self, path: Path | io.BytesIO, options: dict):
+        """
+        Validate an OOXML path or a caller-owned in-memory copy before parsing.
+
+        Apply the same options to both sources. Unsafe members and exceeded
+        limits raise ValueError, malformed ZIP data raises zipfile.BadZipFile.
+        """
+        size = path.getbuffer().nbytes if isinstance(path, io.BytesIO) else path.stat().st_size
+        if size > int(options.get("max_source_bytes", 50 * 1024 * 1024)):
             raise ValueError("office_source_byte_limit")
         self.archive = zipfile.ZipFile(path)
         self.roots = {}
