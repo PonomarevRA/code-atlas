@@ -6,10 +6,10 @@ Atlas использует Code Tree на macOS и Linux. Для Windows тре�
 
 ## Сборка приложения с Code Tree
 
-Сборка macOS и Linux использует [Code Tree 0.1.1 с CTI021](https://github.com/PonomarevRA/code-tree/tree/2fdc42326999c96a7f3e8098b85196189706587d). Соберите CLI и библиотеку для той же архитектуры, что и Python. В подготовленной [среде сборки Atlas](../../packaging/README.md) из корня проекта выполните
+Сборка macOS и Linux использует [Code Tree 0.1.1 с CTI021](https://github.com/PonomarevRA/code-tree/tree/bd468de63852441a0d54fa1f2cbb85b8b4f43eb6). Соберите CLI и библиотеку для той же архитектуры, что и Python. В подготовленной [среде сборки Atlas](../../packaging/README.md) из корня проекта выполните
 
 ```sh
-git -C ../code-tree switch --detach 2fdc42326999c96a7f3e8098b85196189706587d
+git -C ../code-tree switch --detach bd468de63852441a0d54fa1f2cbb85b8b4f43eb6
 make -C ../code-tree all api
 ATLAS_BUILD_CODE_TREE_DIR="$(cd ../code-tree/out/native && pwd)" python3 packaging/build.py
 ```

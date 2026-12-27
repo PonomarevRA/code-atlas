@@ -48,13 +48,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: PonomarevRA/code-tree
-          ref: 2fdc42326999c96a7f3e8098b85196189706587d
+          ref: bd468de63852441a0d54fa1f2cbb85b8b4f43eb6
           path: build/code-tree-source
           persist-credentials: false
       - name: Build the bundled graph provider
         shell: bash
         run: |
-          make -C build/code-tree-source -j 2 all api
+          make -C build/code-tree-source -j 2 all api out/native/cache-pages-test
+          build/code-tree-source/out/native/cache-pages-test
           provider_dir="$GITHUB_WORKSPACE/build/code-tree-source/out/native"
           printf 'ATLAS_BUILD_CODE_TREE_DIR=%s\nATLAS_CODE_TREE_BIN=%s/code-tree\n' "$provider_dir" "$provider_dir" >> "$GITHUB_ENV"
       - name: Verify Code Tree probability parsing

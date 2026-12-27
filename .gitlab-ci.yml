@@ -3,7 +3,7 @@ stages: [build, docs]
   stage: build
   before_script:
     - git init build/code-tree-source
-    - git -C build/code-tree-source fetch --depth=1 https://github.com/PonomarevRA/code-tree.git 2fdc42326999c96a7f3e8098b85196189706587d
+    - git -C build/code-tree-source fetch --depth=1 https://github.com/PonomarevRA/code-tree.git bd468de63852441a0d54fa1f2cbb85b8b4f43eb6
     - git -C build/code-tree-source checkout --detach FETCH_HEAD
     - make -C build/code-tree-source -j 2 all api
     - export ATLAS_BUILD_CODE_TREE_DIR="$CI_PROJECT_DIR/build/code-tree-source/out/native"
