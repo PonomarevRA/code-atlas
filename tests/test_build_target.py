@@ -78,7 +78,10 @@ def test_ci_declares_distinct_native_architectures():
     revision = provider['with']['ref']
     assert len(revision) == 40
     assert revision in (ROOT / 'packaging/sandbox/Dockerfile').read_text()
-    assert any('libopus0' in step.get('run', '').split() for step in steps if step.get('if') == "runner.os == 'Linux'")
+    linux = next(step for step in steps if step.get('name') == 'Linux desktop system libraries')
+    assert linux['if'] == "runner.os == 'Linux'"
+    web_engine = {'libopus0', 'libminizip1t64', 'libsnappy1v5', 'libwebp7', 'libwebpdemux2', 'libwebpmux3'}
+    assert web_engine.issubset(linux['run'].split())
     assert 'success()' in workflow['jobs']['release']['if']
     assert any('make -C build/code-tree-source -j 2 all api' in step.get('run', '') for step in steps)
     gitlab = yaml.safe_load((ROOT / '.gitlab-ci.yml').read_text())

@@ -67,7 +67,9 @@ jobs:
           sudo apt-get install -y python3-tk xvfb libegl1 libgl1 libxkbcommon-x11-0 \
             libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-xinerama0 \
             libxcb-image0 libxcb-randr0 libxcb-shape0 libxcb-sync1 libxcb-xfixes0 \
-            libxcb-xinput0 libxcb-xkb1 libnss3 libasound2t64 libopus0
+            libxcb-xinput0 libxcb-xkb1 libnss3 libasound2t64 \
+            libopus0 libminizip1t64 libsnappy1v5 libwebp7 libwebpdemux2 libwebpmux3 \
+            libxkbfile1 libgbm1 liblcms2-2 libxtst6 libxcb-dri3-0 libxdamage1 libxcomposite1 libxrandr2
       - name: Check Linux browser dependencies before running the suite
         if: runner.os == 'Linux'
         run: python -c 'from PySide6 import QtWebEngineCore'
