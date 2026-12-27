@@ -4,6 +4,18 @@ For each stable version, record one to five short user-facing changes in Russian
 
 Для каждой стабильной версии добавляйте от одного до пяти коротких пунктов на русском и английском. Опишите, что пользователь сможет сделать или что стало работать лучше. Инструкции по установке и внутренние изменения ведите отдельно.
 
+## [0.1.18]
+
+### Русский
+
+- Atlas для Intel Mac снова собирается с Xcode 16.4 и включает Code Tree 0.1.1. Снимки CTI021 сохраняют совместимость.
+- При проверке настольного приложения на Linux ARM64 браузерный движок получает необходимую библиотеку Opus.
+
+### English
+
+- Intel Mac builds support Xcode 16.4 with Code Tree 0.1.1. Existing CTI021 snapshots remain compatible.
+- Linux ARM64 desktop checks install the Opus library required by the embedded browser.
+
 ## [0.1.17]
 
 ### Русский

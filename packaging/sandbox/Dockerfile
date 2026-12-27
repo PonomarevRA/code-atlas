@@ -1,7 +1,7 @@
 FROM debian:bookworm AS engine
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git make g++
 RUN git clone --filter=blob:none --no-checkout https://github.com/PonomarevRA/code-tree.git /engine \
-    && git -C /engine checkout --detach 95512e1713cb22cabe0bf04aec466962bdab4ab9 \
+    && git -C /engine checkout --detach 2fdc42326999c96a7f3e8098b85196189706587d \
     && make -C /engine -j2 all api
 
 FROM python:3.13-bookworm

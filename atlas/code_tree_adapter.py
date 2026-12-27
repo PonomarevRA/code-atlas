@@ -242,7 +242,7 @@ def _version(binary: str, folder: Path) -> dict:
     info = json.loads(payload)
     if not isinstance(info, dict) or type(info.get('abi')) is not int:
         raise CodeTreeError('Unsupported Code Tree executable')
-    if (info.get('version'), info['abi']) != ('0.1.0', 1) or info.get('index') not in _SUPPORTED_INDEXES:
+    if info.get('version') not in ('0.1.0', '0.1.1') or info['abi'] != 1 or info.get('index') not in _SUPPORTED_INDEXES:
         raise CodeTreeError('Unsupported Code Tree executable')
     return {'version': info['version'], 'abi': info['abi'], 'index': info.get('index')}
 

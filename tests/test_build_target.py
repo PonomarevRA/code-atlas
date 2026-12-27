@@ -77,6 +77,9 @@ def test_ci_declares_distinct_native_architectures():
     provider = next(step for step in steps if step.get('with', {}).get('repository') == 'PonomarevRA/code-tree')
     revision = provider['with']['ref']
     assert len(revision) == 40
+    assert revision in (ROOT / 'packaging/sandbox/Dockerfile').read_text()
+    assert any('libopus0' in step.get('run', '').split() for step in steps if step.get('if') == "runner.os == 'Linux'")
+    assert 'success()' in workflow['jobs']['release']['if']
     assert any('make -C build/code-tree-source -j 2 all api' in step.get('run', '') for step in steps)
     gitlab = yaml.safe_load((ROOT / '.gitlab-ci.yml').read_text())
     assert any(revision in line for line in gitlab['.native']['before_script'])

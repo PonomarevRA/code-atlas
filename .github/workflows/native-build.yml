@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: PonomarevRA/code-tree
-          ref: 95512e1713cb22cabe0bf04aec466962bdab4ab9
+          ref: 2fdc42326999c96a7f3e8098b85196189706587d
           path: build/code-tree-source
           persist-credentials: false
       - name: Build the bundled graph provider
@@ -57,6 +57,9 @@ jobs:
           make -C build/code-tree-source -j 2 all api
           provider_dir="$GITHUB_WORKSPACE/build/code-tree-source/out/native"
           printf 'ATLAS_BUILD_CODE_TREE_DIR=%s\nATLAS_CODE_TREE_BIN=%s/code-tree\n' "$provider_dir" "$provider_dir" >> "$GITHUB_ENV"
+      - name: Verify Code Tree probability parsing
+        working-directory: build/code-tree-source
+        run: python -B qa/probabilistic.py "$ATLAS_CODE_TREE_BIN"
       - name: Linux desktop system libraries
         if: runner.os == 'Linux'
         run: |
@@ -64,7 +67,10 @@ jobs:
           sudo apt-get install -y python3-tk xvfb libegl1 libgl1 libxkbcommon-x11-0 \
             libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-xinerama0 \
             libxcb-image0 libxcb-randr0 libxcb-shape0 libxcb-sync1 libxcb-xfixes0 \
-            libxcb-xinput0 libxcb-xkb1 libnss3 libasound2t64
+            libxcb-xinput0 libxcb-xkb1 libnss3 libasound2t64 libopus0
+      - name: Check Linux browser dependencies before running the suite
+        if: runner.os == 'Linux'
+        run: python -c 'from PySide6 import QtWebEngineCore'
       - name: Static architecture boundaries (unknown fails)
         run: python -m atlas.architecture_cli check --root . --rules architecture-rules.json
       - run: python -m pytest -q
@@ -106,7 +112,7 @@ jobs:
         run: python tools/public_release.py audit --published
 
   release:
-    if: ${{ always() && !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ success() && startsWith(github.ref, 'refs/tags/v') }}
     needs: build
     runs-on: ubuntu-latest
     permissions:

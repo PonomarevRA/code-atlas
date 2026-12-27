@@ -70,13 +70,14 @@ def test_coverage_rejects_extra_inputs():
             pilot._check_coverage(graph, files, {})
 
 
-@pytest.mark.parametrize('index, abi, supported', [
-    ('CTI014', 1, True), ('CTI019', 1, True), ('CTI020', 1, True), ('CTI021', 1, True), ('CTI022', 1, False),
-    ('CTI020', 2, False), ('CTI020', True, False),
+@pytest.mark.parametrize('version, index, abi, supported', [
+    ('0.1.0', 'CTI014', 1, True), ('0.1.0', 'CTI019', 1, True), ('0.1.0', 'CTI020', 1, True),
+    ('0.1.0', 'CTI021', 1, True), ('0.1.1', 'CTI021', 1, True), ('0.1.1', 'CTI022', 1, False),
+    ('0.1.1', 'CTI021', 2, False), ('0.1.1', 'CTI021', True, False), ('0.2.0', 'CTI021', 1, False),
 ])
-def test_native_index_contract(tmp_path, monkeypatch, index, abi, supported):
+def test_native_index_contract(tmp_path, monkeypatch, version, index, abi, supported):
     """Keep the existing provider usable and reject unqualified formats before extraction."""
-    info = {'version': '0.1.0', 'index': index, 'abi': abi}
+    info = {'version': version, 'index': index, 'abi': abi}
 
     def version_process(command, folder, **kwargs):
         """Return the CLI version response through the same bounded reader as a real process."""
