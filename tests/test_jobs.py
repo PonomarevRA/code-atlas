@@ -79,11 +79,24 @@ def test_snapshot_survives_restart_and_failed_rebuild(tmp_path, source_project, 
         assert "Fixture extraction failure" in failed["error"]
         assert snapshot_path.read_bytes() == captured_bytes
         assert client.get(f"/api/projects/{project_id}/graph").json() == first_graph
-        assert client.get("/api/projects").json()["activeJob"] is None
-    with TestClient(create_app(state), base_url="http://127.0.0.1:8765") as reopened:
+        after_failure = client.get("/api/projects").json()
+        assert after_failure["activeJob"] is None
+        assert after_failure["projects"][0]["status"] == "failed"
+
+    # This fixture uses the legacy graph layout. Startup can queue a new migration
+    # immediately, so inspect the restored registry before entering the lifespan.
+    restart = create_app(state)
+    restored = restart.state.store.list_projects()["projects"][0]
+    assert restored["id"] == project_id
+    assert restored["status"] == "failed"
+    assert restored["error"] == failed["error"]
+    with TestClient(restart, base_url="http://127.0.0.1:8765") as reopened:
         reopened.app.state.store.on_map_used = None
         assert reopened.get(f"/api/projects/{project_id}/graph").json() == first_graph
-        assert reopened.get("/api/projects").json()["projects"][0]["status"] == "failed"
+        current = reopened.get("/api/projects").json()["projects"][0]
+        assert current["snapshotId"] == after_failure["projects"][0]["snapshotId"]
+        assert current["snapshotAvailable"]
+        assert snapshot_path.read_bytes() == captured_bytes
 
 
 def test_concurrent_build_rejected_and_worker_released(tmp_path, source_project, monkeypatch):

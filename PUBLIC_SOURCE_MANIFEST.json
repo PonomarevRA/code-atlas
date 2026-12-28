@@ -1660,7 +1660,7 @@
     "tests/test_java_test_discovery.py": "d40614a2508b6c81e5bc5057b68f2eb7220a42c909ee2ee063b56694df849199",
     "tests/test_javascript_method_flow.py": "1edb396ce219b9ceeda0bb5ff25260a14783f95510ce8bd791c592b284e8037d",
     "tests/test_job_monitor.mjs": "4abe05e503e57e363ee39c5300a586cccaee3608078e8e4fe5cbdcc3bf26b73a",
-    "tests/test_jobs.py": "c80b0667f2952d5034eb51b8e1fb669a54a69378188585cf5c1d2259ccba0bb2",
+    "tests/test_jobs.py": "a96e509a967ab6e893a458bb3a921d4d971932c931d53162a895776963f85c87",
     "tests/test_json_data_probe.py": "7dd18e361eb8bbac3ad11d1409c751e913594bb72d8abaf37c41a720144097f6",
     "tests/test_key_map_journey.mjs": "ed79250b9a58db64e44aea1758198dbaecdc0e4326fb020136a8540a08bb87b0",
     "tests/test_keyboard_pan.mjs": "6ebe81e20270fdded74ddd8906b47a66f26c74228421fdb7a7a92eeee3d5df63",
