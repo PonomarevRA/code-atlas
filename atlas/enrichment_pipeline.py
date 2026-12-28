@@ -4,6 +4,7 @@ from copy import deepcopy
 from .map_modules import attach_map_modules
 from .interface_dispatch import enrich_interface_dispatch
 from .delegate_dispatch import enrich_delegate_dispatch
+from .dispatch_declarations import DispatchDeclarations
 from .member_graph import enrich_member_graph
 from .attribute_graph import enrich_attribute_graph
 from .code_health import enrich_code_health
@@ -35,7 +36,9 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
     global dispatch/discovery order and each local pass's whole-snapshot budgets.
     With consume=True the caller gives up its fresh extraction so stages can
     reuse mutable rows. Published graphs must use the default copy behavior.
-    trees optionally reuses exact-source syntax trees for the lexical passes.
+    trees optionally reuses exact-source syntax across dispatch, members,
+    attributes and test discovery. The two C# dispatch passes can also share
+    unbound declarations. Each pass owns its own bindings and limits.
     """
     def phase(name, completed):
         """Count ordered groups, including the final grouping pass owned by the store."""
@@ -44,6 +47,7 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
 
     # Keep the standard call signature for existing transforms and integrations.
     ownership = {'consume': True} if consume else {}
+    syntax = {'trees': trees} if trees is not None else {}
     phase('discovery', 0)
     rules = analysis_rules or {'projectRules': [], 'testFrameworks': [], 'mods': [], 'fingerprint': ''}
     if rules.get('markupProviders'):
@@ -61,24 +65,26 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
     if runtime_contexts:
         graph['metadata']['languageRuntimeContexts'] = runtime_contexts
     phase('dispatch', 1)
-    graph = enrich_interface_dispatch(graph, root, dotnet_projects=dotnet_contexts, **ownership)
-    stages = [('delegate-dispatch', enrich_delegate_dispatch),
-              ('members', enrich_member_graph), ('attributes', enrich_attribute_graph)]
-    for index, (name, transform) in enumerate(stages, start=1):
+    declarations = DispatchDeclarations()
+    graph = enrich_interface_dispatch(graph, root, dotnet_projects=dotnet_contexts,
+                                      declarations=declarations, **ownership, **syntax)
+    phase('delegate-dispatch', 1)
+    graph = enrich_delegate_dispatch(graph, root, declarations=declarations, **ownership, **syntax)
+    # File priorities can differ. Release any unused declarations before local passes.
+    del declarations
+    stages = [('members', enrich_member_graph), ('attributes', enrich_attribute_graph)]
+    for index, (name, transform) in enumerate(stages, start=2):
         phase(name, index)
-        if trees is not None and name in {'members', 'attributes'}:
-            graph = transform(graph, root, trees=trees, **ownership)
-        else:
-            graph = transform(graph, root, **ownership)
+        graph = transform(graph, root, **ownership, **syntax)
     phase('tests-and-entries', 4)
     record_recovered_cpp_members(graph)
     attach_c_family_build_facts(graph, root)
-    graph = enrich_test_discovery(graph, root, rules, **ownership)
+    graph = enrich_test_discovery(graph, root, rules, **ownership, **syntax)
     graph = capture_python_entrypoints(graph, root, rules)
-    graph = enrich_java_test_calls(graph, root, rules)
+    graph = enrich_java_test_calls(graph, root, rules, **syntax)
     if any(rule.get('language') == 'csharp' for rule in rules.get('testFrameworks', [])):
         from .dotnet_test_discovery import enrich_dotnet_test_discovery
-        graph = enrich_dotnet_test_discovery(graph, root, rules)
+        graph = enrich_dotnet_test_discovery(graph, root, rules, **syntax)
     phase('code-health', 5)
     graph = enrich_code_health(graph)
     phase('overview', 6)
@@ -90,7 +96,7 @@ def enrich_snapshot(graph: dict, root: Path, *, analysis_rules: dict | None = No
         graph['metadata'].setdefault('languageRuntimeContexts', {}).update(file_contexts)
     graph.setdefault('metadata', {})['analysisMods'] = deepcopy(rules)
     graph.setdefault('metadata', {})['atlasFeatures'] = {'version':PIPELINE_VERSION,
-        'stages':['project-discovery', 'language-runtime-contexts', 'map-documents', 'interface-dispatch', *[name for name, _ in stages], 'c-family-build-declarations', 'test-discovery', 'python-entrypoints', 'java-test-calls', 'code-health', 'integration-shadow'],
+        'stages':['project-discovery', 'language-runtime-contexts', 'map-documents', 'interface-dispatch', 'delegate-dispatch', *[name for name, _ in stages], 'c-family-build-declarations', 'test-discovery', 'python-entrypoints', 'java-test-calls', 'code-health', 'integration-shadow'],
         'inputContract':'normalized-snapshot-v1', 'rawVendorFileMutation':False,
         'stageScopes':{'members':'file-chunks', 'attributes':'file-chunks',
                        'interface-dispatch':'project-index', 'delegate-dispatch':'project-index',

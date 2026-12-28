@@ -292,8 +292,12 @@ def _source_priority(path: str, nodes: list, known: set) -> int:
     return 3
 
 
-def _capture_sources(graph: dict, result: dict, root: Path, provider: dict, rules: list) -> tuple:
-    """Read graph-owned source paths once and return bounded syntax indexes and their budget."""
+def _capture_sources(graph: dict, result: dict, root: Path, provider: dict, rules: list, *, trees=None) -> tuple:
+    """Index result nodes for graph under root, returning contexts, local types and scan budget.
+
+    rules prioritize test sources, provider collects warnings. Optional trees
+    shares exact parser input only, including any BOM handling by SourceBudget.
+    """
     raw_graph = {**graph, "nodes": [node for node in result["nodes"]
                  if node.get("kind") in {"symbol", "method", "function"}
                  and (not node.get("_origin") or (node["_origin"] == "ast" and node.get("file_type") == "code"))]}
@@ -315,7 +319,7 @@ def _capture_sources(graph: dict, result: dict, root: Path, provider: dict, rule
     budget = SourceBudget(root, str((graph.get("metadata") or {}).get("snapshotId") or "capture"), limits)
     try:
         collector = _TestContexts(raw_graph["nodes"])
-        inventory = scan_csharp(budget, raw_graph, files, limits, on_file=collector.capture)
+        inventory = scan_csharp(budget, raw_graph, files, limits, on_file=collector.capture, trees=trees)
         contexts, local = collector.files, collector.local_types
         # A partial syntax walk cannot establish a full set of global using declarations.
         if not budget.truncated["astNodes"]:
@@ -379,19 +383,21 @@ def _finish_metadata(metadata: dict, provider: dict, budget: SourceBudget,
     metadata["sourceKind"] = "snapshot-captured-source"
 
 
-def enrich_dotnet_test_discovery(graph: dict, root: Path, rules: dict) -> dict:
+def enrich_dotnet_test_discovery(graph: dict, root: Path, rules: dict, *, trees=None) -> dict:
     """Capture enabled xUnit/NUnit/MSTest entries using real raw IDs and bounded source reads.
 
     The caller supplies enabled pinned mod rules. No project code, provider,
     reflection or test runner executes. This additive layer preserves Java
     entries and original nodes/edges; ambiguous declarations are not linked.
+    Optional trees reuses only syntax of files read under root for this graph.
     """
     result, provider, frameworks = _merge(graph, rules)
     metadata = result["metadata"]["testDiscovery"]
     if not frameworks:
         metadata["status"] = "partial" if metadata["warnings"] else "complete" if metadata["entries"] else "disabled"
         return result
-    inventory, contexts, local, budget = _capture_sources(graph, result, Path(root).resolve(), provider, frameworks)
+    inventory, contexts, local, budget = _capture_sources(
+        graph, result, Path(root).resolve(), provider, frameworks, trees=trees)
     unresolved = _publish_entries(result, frameworks, inventory, contexts, local, provider)
     _finish_metadata(metadata, provider, budget, inventory, contexts, unresolved)
     return result

@@ -4,6 +4,8 @@ import hashlib
 import json
 import re
 
+from .enrichment_chunks import parse_tree
+
 MAX_AST_NODES = 100_000
 MAX_DECLARATIONS = 4_000
 MAX_ANNOTATIONS = 80
@@ -125,16 +127,19 @@ def _annotations(declaration, unit: JavaUnit, known_names: set[str], owner: str 
     return annotations
 
 
-def parse_java(content: bytes, filename: str, known_names: set[str], max_ast_nodes: int = MAX_AST_NODES) -> JavaUnit:
-    """Index types, methods and parameter annotations with hard AST/declaration bounds.
+def parse_java(content: bytes, filename: str, known_names: set[str], max_ast_nodes: int = MAX_AST_NODES,
+               *, trees=None) -> JavaUnit:
+    """Index Java declarations in content for filename up to max_ast_nodes named nodes.
 
-    The caller owns safe filesystem reads. No classpath, annotation processor,
-    reflection, build script or provider is evaluated here.
+    trees may supply only the syntax. Build a fresh JavaUnit for known_names
+    and the current node budget because callers mutate bindings and annotations.
+    The caller owns safe filesystem reads. No Java project code is evaluated.
     """
     from tree_sitter import Language, Parser
     import tree_sitter_java
 
-    root = Parser(Language(tree_sitter_java.language())).parse(content).root_node
+    parser = Parser(Language(tree_sitter_java.language()))
+    root = parse_tree(trees, filename, 'java', content, parser).root_node
     package, imports, wildcards = "", {}, []
     for child in root.named_children:
         if child.type == "package_declaration":

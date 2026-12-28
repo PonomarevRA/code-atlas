@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from .control_flow import analyze_control_flow
+from .enrichment_chunks import parse_tree
 from .source_viewer import SourceError, _source_path, read_node_source, MAX_SOURCE_BYTES
 
 METHOD_TYPES = {"method_declaration", "constructor_declaration", "local_function_statement"}
@@ -230,10 +231,11 @@ def index_raw_files(root: Path, graph: dict) -> dict:
     return raw_files
 
 
-def scan_csharp(budget: SourceBudget, graph: dict, files: list[str], limits: dict, *, on_file=None) -> dict:
-    """Собирает C# inventory. on_file получает объявления до освобождения дерева файла.
+def scan_csharp(budget: SourceBudget, graph: dict, files: list[str], limits: dict, *, on_file=None, trees=None) -> dict:
+    """Возвращает объявления C# из files для graph в пределах budget и limits.
 
-    При достижении лимита узлов неполный файл не передаётся обработчику.
+    trees разделяет только синтаксис. on_file получает объявления до освобождения
+    дерева файла. При достижении лимита узлов неполный файл обработчику не передаётся.
     Потребитель сохраняет только факты, так как ссылки на узлы удерживают всё дерево.
     """
     from tree_sitter import Language, Parser
@@ -250,7 +252,7 @@ def scan_csharp(budget: SourceBudget, graph: dict, files: list[str], limits: dic
         if source["file"] in result["fileFacts"]:
             continue
         content = source["content"]
-        tree = parser.parse(content)
+        tree = parse_tree(trees, source["file"], 'csharp', content, parser)
         declarations, file_namespace, local_attributes, imports, aliases = [], "", set(), set(), {}
         usings, types, methods = [], [], []
         for item in walk(tree.root_node):

@@ -113,8 +113,46 @@ class MemberCapture:
         self.data_chars += chars
         self.total_entries += len(entries)
 
+    def _collect_declarations(self, root, language):
+        """
+        Отбирает объявления для связывания, сохраняя порядок внутри каждой группы.
+
+        Args:
+            root: Корень дерева файла. В бюджет входят все именованные узлы, включая ошибочные.
+            language: Грамматика с наборами объявлений типов, методов и полей.
+        Returns:
+            Пара списков типов и членов. При превышении бюджета возвращает None,
+            записывает предупреждение и оставляет остаток следующему файлу.
+        """
+        remaining = MAX_AST_NODES - self.ast_nodes
+        member_types = language.methods | language.fields
+        types, members = [], []
+        count = 0
+        for count, ast in enumerate(walk(root), start=1):
+            if count > remaining:
+                self.warn('Member AST budget reached')
+                return None
+            kind = ast.type
+            if kind in language.classes and not ast.has_error:
+                types.append(ast)
+            if kind in member_types and not ast.has_error:
+                members.append(ast)
+        self.ast_nodes += count
+        return types, members
+
     def capture_file(self, filename, language, source, *, trees=None, identity=None):
-        """Два прохода связывают объявленные поля с методами, независимо от порядка деклараций."""
+        """
+        Дополняет граф объявлениями типов, их членами и обращениями к полям.
+
+        Args:
+            filename: Путь файла относительно корня проекта для сопоставления с графом.
+            language: Описание грамматики и поддерживаемых объявлений.
+            source: Исходные байты файла в UTF-8.
+            trees: Необязательный кэш деревьев для повторного разбора тех же байтов.
+            identity: Идентификатор проверенной версии файла, если он известен при чтении.
+        Raises:
+            ImportError: Недоступен Tree-sitter или модуль грамматики.
+        """
         from tree_sitter import Language, Parser
         self.language = language
         module = importlib.import_module(language.module)
@@ -125,19 +163,21 @@ class MemberCapture:
         else:
             tree, adaptation = trees.parse(filename, language.name, source,
                                            lambda: compatible_tree(language.name, source, parser),
-                                           identity=identity)
+                                           identity=identity, parser=parser)
         if adaptation is not None and len(self.parser_adaptations) < 256:
             self.parser_adaptations.append({'file': filename, **adaptation})
-        asts = list(walk(tree.root_node))
-        if self.ast_nodes + len(asts) > MAX_AST_NODES:
-            self.warn('Member AST budget reached')
+        declarations = self._collect_declarations(tree.root_node, language)
+        if declarations is None:
             return
-        self.ast_nodes += len(asts); self.files += 1; self.languages.add(language.name)
+        types, members = declarations
+        self.files += 1
+        self.languages.add(language.name)
         if tree.root_node.has_error:
             self.warn(f'Partial {language.name} syntax: {filename}')
         source_hash = hashlib.sha256(source).hexdigest(); self.digest.update(filename.encode()); self.digest.update(source_hash.encode())
         class_asts = {}; method_asts = {}; classes = defaultdict(list); fields = {}; module_fields = {}; methods = []
-        file_nodes = [n for n in self.by_file[filename] if n.get('label') in {filename, Path(filename).name} or n.get('kind')=='file']
+        file_labels = {filename, Path(filename).name}
+        file_nodes = [n for n in self.by_file[filename] if n.get('label') in file_labels or n.get('kind')=='file']
         module_id = file_nodes[0]['id'] if len(file_nodes)==1 else None
         def ancestry(ast, index):
             """Ближайшая lexical область исключает вложенные классы и локальные функции."""
@@ -147,31 +187,34 @@ class MemberCapture:
                     return index[parent.id]
                 parent = parent.parent
             return None
-        for ast in asts:
-            if ast.has_error:
+        # Типы нужны и для методов, объявленных до своего типа, например в Go.
+        for ast in types:
+            if language.name == 'rust' and ast.type == 'impl_item':
                 continue
-            if ast.type in language.classes:
-                if language.name == 'rust' and ast.type == 'impl_item':
-                    continue
-                name = declaration_name(ast, source)
-                if not name:
-                    continue
-                parent = ancestry(ast, class_asts)
-                node = self.resolve(filename, ast, name, parent, 'class')
-                if not node:
-                    continue
-                owner = {'id': node['id'], 'name': name, 'qualified': (parent['qualified']+'.' if parent else '')+name,
-                         'kind': 'interface' if 'interface' in ast.type else 'struct' if 'struct' in ast.type else 'class', 'ast': ast}
-                node.setdefault('_callable_class', True); class_asts[ast.id] = owner; classes[name].append(owner)
-        for ast in asts:
-            if language.name == 'rust' and ast.type == 'impl_item' and not ast.has_error:
+            name = declaration_name(ast, source)
+            if not name:
+                continue
+            parent = ancestry(ast, class_asts)
+            node = self.resolve(filename, ast, name, parent, 'class')
+            if not node:
+                continue
+            qualified = parent['qualified'] + '.' + name if parent else name
+            kind = 'class'
+            if 'interface' in ast.type:
+                kind = 'interface'
+            elif 'struct' in ast.type:
+                kind = 'struct'
+            owner = {'id': node['id'], 'name': name, 'qualified': qualified, 'kind': kind, 'ast': ast}
+            node.setdefault('_callable_class', True)
+            class_asts[ast.id] = owner
+            classes[name].append(owner)
+        for ast in types:
+            if language.name == 'rust' and ast.type == 'impl_item':
                 type_name = text(ast.child_by_field_name('type'), source)
                 matches = classes.get(type_name, [])
                 if len(matches) == 1:
                     class_asts[ast.id] = matches[0]
-        for ast in asts:
-            if ast.has_error:
-                continue
+        for ast in members:
             parent = ast.parent
             invalid_scope = False
             while parent:
@@ -240,6 +283,7 @@ class MemberCapture:
                         method_asts[binding['ast'].id] = binding
                     if not owner: module_fields[name] = node['id']
                     self.edge(owner['id'] if owner else module_id,node['id'],'field',filename,ast.start_point.row+1)
+        # Метод может читать поле, объявленное ниже по тексту.
         for method in methods:
             for target, relation, line in member_accesses(method['ast'],source,language,method['owner'],fields,module_fields,classes,language.classes|language.methods):
                 self.edge(method['node']['id'],target,relation,filename,line)

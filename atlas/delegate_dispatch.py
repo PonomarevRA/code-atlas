@@ -171,14 +171,16 @@ def _creation_bindings(creation, factory, model):
     return bindings
 
 
-def enrich_delegate_dispatch(graph, project_root, *, consume=False):
+def enrich_delegate_dispatch(graph, project_root, *, consume=False, trees=None, declarations=None):
     """
     Дополняет граф кандидатами вызовов делегатов по исходникам из project_root.
 
     По умолчанию возвращает копию. При consume=True вызывающая сторона
     передаёт исключительное владение graph, включая рёбра и метаданные.
+    trees позволяет использовать проверенный синтаксис при новой привязке к graph.
+    declarations отдаёт сведения о типах и методах при совпадении байтов исходника.
     """
-    model = SourceModel(project_root, graph)
+    model = SourceModel(project_root, graph, trees=trees, declarations=declarations)
     model.callback_shadows = _shadowed_delegate_names(model)
     result = graph if consume else deepcopy(graph)
     edges = result["edges"]

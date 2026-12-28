@@ -1,11 +1,12 @@
 """Java test navigation uses source declarations, never an executed project or provider."""
 from copy import deepcopy
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from atlas.java_annotations import METHODS, TYPES, parse_java
-from atlas.test_discovery import enrich_test_discovery
+from atlas.test_discovery import _type_contexts, enrich_test_discovery
 
 
 def rules():
@@ -52,6 +53,43 @@ def project(tmp_path, sources):
 def entries(graph):
     """Read the additive ingress inventory rather than treating every method as a test."""
     return graph["metadata"]["testDiscovery"]["entries"]
+
+
+def test_lexical_contexts_preserve_self_exclusion_ties_siblings_and_file_boundaries():
+    """Equal spans retain declaration order and each file starts with an empty stack."""
+    def declaration(name, start, end, kind="class_declaration"):
+        """Build a byte interval including ties normally seen only on incomplete syntax."""
+        return {"name": name, "kind": kind, "_ast": SimpleNamespace(start_byte=start, end_byte=end)}
+
+    records = [declaration("Outer", 0, 80), declaration("A", 4, 35), declaration("B", 4, 35),
+               declaration("child", 12, 22, "method_declaration"), declaration("C", 43, 77),
+               declaration("sibling", 48, 66, "method_declaration")]
+    units = [SimpleNamespace(declarations=records), SimpleNamespace(declarations=[declaration("Other", 0, 20)])]
+    contexts = [(record["name"], [item["name"] for item in owners]) for record, owners in _type_contexts(units)]
+    assert contexts == [("Outer", []), ("A", ["B", "Outer"]), ("B", ["A", "Outer"]),
+                        ("child", ["A", "B", "Outer"]), ("C", ["Outer"]),
+                        ("sibling", ["C", "Outer"]), ("Other", [])]
+
+
+def test_java_contexts_visit_sibling_classes_linearly():
+    """Count byte lookups so a scan of every type in the same file fails deterministically."""
+    class Span:
+        """Count reads of a declaration's exclusive end position."""
+        reads = 0
+
+        def __init__(self, start):
+            self.start_byte = start
+
+        @property
+        def end_byte(self):
+            Span.reads += 1
+            return self.start_byte + 1
+
+    classes = [{"kind": "class_declaration", "_ast": Span(2 * i)} for i in range(500)]
+    contexts = list(_type_contexts([SimpleNamespace(declarations=classes)]))
+    assert len(contexts) == len(classes)
+    assert not any(owners for _, owners in contexts)
+    assert Span.reads < 5 * len(classes)
 
 
 def test_csv_cards_parameter_scope_and_comment_disabled_are_honest(tmp_path):

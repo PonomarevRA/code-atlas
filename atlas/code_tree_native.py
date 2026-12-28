@@ -15,10 +15,11 @@ _U32 = c.c_uint32
 _HANDLE = c.c_void_p
 _OUTGOING = 0
 _UNRESOLVED = 0xFFFFFFFF
+_BATCH_SIZE = 4096
 MAX_CSHARP_SITES = 4096
 
-# ABI 1 returns the reason alone. Match edge_relation in Code Tree 0.1.0
-# (src/query.cpp), including the default for provider-specific call reasons.
+# Older ABI 1 builds return the reason alone. Mirror their edge_relation
+# (src/query.cpp) only when the optional native site reader is absent.
 _RELATIONS = frozenset("""
 reads writes uses inherits implements reads_field writes_field dispatches_to includes
 imports contains depends_on links entrypoint configures registers watches jumps_to
@@ -74,6 +75,13 @@ class _Site(c.Structure):
     _fields_ += [("name", _View), ("reason", _View)]
 
 
+class _SiteFact(c.Structure):
+    """Expose the original site fields alongside the native export relation."""
+
+    _anonymous_ = ("site",)
+    _fields_ = [("site", _Site), ("relation", _View)]
+
+
 def _check(status, function, arguments):
     """Reject both native errors and CT_MORE, since Atlas requires complete rows."""
     if status != 0:
@@ -82,7 +90,11 @@ def _check(status, function, arguments):
 
 
 def _load(library: Path) -> c.CDLL:
-    """Bind the exact pointer widths and return types in include/code_tree.h."""
+    """Load a trusted absolute library path and return the typed ABI 1 reader.
+
+    Missing range symbols select scalar reads independently. A missing mandatory
+    symbol or an incompatible ABI raises ValueError before opening any graph.
+    """
     if not library.is_absolute():
         raise ValueError("Expected an absolute Code Tree library path")
     try:
@@ -104,6 +116,14 @@ def _load(library: Path) -> c.CDLL:
             function.argtypes = arguments
             function.restype = c.c_int32
             function.errcheck = _check
+        # Both builds report ABI 1. A range error still goes through _check,
+        # since retrying a partial read could duplicate enrichment candidates.
+        for symbol, row in (("ct_get_nodes_v1", _Node), ("ct_get_sites_v1", _SiteFact)):
+            function = getattr(api, symbol, None)
+            if function is not None:
+                function.argtypes = [_HANDLE, _U32, c.c_size_t, c.POINTER(row)]
+                function.restype = c.c_int32
+                function.errcheck = _check
         return api
     except (OSError, AttributeError) as error:
         raise ValueError("Cannot load Code Tree ABI 1") from error
@@ -128,6 +148,18 @@ def _metadata(api, handle) -> dict:
     return metadata
 
 
+def _read_ranges(read, handle, row_type, count):
+    """Yield borrowed rows in graph order. Consume each before the next buffer refill."""
+    if not count:
+        return
+    buffer = (row_type * min(_BATCH_SIZE, count))()
+    for first in range(0, count, _BATCH_SIZE):
+        size = min(_BATCH_SIZE, count - first)
+        read(handle, first, size, buffer)
+        for index in range(size):
+            yield buffer[index]
+
+
 class _Rows:
     """Project verified declarations and look up resolved edge endpoints by native ordinal."""
 
@@ -149,20 +181,34 @@ class _Rows:
             value = self.strings[key] = view.text()
         return value
 
-    def nodes(self, count: int):
-        """Preserve CLI positional identities and order while deduplicating declarations."""
+    def _node_rows(self, count):
+        """Prefer contiguous declarations. Older libraries only expose one ordinal at a time."""
+        read = getattr(self.api, "ct_get_nodes_v1", None)
+        if read is not None:
+            yield from _read_ranges(read, self.handle, _Node, count)
+            return
         node = _Node()
         output = c.byref(node)
-        found = set()
-        occurrences = Counter()
         for ordinal in range(count):
             self.api.ct_get_node(self.handle, ordinal, output)
+            yield node
+
+    def nodes(self, count: int):
+        """Yield the header's count of declarations in CTG order and save their degrees.
+
+        A repeated file position raises ValueError. Equal signatures at different
+        positions receive distinct occurrence numbers even across batch boundaries.
+        """
+        found = set()
+        occurrences = Counter()
+        for ordinal, node in enumerate(self._node_rows(count)):
             file = self._shared(node.file)
             provider = self._shared(node.provider)
             key = f"{file}:{node.line}:{node.column}"
             if key in found:
                 raise ValueError("Duplicate Code Tree declaration")
             found.add(key)
+            # Preserve caller boundaries independently of the native read buffer.
             self.outgoing.append(node.outgoing)
             name, kind, signature = node.name.text(), self._shared(node.kind), node.signature.text()
             if (self.csharp_sites is not None and provider == "native-csharp" and kind == "method"
@@ -176,10 +222,31 @@ class _Rows:
                 "name": name, "kind": kind, "signature": signature, "provider": provider,
             }, occurrences)
 
-    def edges(self, nodes):
-        """Use native ordinals directly and count unresolved targets per caller."""
+    def _scalar_sites(self):
+        """Reconstruct CTG order on libraries that only support per-caller reads."""
         site = _Site()
         output = c.byref(site)
+        for caller, count in enumerate(self.outgoing):
+            for index in range(count):
+                self.api.ct_get_site(self.handle, caller, _OUTGOING, index, output)
+                yield site
+
+    def edges(self, nodes, total):
+        """Yield resolved edges for the ordered nodes and count missing sites on each caller.
+
+        The CTG total includes unresolved sites. Raise ValueError on inconsistent
+        degrees, invalid endpoints or malformed relation records. Optional Java
+        and C# candidate lists retain their original caller ordinals and limits.
+        """
+        if sum(self.outgoing) != total:
+            raise ValueError("Inconsistent Code Tree site count")
+        read = getattr(self.api, "ct_get_sites_v1", None)
+        if read is None:
+            sites = self._scalar_sites()
+        else:
+            # ct_verify checks that each caller's slots immediately follow the
+            # previous caller's slots. A range may end in the middle of a caller.
+            sites = _read_ranges(read, self.handle, _SiteFact, total)
         for caller, count in enumerate(self.outgoing):
             source = nodes[caller]
             provider = source["provider"]
@@ -188,8 +255,8 @@ class _Rows:
             if (count and self.generics and provider == "native-csharp"
                     and len(self.csharp_sites) < MAX_CSHARP_SITES):
                 methods = self.generics.get(source["file"])
-            for index in range(count):
-                self.api.ct_get_site(self.handle, caller, _OUTGOING, index, output)
+            for _ in range(count):
+                site = next(sites)
                 if site.source != caller:
                     raise ValueError("Inconsistent Code Tree caller")
                 target = site.target
@@ -210,7 +277,12 @@ class _Rows:
                 reason = self._shared(site.reason)
                 if not reason or "\x00" in reason or not site.line or not site.column:
                     raise ValueError("Invalid Code Tree site")
-                relation = reason if reason in _RELATIONS or reason.startswith("user-") else "calls"
+                if read is None:
+                    relation = reason if reason in _RELATIONS or reason.startswith("user-") else "calls"
+                else:
+                    relation = self._shared(site.relation)
+                    if not relation or "\x00" in relation:
+                        raise ValueError("Invalid Code Tree relation")
                 marker = site.name.text() if relation == "test_case" else None
                 yield _edge(source, nodes[target], relation, reason, site.line, site.column, provider, marker)
             if missing:
@@ -219,7 +291,12 @@ class _Rows:
 
 
 def read_graph(library: Path, snapshot: Path, *, java_sites=None, csharp_sites=None) -> dict:
-    """Project a verified snapshot and optionally collect unresolved sites for AST checks."""
+    """Return a verified Atlas graph from an immutable Code Tree snapshot directory.
+
+    The library must be a trusted absolute path. Caller-supplied Java and C# lists
+    collect unresolved candidates for later AST checks. If validation raises
+    ValueError, discard those lists. All returned strings survive closing the handle.
+    """
     api = _load(library)
     handle = _HANDLE()
     api.ct_open(os.fsencode(snapshot), c.byref(handle))
@@ -228,7 +305,7 @@ def read_graph(library: Path, snapshot: Path, *, java_sites=None, csharp_sites=N
         info = _metadata(api, handle)
         rows = _Rows(api, handle, java_sites, csharp_sites)
         nodes = list(rows.nodes(info["nodes"]))
-        edges = list(rows.edges(nodes))
+        edges = list(rows.edges(nodes, info["edges"] + info["unresolved"]))
         if rows.unresolved != info["unresolved"]:
             raise ValueError("Inconsistent Code Tree unresolved sites")
         return _assemble_graph(nodes, edges, info)

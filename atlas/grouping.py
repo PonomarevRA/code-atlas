@@ -7,47 +7,20 @@ from pathlib import PurePosixPath
 
 import networkx as nx
 
+from . import graphistry_provider
 from .grouping_providers import DEFAULT_ALGORITHM, get_provider
+from .grouping_weights import STRUCTURAL_RELATIONS as _STRUCTURAL_RELATIONS, LocalLayout, weighted_topology
 from .project_scopes import assign_code_projects
 
 
 GROUPING_VERSION = "providers-v4"
 _SEED = 42
-_STRUCTURAL_RELATIONS = {"contains", "defines", "method", "case_of"}
+_SPRING_LIMIT = 120
 
 
 def _weighted_graph(nodes: list[dict], edges: list[dict]) -> nx.Graph:
-    """Создаёт граф группировки; исходные направления и факты остаются в JSON."""
-    graph = nx.Graph()
-    by_id = {node["id"]: node for node in nodes}
-    graph.add_nodes_from(sorted(by_id))
-    weights = Counter()
-    for edge in edges:
-        source, target = edge["source"], edge["target"]
-        if source not in by_id or target not in by_id or source == target:
-            continue
-        relation = edge.get("relation", "")
-        # Целые веса делают суммирование независимым от порядка входных связей.
-        weight = 10
-        if relation in _STRUCTURAL_RELATIONS:
-            weight = 20
-        elif relation in {"references", "imports"}:
-            weight = 6
-        pair = tuple(sorted((source, target)))
-        weights[pair] += weight
-    for (source, target), weight in sorted(weights.items()):
-        graph.add_edge(source, target, weight=weight / 10)
-
-    # Общие библиотеки наподобие System и xUnit не должны объединять весь код.
-    # Ослабляем только внешние узлы с >20 соседями; реальные внутренние центры
-    # сохраняют влияние, чтобы не скрыть архитектурную связанность приложения.
-    hub_factors = {}
-    for node_id, degree in graph.degree:
-        if by_id[node_id].get("kind") == "external" and degree > 20:
-            hub_factors[node_id] = math.sqrt(20 / degree)
-    for source, target, data in graph.edges(data=True):
-        data["weight"] *= min(hub_factors.get(source, 1), hub_factors.get(target, 1))
-    return graph
+    """Создаёт граф провайдера в порядке ID и пар, сохраняя исходные факты отдельно."""
+    return weighted_topology(nodes, edges).networkx()
 
 
 def _community_id(members: list[str]) -> str:
@@ -67,7 +40,7 @@ def _directory(node: dict) -> str:
     return "" if parent == "." else parent
 
 
-def _label(members: list[str], by_id: dict[str, dict], graph: nx.Graph) -> str:
+def _label(members: list[str], by_id: dict[str, dict], graph: nx.Graph | LocalLayout) -> str:
     """Называет группу по преобладающему каталогу либо её значимому символу."""
     directories = Counter()
     for member in members:
@@ -147,6 +120,46 @@ def _summaries(communities: list[dict], edges: list[dict], membership: dict[str,
     ]
 
 
+def _partition(nodes, edges, algorithm, provider, provider_override):
+    """
+    Возвращает разбиение и данные для подписей и раскладки.
+
+    Только штатный Graphistry принимает компактную топологию. Подменённые
+    провайдеры и структурный режим получают полноценный граф с атрибутами.
+    """
+    default_graphistry = algorithm == DEFAULT_ALGORITHM and provider is graphistry_provider.partitions
+    if default_graphistry and provider_override is None and graphistry_provider.use_mmap():
+        topology = weighted_topology(nodes, edges)
+        if topology.pairs:
+            partitions = graphistry_provider.partitions_compact(topology)
+        else:
+            partitions = [{label} for label in topology.labels]
+        return LocalLayout(topology, partitions, _SPRING_LIMIT), partitions
+
+    weighted = _weighted_graph(nodes, edges)
+    if algorithm == "graphistry-structure":
+        for node in nodes:
+            weighted.nodes[node["id"]].update(node)
+    elif provider_override:
+        for node in nodes:
+            attributes = weighted.nodes[node["id"]]
+            for key in ("label", "kind", "file", "codeProjectId"):
+                attributes[key] = node.get(key, "unknown")
+            attributes["language"] = (node.get("memberFacts") or {}).get("language", "unknown")
+            attributes["health.level"] = (node.get("health") or {}).get("level", "unknown")
+    if weighted.number_of_edges() or algorithm == "graphistry-structure" or provider_override:
+        partitions = provider(weighted)
+    else:
+        partitions = [{node_id} for node_id in weighted.nodes]
+    if algorithm == "graphistry-structure":
+        for node in nodes:
+            attributes = weighted.nodes[node["id"]]
+            for key in ("communityAssociation", "communityAssociationAmbiguous"):
+                if key in attributes:
+                    node[key] = attributes[key]
+    return weighted, partitions
+
+
 def enrich_graph(graph: dict, algorithm: str = DEFAULT_ALGORITHM, *, provider_override=None,
                  reuse=None) -> dict:
     """Добавляет выбранные сообщества, подпроекты и координаты без изменения входа.
@@ -169,27 +182,10 @@ def enrich_graph(graph: dict, algorithm: str = DEFAULT_ALGORITHM, *, provider_ov
         restored = reuse.restore(grouping_key, nodes)
         if restored is not None:
             return _with_layout(graph, nodes, algorithm, code_projects, *restored, reused=True)
-    weighted = _weighted_graph(nodes, edges)
+    weighted, partitions = _partition(nodes, edges, algorithm, provider, provider_override)
     by_id = {node["id"]: node for node in nodes}
-    if algorithm == "graphistry-structure":
-        for node in nodes:
-            weighted.nodes[node["id"]].update(node)
-    elif provider_override:
-        for node in nodes:
-            weighted.nodes[node['id']].update({key:node.get(key,'unknown') for key in ('label','kind','file','codeProjectId')})
-            weighted.nodes[node['id']]['language'] = (node.get('memberFacts') or {}).get('language','unknown')
-            weighted.nodes[node['id']]['health.level'] = (node.get('health') or {}).get('level','unknown')
-    if weighted.number_of_edges() or algorithm == "graphistry-structure" or provider_override:
-        partitions = provider(weighted)
-    else:
-        partitions = [{node_id} for node_id in weighted.nodes]
-    if algorithm == "graphistry-structure":
-        for node in nodes:
-            attributes = weighted.nodes[node["id"]]
-            for key in ("communityAssociation", "communityAssociationAmbiguous"):
-                if key in attributes:
-                    node[key] = attributes[key]
     groups = sorted((sorted(partition) for partition in partitions), key=lambda members: members[0])
+    del partitions
     communities = []
     membership = {}
     label_counts = Counter()
@@ -207,7 +203,7 @@ def enrich_graph(graph: dict, algorithm: str = DEFAULT_ALGORITHM, *, provider_ov
         local_order = sorted(members, key=lambda member: (_directory(by_id[member]), member))
         subgraph = weighted.subgraph(members)
         if grouping_key is None:
-            positions = _positions(subgraph, local_order, spring_limit=120)
+            positions = _positions(subgraph, local_order, spring_limit=_SPRING_LIMIT)
         else:
             positions = reuse.position(subgraph, local_order, community_id, cached_positions, _positions)
         for member in members:

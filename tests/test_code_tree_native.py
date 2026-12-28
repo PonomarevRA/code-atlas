@@ -145,3 +145,64 @@ def test_truncated_snapshot_rejected(tmp_path, tools):
     graph.write_bytes(graph.read_bytes()[:16])
     with pytest.raises(ValueError, match="ct_open|ct_verify"):
         native.read_graph(library, snapshot)
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_reader_selects_available_abi_and_preserves_site_order(tmp_path, tools, monkeypatch, batch):
+    """Split one caller across pages. Require the selected path alone to match CLI output."""
+    binary, library = tools
+    snapshot = tmp_path / "ranges"
+    _build(binary, snapshot, "--structure")
+    expected = project_graph(json.loads(subprocess.check_output([binary, "export", snapshot])))
+    api = native._load(library)
+    monkeypatch.setattr(native, "_load", lambda path: api)
+    monkeypatch.setattr(native, "_BATCH_SIZE", 2)
+    if batch:
+        if not hasattr(api, "ct_get_sites_v1"):
+            pytest.skip("Optional Code Tree range API unavailable")
+        api.ct_get_node = Mock(side_effect=AssertionError("Scalar node read"))
+        api.ct_get_site = Mock(side_effect=AssertionError("Scalar site read"))
+        # Only the scalar reader needs to infer the relation from a reason.
+        monkeypatch.setattr(native, "_RELATIONS", frozenset())
+    else:
+        api.ct_get_nodes_v1 = api.ct_get_sites_v1 = None
+        api.ct_get_node = Mock(wraps=api.ct_get_node)
+        api.ct_get_site = Mock(wraps=api.ct_get_site)
+    assert native.read_graph(library, snapshot) == expected
+    if not batch:
+        assert api.ct_get_node.call_count == len(expected["nodes"])
+        assert api.ct_get_site.call_count > 2
+
+
+def test_range_error_is_not_retried_as_scalar(tmp_path, tools, monkeypatch):
+    """A failed range invalidates the projection and still releases the native handle."""
+    binary, library = tools
+    snapshot = tmp_path / "range-error"
+    _build(binary, snapshot, "--semantic")
+    api = native._load(library)
+    if not hasattr(api, "ct_get_sites_v1"):
+        pytest.skip("Optional Code Tree range API unavailable")
+    read = api.ct_get_sites_v1
+    api.ct_get_sites_v1 = lambda handle, first, count, out: read(handle, first, 0, out)
+    api.ct_close = Mock(wraps=api.ct_close)
+    api.ct_get_site = Mock(side_effect=AssertionError("Retried an invalid range"))
+    monkeypatch.setattr(native, "_load", lambda path: api)
+    with pytest.raises(ValueError, match="ct_get_sites_v1 failed"):
+        native.read_graph(library, snapshot)
+    api.ct_close.assert_called_once()
+
+
+def test_ranges_reuse_a_bounded_buffer_and_read_exact_tail(monkeypatch):
+    """No native read for zero rows. Never expose stale rows past a short final range."""
+    calls = []
+
+    def read(handle, first, count, output):
+        """Return the absolute ordinal in each caller-provided slot."""
+        calls.append((first, count, len(output)))
+        for index in range(count):
+            output[index] = first + index
+
+    monkeypatch.setattr(native, "_BATCH_SIZE", 3)
+    assert list(native._read_ranges(read, None, native._U32, 0)) == []
+    assert list(native._read_ranges(read, None, native._U32, 7)) == list(range(7))
+    assert calls == [(0, 3, 3), (3, 3, 3), (6, 1, 3)]

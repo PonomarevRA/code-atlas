@@ -4,6 +4,9 @@ wheelhouse/
 __pycache__/
 .pytest_cache/
 *.pyc
+/atlas/_atlas_graph.dylib
+/atlas/_atlas_graph.so
+/atlas/_atlas_graph.dll
 .DS_Store
 build/
 dist/

@@ -45,6 +45,7 @@ _CLI_INDEXES = {
     '0.1.1': _SUPPORTED_INDEXES,
     '0.1.2': ('CTI021',),
     '0.1.3': ('CTI021',),
+    '0.1.4': ('CTI021',),
 }
 _MAX_FILE = 16 * 1024 * 1024
 _TIMEOUT = 600

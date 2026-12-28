@@ -177,7 +177,7 @@ class CompactContext:
                     self._region, self._count = topology.pack(paged=True)
                 else:
                     self._region, self._count, self._offset, manifest = saved
-                    self._pages = PageDirectory(path, manifest=manifest)
+                    self._pages = PageDirectory(path, manifest=manifest, pinned=True)
             with memoryview(self._region)[self._offset:].cast('I') as words:
                 result = self._read_pages(words, node_id, neighbors)
             if before[2:4] != (0, 0):

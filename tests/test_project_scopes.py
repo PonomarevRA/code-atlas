@@ -5,6 +5,7 @@ import hashlib
 
 import pytest
 
+from atlas import project_scopes
 from atlas.grouping import enrich_graph
 from atlas.project_scopes import UNASSIGNED_PROJECT, assign_code_projects
 
@@ -110,6 +111,70 @@ def test_malformed_same_file_claim_prevents_consensus_laundering():
              {'id': 'late', 'file': 'src/app.ts'}]
     assign_code_projects(nodes)
     assert nodes[2]['codeProjectId'] == UNASSIGNED_PROJECT
+
+
+@pytest.mark.parametrize('change', [
+    {'kind': ['logical-area']}, {'label': None}, {'ruleId': 1}, {'modId': []},
+    {'sourceRoot': '../src'}, {'buildProjectId': False}, {'modFingerprint': {}},
+    {'discoveryVersion': 'other'}, {'sourceKind': True}, {'path': 'outside'},
+])
+def test_matching_project_id_never_overrides_invalid_facts(change):
+    """A malformed row after a valid row must still block same-file inheritance."""
+    facts = _scope()
+    nodes = [{'id': 'one', 'file': 'src/app.ts', 'codeProjectFacts': facts},
+             {'id': 'bad', 'file': 'src/app.ts', 'codeProjectFacts': {**facts, **change}},
+             {'id': 'late', 'file': 'src/app.ts'}]
+    assign_code_projects(nodes)
+    assert nodes[0]['codeProjectId'] == facts['id']
+    for node in nodes[1:]:
+        assert node['codeProjectId'] == UNASSIGNED_PROJECT
+        assert node['codeProjectAssignment']['basis'] == 'conflicting-file-captured-scope'
+
+
+def test_parent_validation_is_local_to_the_current_path_and_evidence(monkeypatch):
+    """Validate equivalent parent facts once and reject an edited parent on the next pass."""
+    manifest = 'src/package.json'
+    parent = {**_scope(), 'id': 'project-' + hashlib.sha256(manifest.encode()).hexdigest()[:16],
+              'manifest': manifest, 'sourceHash': 'b' * 64, 'kind': 'build-project'}
+    facts = _scope(buildProject=parent, buildManifest=manifest, buildProjectId=parent['id'])
+    nodes = [{'id': 'one', 'file': 'src/app.ts', 'codeProjectFacts': facts},
+             {'id': 'two', 'file': 'src/app.ts', 'codeProjectFacts': deepcopy(facts)},
+             {'id': 'late', 'file': 'src/app.ts'},
+             {'id': 'outside', 'file': 'elsewhere/app.ts', 'codeProjectFacts': facts}]
+    checks = []
+    validate = project_scopes._valid_captured_identity
+
+    def counted(descriptor, scope):
+        """Track full identity checks without replacing the validator."""
+        checks.append(descriptor['id'])
+        return validate(descriptor, scope)
+
+    monkeypatch.setattr(project_scopes, '_valid_captured_identity', counted)
+    assign_code_projects(nodes)
+    assert checks == [facts['id'], parent['id']]
+    assert nodes[2]['codeProjectId'] == facts['id']
+    assert nodes[3]['codeProjectId'] == UNASSIGNED_PROJECT
+
+    nodes[1]['codeProjectFacts']['buildProject']['sourceHash'] = []
+    assign_code_projects(nodes)
+    assert nodes[2]['codeProjectId'] == UNASSIGNED_PROJECT
+    assert nodes[2]['codeProjectAssignment']['basis'] == 'conflicting-file-captured-scope'
+    assert parent['sourceHash'] == 'b' * 64
+
+
+def test_validation_budget_saturation_preserves_full_catalog_and_assignment(monkeypatch):
+    """Missing cache capacity changes cost only, including repeated invalid rows."""
+    facts = _scope()
+    nodes = [{'id': str(i), 'file': f'src/app{i % 3}.ts', 'codeProjectFacts': dict(facts)}
+             for i in range(6)]
+    nodes[-1]['codeProjectFacts']['sourceRoot'] = 'outside'
+    nodes.append({'id': 'late', 'file': 'src/app2.ts'})
+    expected = deepcopy(nodes)
+    projects = assign_code_projects(expected)
+    monkeypatch.setattr(project_scopes, '_MAX_VALIDATED_IDENTITIES', 1)
+    assert assign_code_projects(nodes) == projects
+    assert nodes == expected
+    assert nodes[-1]['codeProjectId'] == UNASSIGNED_PROJECT
 
 
 @pytest.mark.parametrize('late', [

@@ -94,6 +94,76 @@ def test_declared_ownership_keeps_raw_ids_and_non_executable_data(tmp_path):
     assert all(n.get('memberFacts',{}).get('sourceKind')=='snapshot-captured-source' for n in repeat['nodes'] if n.get('memberFacts'))
 
 
+def test_java_nested_members_keep_source_order_and_forward_reads(tmp_path):
+    """
+    Проверяет порядок объявлений и привязку к одноимённым полям в Java-файле под tmp_path.
+    """
+    source = '''
+class Outer {
+    int get() { return value; }
+    class Inner {
+        int value;
+        int get() { return this.value; }
+    }
+    int value;
+}
+'''
+    graph = capture(tmp_path, '.java', source)
+    assert [node['label'] for node in graph['nodes']] == [
+        'Code.java', 'Outer', 'Inner', 'get()', 'value', 'get()', 'value',
+    ]
+    _, outer, inner, outer_get, inner_value, inner_get, outer_value = graph['nodes']
+    edges = [(edge['source'], edge['target'], edge['relation']) for edge in graph['edges']]
+    assert edges == [
+        (outer['id'], outer_get['id'], 'method'),
+        (inner['id'], inner_value['id'], 'field'),
+        (inner['id'], inner_get['id'], 'method'),
+        (outer['id'], outer_value['id'], 'field'),
+        (outer_get['id'], outer_value['id'], 'reads'),
+        (inner_get['id'], inner_value['id'], 'reads'),
+    ]
+    assert graph == capture(tmp_path, '.java', source)
+
+
+def test_java_broken_class_does_not_leak_members(tmp_path):
+    """
+    Сохраняет исправный класс и предупреждение о синтаксисе в одном файле под tmp_path.
+    """
+    source = 'class Bad { int hidden; int x = ; void leaked() {} } class Good { int ok; }'
+    graph = capture(tmp_path, '.java', source)
+    assert [node['label'] for node in graph['nodes']] == ['Code.java', 'Good', 'ok']
+    metadata = graph['metadata']['memberGraph']
+    assert metadata['truncated']
+    assert metadata['warnings'] == ['Partial java syntax: Code.java']
+
+
+def test_java_ast_budget_rejects_whole_file_and_accepts_exact_fit(tmp_path, monkeypatch):
+    """
+    Ограничивает через monkeypatch бюджет двух файлов в tmp_path размером меньшего дерева.
+    """
+    from tree_sitter import Language, Parser
+    import tree_sitter_java
+    from atlas.interface_source import walk
+
+    large = b'class Large { int ignored; int get() { return ignored; } }'
+    small = b'class Small { int ok; }'
+    (tmp_path / 'A.java').write_bytes(large)
+    (tmp_path / 'B.java').write_bytes(small)
+    parser = Parser(Language(tree_sitter_java.language()))
+    budget = sum(1 for _ in walk(parser.parse(small).root_node))
+    monkeypatch.setattr('atlas.member_graph.MAX_AST_NODES', budget)
+
+    files = [dict(id=name, kind='file', file=name, label=name) for name in ('A.java', 'B.java')]
+    graph = enrich_member_graph({'nodes': files, 'edges': []}, tmp_path, chunk_max_files=1)
+    assert [node['label'] for node in graph['nodes']] == ['A.java', 'B.java', 'Small', 'ok']
+    metadata = graph['metadata']['memberGraph']
+    assert metadata['files'] == 1
+    assert metadata['astNodes'] == budget
+    assert metadata['bytes'] == len(large) + len(small)
+    assert metadata['truncated']
+    assert metadata['warnings'] == ['Member AST budget reached']
+
+
 @pytest.mark.parametrize('suffix,source', [
     ('.cpp', 'class C { private: int count=0; int read(){count++;return count;} public: int Show(){return count;} };'),
     ('.kt', 'class C {\n private var count: Int = 0\n private fun read(): Int { count += 1; return count }\n public fun Show() {}\n}'),

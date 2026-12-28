@@ -1,6 +1,6 @@
 # Code Atlas
 
-[Atlas 0.1.20](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.20) · [Analyzer reports and Git co-changes](docs/report-layers.md) · [Full Map routes](docs/full-map-journeys.md)
+[Atlas 0.1.21](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.21) · [Analyzer reports and Git co-changes](docs/report-layers.md) · [Full Map routes](docs/full-map-journeys.md)
 
 [Русский](README.md) · **English**
 
@@ -19,7 +19,7 @@ macOS can run it without Docker. Regular application maps run with your user per
 
 | Distribution | Default graph provider |
 | --- | --- |
-| Standalone macOS and Linux builds from this branch | [Code Tree 0.1.0 / CTI021](https://github.com/PonomarevRA/code-tree/tree/95512e1713cb22cabe0bf04aec466962bdab4ab9), with the CLI and C ABI 1 library bundled. |
+| Standalone macOS and Linux builds from this branch | [Code Tree 0.1.4 / CTI021](https://github.com/PonomarevRA/code-tree/tree/998053b3e9e45d9b9661434a836c6168fb331186), with the CLI and C ABI 1 library bundled. |
 | Windows | Run the Linux version in WSL to index code. |
 | Python source checkout | Use the [Code Tree setup](docs/engineering/code-tree-pilot.md#запуск) to enable a locally built engine. |
 

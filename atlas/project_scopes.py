@@ -24,6 +24,10 @@ _LANGUAGE_MANIFESTS = {
     'typescript': frozenset({'package.json'}),
 }
 _NONCODE_KINDS = frozenset({'analysis-error', 'skill', 'memory'})
+_MAX_VALIDATED_IDENTITIES = 32_768
+_IDENTITY_FIELDS = ('kind', 'id', 'path', 'modId', 'ruleId', 'modFingerprint', 'label')
+_BUILD_FIELDS = _IDENTITY_FIELDS + ('manifest', 'sourceHash')
+_AREA_FIELDS = _IDENTITY_FIELDS + ('language', 'sourceRoot', 'buildManifest', 'buildProjectId')
 
 
 def _source_path(node: dict) -> PurePosixPath | None:
@@ -57,28 +61,58 @@ def _descriptor(manifest: PurePosixPath) -> dict:
     }
 
 
-def _captured_project(node: dict, path: PurePosixPath | None) -> dict | None:
-    """Reuse host-captured scopes without reading disk; malformed or out-of-scope data is ignored."""
+def _captured_project(node: dict, path: PurePosixPath | None, validated: set | None = None) -> dict | None:
+    """Return a fresh descriptor for node at path, or None for invalid or unrelated evidence.
+
+    validated holds successful checks for this assignment only. Never reuse a
+    descriptor: additional provenance, including conflicts, belongs to this row.
+    """
     facts = node.get('codeProjectFacts')
     if path is None or not isinstance(facts, dict):
         return None
     if facts.get('discoveryVersion') != 'project-discovery-v1' or facts.get('sourceKind') != 'snapshot-captured-source':
         return None
-    if facts.get('kind') not in {'build-project', 'logical-area'}:
+    if facts.get('kind') not in ('build-project', 'logical-area'):
         return None
-    identifier, directory = facts.get('id'), facts.get('path')
-    if not isinstance(identifier, str) or not re.fullmatch(r'(?:project|logical)-[a-f0-9]{16}', identifier):
+    if not _valid_project_scope(facts, path, validated):
         return None
-    if not isinstance(directory, str) or len(directory) > 2000:
-        return None
-    scope = PurePosixPath(directory)
-    if not _safe_captured_path(directory, allow_root=True) or scope not in path.parents:
-        return None
-    if not _valid_captured_identity(facts, scope):
-        return None
-    result = {key: value for key, value in facts.items() if key != 'buildProject'}
+    result = facts.copy()
+    result.pop('buildProject', None)
     result['nodeCount'] = 0
     return result
+
+
+def _valid_project_scope(facts: dict, path: PurePosixPath, validated: set | None) -> bool:
+    """Check facts against path, optionally retaining successful immutable inputs in validated.
+
+    The key covers every field read here and by _valid_captured_identity.
+    Only plain strings and absent optional fields are safe to compare and hash.
+    A nested buildProject is checked independently against the same file.
+    """
+    key = None
+    if validated is not None and type(facts) is dict:
+        fields = _BUILD_FIELDS if facts['kind'] == 'build-project' else _AREA_FIELDS
+        values = tuple(map(facts.get, fields))
+        for value in values:
+            if value is not None and type(value) is not str:
+                break
+        else:
+            key = (path, values)
+            if key in validated:
+                return True
+    identifier, directory = facts.get('id'), facts.get('path')
+    if not isinstance(identifier, str) or not re.fullmatch(r'(?:project|logical)-[a-f0-9]{16}', identifier):
+        return False
+    if not isinstance(directory, str) or len(directory) > 2000:
+        return False
+    scope = PurePosixPath(directory)
+    if not _safe_captured_path(directory, allow_root=True) or scope not in path.parents:
+        return False
+    if not _valid_captured_identity(facts, scope):
+        return False
+    if key is not None and len(validated) < _MAX_VALIDATED_IDENTITIES:
+        validated.add(key)
+    return True
 
 
 def _safe_captured_path(value, *, allow_root=False) -> bool:
@@ -149,9 +183,20 @@ def _nearest_saved_project(path, by_manifest: dict, by_directory: dict) -> str:
 
 def _file_language(node: dict, path: PurePosixPath | None) -> str | None:
     """Use a safe source suffix, rejecting explicit member-language disagreements."""
-    if path is None or node.get('kind') in _NONCODE_KINDS or not _safe_captured_path(str(path)):
+    return _member_language(node, _source_language(path))
+
+
+def _source_language(path: PurePosixPath | None) -> str | None:
+    """Return the language of a safe snapshot path, independent of member metadata."""
+    if path is None or not _safe_captured_path(str(path)):
         return None
-    language = _SOURCE_LANGUAGES.get(path.suffix.lower())
+    return _SOURCE_LANGUAGES.get(path.suffix.lower())
+
+
+def _member_language(node: dict, language: str | None) -> str | None:
+    """Return the file language only for a compatible code node."""
+    if language is None or node.get('kind') in _NONCODE_KINDS:
+        return None
     member = node.get('memberFacts')
     explicit = member.get('language') if isinstance(member, dict) else None
     if explicit is not None and explicit != language:
@@ -159,15 +204,15 @@ def _file_language(node: dict, path: PurePosixPath | None) -> str | None:
     return language
 
 
-def _file_scope_consensus(prepared: list, captured_by_node: dict) -> tuple[dict, set]:
+def _file_scope_consensus(prepared: list, captured_by_node: dict, validated: set) -> tuple[dict, set]:
     """Index complete, equal captured descriptors for exact files; conflicts never vote.
 
     This is request-local navigation evidence. It does not activate providers,
     copy SDK facts to new nodes, read source files, or infer ownership from links.
     """
     consensus, blocked = {}, set()
-    for node, path in prepared:
-        language = _file_language(node, path)
+    for node, path, source_language in prepared:
+        language = _member_language(node, source_language)
         if language is None:
             continue
         key = (path, language)
@@ -185,7 +230,7 @@ def _file_scope_consensus(prepared: list, captured_by_node: dict) -> tuple[dict,
             continue
         if facts.get('buildManifest') is not None:
             build = facts.get('buildProject')
-            parent = _captured_project({'codeProjectFacts': build}, path)
+            parent = _captured_project({'codeProjectFacts': build}, path, validated)
             if parent is None or parent['id'] != facts.get('buildProjectId'):
                 blocked.add(key)
                 continue
@@ -319,17 +364,20 @@ def assign_code_projects(nodes: list[dict]) -> list[dict]:
         filename = str(node.get("file") or node.get("source_file") or "")
         key = (filename, node.get("kind") == "external")
         if key not in path_cache:
-            path_cache[key] = _source_path(node)
-        path = path_cache[key]
-        prepared.append((node, path))
-        if path is not None and _is_manifest(path):
-            manifests.add(path)
+            path = _source_path(node)
+            path_cache[key] = (path, _source_language(path))
+            if path is not None and _is_manifest(path):
+                manifests.add(path)
+        path, language = path_cache[key]
+        prepared.append((node, path, language))
+    del path_cache
     projects = [_descriptor(path) for path in sorted(manifests, key=str)]
     captured = {}
     captured_by_node = {}
     conflicting_projects = set()
-    for node, path in prepared:
-        project = _captured_project(node, path)
+    validated = set()
+    for node, path, _ in prepared:
+        project = _captured_project(node, path, validated)
         if project is None:
             continue
         if project['id'] in captured and captured[project['id']] != project:
@@ -339,12 +387,13 @@ def assign_code_projects(nodes: list[dict]) -> list[dict]:
         build = (node.get('codeProjectFacts') or {}).get('buildProject')
         if isinstance(build, dict):
             build_node = {'codeProjectFacts': build}
-            parent = _captured_project(build_node, path)
+            parent = _captured_project(build_node, path, validated)
             if parent and parent['kind'] == 'build-project':
                 if parent['id'] in captured and captured[parent['id']] != parent:
                     conflicting_projects.add(parent['id'])
                 captured[parent['id']] = parent
-    file_scopes, blocked_files = _file_scope_consensus(prepared, captured_by_node)
+    file_scopes, blocked_files = _file_scope_consensus(prepared, captured_by_node, validated)
+    del validated
     existing = {project['id']: project for project in projects}
     existing.update(captured)
     projects = sorted(existing.values(), key=lambda value: value['id'])
@@ -363,18 +412,16 @@ def assign_code_projects(nodes: list[dict]) -> list[dict]:
     compatible_by_file = {}
     boundary_validity = {}
     saved_manifests = {str(value) for value in manifests}
-    for node, path in prepared:
+    for node, path, source_language in prepared:
         node.pop('codeProjectAssignment', None)
         if path not in owner_by_path:
             owner_by_path[path] = _nearest_saved_project(path, by_manifest, by_directory)
         project_id = captured_by_node.get(node.get('id'))
-        language = _file_language(node, path)
+        language = _member_language(node, source_language)
         key = (path, language)
         member_facts = node.get('memberFacts')
         explicit_language = member_facts.get('language') if isinstance(member_facts, dict) else None
-        language_conflict = (path is not None and _safe_captured_path(str(path))
-                             and path.suffix.lower() in _SOURCE_LANGUAGES
-                             and explicit_language is not None and language is None)
+        language_conflict = (source_language is not None and explicit_language is not None and language is None)
         if project_id is None and node.get('kind') in _NONCODE_KINDS:
             project_id = UNASSIGNED_PROJECT
             node['codeProjectAssignment'] = {'basis': 'noncode-node', 'confidence': 'unknown',

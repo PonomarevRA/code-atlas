@@ -37,9 +37,10 @@ def _java_files(graph: dict) -> dict:
     return result
 
 
-def _read_units(root: Path, files: dict, coverage: dict) -> list:
-    """Parse each bounded source once; failed reads and invalid encodings still consume budget."""
+def _read_units(root: Path, files: dict, coverage: dict, *, trees=None) -> list:
+    """Bind files under root independently of trees, charging even failed reads to coverage."""
     units = []
+    syntax = {'trees': trees} if trees is not None else {}
     for filename, nodes in sorted(files.items()):
         if coverage['attempts'] >= MAX_FILES or coverage['bytes'] >= MAX_BYTES or coverage['astNodes'] >= MAX_AST_NODES:
             _warn(coverage, 'Java field-call source budget reached.')
@@ -52,7 +53,7 @@ def _read_units(root: Path, files: dict, coverage: dict) -> list:
             coverage['bytes'] -= allowance - len(content)
             ast_allowance = min(100_000, MAX_AST_NODES - coverage['astNodes'])
             coverage['astNodes'] += ast_allowance
-            unit = parse_java(content, filename, set(), ast_allowance)
+            unit = parse_java(content, filename, set(), ast_allowance, **syntax)
             coverage['astNodes'] -= ast_allowance - unit.inspected_nodes
         except (SourceError, OSError, UnicodeError, ImportError, ValueError, TypeError):
             _warn(coverage, 'A Java field-call source file could not be parsed safely.')
@@ -266,8 +267,12 @@ def _edge(record: dict, call, target: dict, field: dict) -> dict:
             'sourceHash': unit.source_hash, 'runtimeSelectionKnown': False, 'ambiguous': False}}
 
 
-def enrich_java_test_calls(graph: dict, root: Path, rules: dict) -> dict:
-    """Add bounded field-call candidates for enabled Java test providers, preserving all raw facts."""
+def enrich_java_test_calls(graph: dict, root: Path, rules: dict, *, trees=None) -> dict:
+    """Return graph with field-call candidates for Java rules and sources under root.
+
+    Optional trees shares exact syntax only. Recheck current files, receiver
+    types, and every binding against the fresh graph even on a cache hit.
+    """
     edges = [edge for edge in graph.get('edges', []) if edge.get('_origin') != ORIGIN]
     coverage = {'files': 0, 'attempts': 0, 'bytes': 0, 'astNodes': 0, 'declarations': 0,
         'inspectedBodyNodes': 0, 'callSites': 0, 'derivedCalls': 0, 'unresolvedCalls': 0,
@@ -280,7 +285,7 @@ def enrich_java_test_calls(graph: dict, root: Path, rules: dict) -> dict:
     metadata['javaTestCalls'] = facts
     if not active:
         return {**graph, 'edges': edges, 'metadata': metadata}
-    units = _read_units(Path(root).resolve(), _java_files(graph), coverage)
+    units = _read_units(Path(root).resolve(), _java_files(graph), coverage, trees=trees)
     index = _indexes(units, graph.get('nodes', []))
     known_edges = set()
     for record in index['records']:

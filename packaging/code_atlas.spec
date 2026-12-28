@@ -77,6 +77,10 @@ if info['index'] != CURRENT_INDEX:
 provider_info = {'AtlasGraphProvider': 'code-tree', 'AtlasCodeTreeVersion': info['version'],
                  'AtlasCodeTreeIndex': info['index']}
 binaries.extend((str(path), 'ct-pilot') for path in (binary, library))
+if os.environ.get('ATLAS_NATIVE_GRAPH') != '0':
+    from scripts.build_atlas_graph import build as build_atlas_graph
+    graph_library = build_atlas_graph(root / 'build' / 'atlas-graph')
+    binaries.append((str(graph_library), 'atlas'))
 runtime_hooks.append(str(root / 'packaging' / 'code_tree_runtime.py'))
 # Cython extensions contain imports invisible to bytecode analysis. Explicitly
 # retain parser modules, metadata and native dependencies for offline use.

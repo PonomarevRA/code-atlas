@@ -1,10 +1,11 @@
 """Mod-driven, bounded static test entries and their declared Java inputs."""
 from collections import defaultdict
+from collections.abc import Iterator
 from copy import deepcopy
 import hashlib
 from pathlib import Path
 
-from .java_annotations import (METHODS, TYPES, attribute_facts, bind_raw_declarations,
+from .java_annotations import (JavaUnit, METHODS, TYPES, attribute_facts, bind_raw_declarations,
                                MAX_AST_NODES, parse_java, public_annotation, text)
 from .source_viewer import SourceError, _read_regular_file
 from .test_discovery_data import argument_nodes, annotation_strings, data_sources, resource_references
@@ -58,16 +59,27 @@ def _annotation_matches(annotation: dict, frameworks: list[dict], local: dict,
     return results
 
 
-def _type_context(record: dict, declarations: list[dict]) -> list[dict]:
-    """Return lexical containing types nearest first; scope does not imply inheritance."""
-    found = []
-    for item in declarations:
-        if item["file"] != record["file"] or item["kind"] not in TYPES or item is record:
-            continue
-        if item["_ast"].start_byte <= record["_ast"].start_byte and item["_ast"].end_byte >= record["_ast"].end_byte:
-            found.append(item)
-    return sorted(found, key=lambda item: (item["_ast"].end_byte - item["_ast"].start_byte,
-                                            -item["_ast"].start_byte))
+def _type_contexts(units: list[JavaUnit]) -> Iterator[tuple[dict, list[dict]]]:
+    """Yield declarations in parse order with their nearest lexical types first.
+
+    Each unit contains the bounded prefix of a file's AST in source order.
+    Keep only open types in this file. Index equal starts together so a tie
+    retains the parser's order even when the source is incomplete.
+    """
+    for unit in units:
+        starts = defaultdict(list)
+        for item in unit.declarations:
+            if item["kind"] in TYPES:
+                starts[item["_ast"].start_byte].append(item)
+        active = []
+        for record in unit.declarations:
+            node = record["_ast"]
+            active = [item for item in active if item["_ast"].end_byte >= node.start_byte]
+            active.extend(starts.pop(node.start_byte, ()))
+            containing = [item for item in active if item is not record and item["_ast"].end_byte >= node.end_byte]
+            containing.sort(key=lambda item: (item["_ast"].end_byte - item["_ast"].start_byte,
+                                              -item["_ast"].start_byte))
+            yield record, containing
 
 
 def _base_types(types: list[dict], index: dict) -> list[dict]:
@@ -263,13 +275,14 @@ def _capture_annotations(record: dict, raw: dict, nodes: list, edges: list) -> N
                       "confidence": "SOURCE", "_origin": ORIGIN})
 
 
-def enrich_test_discovery(graph: dict, root: Path, rules: dict, *, consume: bool = False) -> dict:
+def enrich_test_discovery(graph: dict, root: Path, rules: dict, *, consume: bool = False, trees=None) -> dict:
     """
     Return the graph with static Java test declarations enabled by rules under root.
 
     Only paths in the captured graph are read. The default preserves the input.
     With consume=True the caller transfers exclusive ownership of graph rows
     and metadata. Skipped, ambiguous and over-budget facts remain incomplete.
+    trees can supply matching Java syntax without sharing source budgets or bindings.
     """
     root = Path(root).resolve()
     nodes = [item if consume else deepcopy(item) for item in graph.get("nodes", []) if item.get("_origin") != ORIGIN]
@@ -313,7 +326,8 @@ def enrich_test_discovery(graph: dict, root: Path, rules: dict, *, consume: bool
         try:
             content = _read_regular_file(root, Path(filename), allowance)
             metadata["coverage"]["bytes"] -= allowance - len(content)
-            unit = parse_java(content, filename, known, min(MAX_AST_NODES, MAX_TOTAL_AST_NODES - metadata["coverage"]["astNodes"]))
+            ast_allowance = min(MAX_AST_NODES, MAX_TOTAL_AST_NODES - metadata["coverage"]["astNodes"])
+            unit = parse_java(content, filename, known, ast_allowance, trees=trees)
         except (SourceError, OSError, UnicodeError, ImportError, ValueError, TypeError) as error:
             _warn(metadata, f"Java source unavailable: {filename}: {type(error).__name__}")
             continue
@@ -331,8 +345,7 @@ def enrich_test_discovery(graph: dict, root: Path, rules: dict, *, consume: bool
     type_index = _unique_types(declarations, TYPES)
     known.update(type_index)
     # Resolve custom annotation names only after all bounded source declarations exist.
-    for record in declarations:
-        containing = _type_context(record, declarations)
+    for record, containing in _type_contexts(units):
         inherited = _base_types(containing, type_index)
         for annotations in [record["annotations"], *[item["annotations"] for item in record["parameters"]]]:
             for annotation in annotations:
@@ -344,12 +357,11 @@ def enrich_test_discovery(graph: dict, root: Path, rules: dict, *, consume: bool
                             break
     raw_by_id = {node["id"]: node for node in nodes}
     derived, derived_edges = [], []
-    for record in declarations:
+    for record, types in _type_contexts(units):
         if not record.get("nodeId"):
             metadata["coverage"]["unresolvedDeclarations"] += 1
             continue
         raw = raw_by_id[record["nodeId"]]
-        types = _type_context(record, declarations)
         raw["attributeFacts"] = attribute_facts(record, types)
         _capture_annotations(record, raw, derived, derived_edges)
         metadata["coverage"]["boundDeclarations"] += 1

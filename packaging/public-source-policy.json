@@ -9,6 +9,7 @@
     "extensions",
     "mods",
     "models",
+    "native",
     "packaging",
     "plugins",
     "resources",
@@ -48,6 +49,9 @@
     "requirements-research.in"
   ],
   "requiredFiles": [
+    "native/page_offsets.cpp",
+    "native/grouping_weights.cpp",
+    "scripts/build_atlas_graph.py",
     "models/integrations/pilot-v1/model.json",
     "models/integrations/pilot-v1/manifest.json",
     "models/integrations/pilot-v1/README.md",

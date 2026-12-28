@@ -1,9 +1,12 @@
 """Ordered, independently verified pages for maps too large for file-owner indexes."""
 import json
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 
 from .build_progress import publication_rows
-from .snapshot_object_store import MAX_OBJECT_BYTES, canonical_bytes, read_object, write_object, write_encoded_object
+from .snapshot_blocks import page_groups, publish_group
+from .snapshot_object_store import MAX_OBJECT_BYTES, canonical_bytes, read_object, write_object
 
 VERSION = 'atlas-snapshot-pages-v1'
 PAGE_ROWS = 1024
@@ -24,26 +27,62 @@ def _projection(header):
     return {}
 
 
-def _page(root, rows, verified):
-    """Bisect unusually wide batches until each fits one ordinary immutable object."""
-    encoded = canonical_bytes(rows)
-    if len(rows) > 1 and len(encoded) > MAX_OBJECT_BYTES:
-        middle = len(rows) // 2
-        del encoded
-        yield from _page(root, rows[:middle], verified)
-        yield from _page(root, rows[middle:], verified)
-        return
-    yield {**write_encoded_object(root, encoded, verified=verified), 'count': len(rows)}
+def _write_header(root, header, parts, verified):
+    """Release header text before processing pages. Count UTF-8 bytes one part at a time."""
+    text = json.dumps(header, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    size = 0
+    for offset in range(0, len(text), HEADER_CHARS):
+        fragment = text[offset:offset + HEADER_CHARS]
+        size += len(fragment.encode('utf-8'))
+        if size > MAX_HEADER_BYTES:
+            raise ValueError('Snapshot header exceeds page budget')
+        parts.append(write_object(root, fragment, verified=verified))
+    return size
 
 
-def _logical_size(header, manifest):
+def _logical_size(header, manifest, *, written_bytes=None):
     """Compute compact JSON length from array lengths, removing adjacent page brackets."""
-    size = len(canonical_bytes({**header, 'nodes': [], 'edges': []}))
+    if written_bytes is None:
+        size = len(canonical_bytes({**header, 'nodes': [], 'edges': []}))
+    else:
+        # Account for the comma after existing members, but not for a bare {}.
+        size = written_bytes + len(b'"edges":[],"nodes":[]') + bool(header)
     for key in ('nodes', 'edges'):
         pages = manifest[key]
         if pages:
             size += sum(page['bytes'] - 1 for page in pages) - 1
     return size
+
+
+def _write_collection(root, key, rows, refs, verified):
+    """Overlap JSON encoding with one writer, keeping page order and a bounded queue.
+
+    Only the writer touches the verification cache. Join it before scheduling the
+    next publication, so cancellation on the build thread leaves no queued writes.
+    """
+    total = len(rows)
+    done = 0
+    pending = None
+
+    def record(ref):
+        """Report progress only after an immutable object has been published."""
+        nonlocal done
+        refs.append(ref)
+        done += ref['count']
+        publication_rows('paged-' + key, done, total)
+
+    writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix='atlas-gzip') if total >= 8192 else nullcontext()
+    with writer as executor:
+        for offset in range(0, total, PAGE_ROWS):
+            for parts in page_groups(rows[offset:offset + PAGE_ROWS], MAX_OBJECT_BYTES):
+                if executor is None:
+                    record(publish_group(root, parts, verified))
+                    continue
+                if pending is not None:
+                    record(pending.result())
+                pending = executor.submit(publish_group, root, parts, verified)
+        if pending is not None:
+            record(pending.result())
 
 
 def write_pages(root: Path, header: dict, payload: dict, *, verified=None) -> dict:
@@ -53,20 +92,12 @@ def write_pages(root: Path, header: dict, payload: dict, *, verified=None) -> di
     Report completed batches only. BuildCancelled exits before returning a
     manifest, including when a large row batch required multiple objects.
     """
-    encoded = canonical_bytes(header)
-    if len(encoded) > MAX_HEADER_BYTES:
-        raise ValueError('Snapshot header exceeds page budget')
-    text = encoded.decode('utf-8')
     manifest = {'version': VERSION, 'header': write_object(root, _projection(header), verified=verified),
                 'parts': [], 'nodes': [], 'edges': []}
-    for offset in range(0, len(text), HEADER_CHARS):
-        manifest['parts'].append(write_object(root, text[offset:offset + HEADER_CHARS], verified=verified))
+    header_bytes = _write_header(root, header, manifest['parts'], verified)
     for key in ('nodes', 'edges'):
-        rows = payload[key]
-        for offset in range(0, len(rows), PAGE_ROWS):
-            manifest[key].extend(_page(root, rows[offset:offset + PAGE_ROWS], verified))
-            publication_rows('paged-' + key, min(offset + PAGE_ROWS, len(rows)), len(rows))
-    manifest['logicalBytes'] = _logical_size(header, manifest)
+        _write_collection(root, key, payload[key], manifest[key], verified)
+    manifest['logicalBytes'] = _logical_size(header, manifest, written_bytes=header_bytes)
     validate(manifest)
     return manifest
 

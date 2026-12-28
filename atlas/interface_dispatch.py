@@ -353,9 +353,16 @@ def _dispatch_metadata(model, additions, ambiguous_ids, truncated):
     }
 
 
-def enrich_interface_dispatch(graph: dict, project_root, *, dotnet_projects=None, consume=False) -> dict:
-    """Возвращает новый граф с existing raw IDs; captured AST — кандидаты, не доказательство DI."""
-    model = SourceModel(project_root, graph, focus_indexed_receivers=True)
+def enrich_interface_dispatch(graph: dict, project_root, *, dotnet_projects=None, consume=False, trees=None,
+                              declarations=None) -> dict:
+    """
+    Связывает интерфейсы graph по исходникам project_root и контексту dotnet_projects.
+
+    Возвращает граф с исходными ID, при consume=True может менять переданные
+    данные. trees разделяет синтаксис, но не выбор файлов и не выводы о DI.
+    В declarations помещает объявления без ID для соседнего прохода делегатов.
+    """
+    model = SourceModel(project_root, graph, focus_indexed_receivers=True, trees=trees, declarations=declarations)
     captured = _captured_sources(graph, model.files)
     native = graph.get("metadata", {}).get("provider") == "Code Tree"
     implementations = defaultdict(list)

@@ -340,11 +340,8 @@ class _Capture:
         source_hash = hashlib.sha256(content).hexdigest()
         self.fingerprint.update(filename.encode())
         self.fingerprint.update(bytes.fromhex(source_hash))
-        if trees is None:
-            tree = parser.parse(content)
-        else:
-            tree, _ = trees.parse(filename, 'csharp', content, lambda: (parser.parse(content), None),
-                                  identity=identity)
+        from .enrichment_chunks import parse_tree
+        tree = parse_tree(trees, filename, 'csharp', content, parser, identity=identity)
         ast_count = 0
         self.spans = {}
         for ast in walk(tree.root_node):

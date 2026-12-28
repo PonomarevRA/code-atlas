@@ -123,7 +123,7 @@ def compressed_revision(root: Path, digest: str) -> bytes:
     return sha256(_compressed_object(root, digest)).digest()
 
 
-def _read_object_content(root: Path, reference: dict) -> bytes:
+def read_object_content(root: Path, reference: dict) -> bytes:
     """
     Read one bounded object and verify exact compressed stream, length and SHA-256.
 
@@ -149,7 +149,7 @@ def _read_object_content(root: Path, reference: dict) -> bytes:
 
 def read_object(root: Path, reference: dict) -> object:
     """Decode a page independently after checking its compressed payload and digest."""
-    return json.loads(_read_object_content(root, reference))
+    return json.loads(read_object_content(root, reference))
 
 
 class VerifiedSnapshotObjects:
@@ -205,23 +205,41 @@ def write_encoded_object(root: Path, content: bytes, *, verified=None) -> dict:
     if not 0 < len(content) <= MAX_OBJECT_BYTES:
         raise ValueError('Snapshot object exceeds expanded budget')
     reference = {'hash': sha256(content).hexdigest(), 'bytes': len(content)}
+
+    def emit(target):
+        """Keep the ordinary single-member encoding for headers and small objects."""
+        compressor = zlib.compressobj(6, wbits=31)
+        target.write(compressor.compress(content))
+        target.write(compressor.flush())
+
+    return publish_object(root, reference, emit, lambda raw: raw == content, verified)
+
+
+def publish_object(root: Path, reference: dict, emit, matches, verified) -> dict:
+    """Publish one known digest without staging duplicate bytes on warm builds.
+
+    emit writes a complete gzip stream to a private file. When another writer
+    wins the link race, matches compares its verified plaintext with our input.
+    """
+    if not 0 < reference['bytes'] <= MAX_OBJECT_BYTES:
+        raise ValueError('Snapshot object exceeds expanded budget')
     path, existing = _checked_object(root, reference['hash'], create=True)
     if existing is not None:
         if verified is not None and verified.already_checked(path, existing):
             return reference
-        if _read_object_content(root, reference) != content:
+        if not matches(read_object_content(root, reference)):
             raise ValueError('Snapshot object hash collision')
         if verified is not None:
             verified.checked += 1
             verified.remember(path, existing)
         return reference
-    compressor = zlib.compressobj(6, wbits=31)
-    encoded = compressor.compress(content) + compressor.flush()
     temporary = path.with_name('.' + path.name + '.' + uuid4().hex + '.tmp')
     try:
         with temporary.open('xb') as target:
-            target.write(encoded)
+            emit(target)
             target.flush()
+            if not 0 < os.fstat(target.fileno()).st_size <= MAX_COMPRESSED_BYTES:
+                raise ValueError('Snapshot object exceeds compressed budget')
             os.fsync(target.fileno())
         try:
             # Hard-link publication is no-clobber, unlike replace: an existing
@@ -231,7 +249,7 @@ def write_encoded_object(root: Path, content: bytes, *, verified=None) -> dict:
                 verified.written += 1
         except FileExistsError:
             existing = path.lstat()
-            if _read_object_content(root, reference) != content:
+            if not matches(read_object_content(root, reference)):
                 raise ValueError('Snapshot object hash collision')
             if verified is not None:
                 verified.checked += 1

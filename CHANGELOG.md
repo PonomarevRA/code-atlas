@@ -4,6 +4,22 @@ For each stable version, record one to five short user-facing changes in Russian
 
 Для каждой стабильной версии добавляйте от одного до пяти коротких пунктов на русском и английском. Опишите, что пользователь сможет сделать или что стало работать лучше. Инструкции по установке и внутренние изменения ведите отдельно.
 
+## [0.1.21]
+
+### Русский
+
+- На крупных картах Atlas читает нужные сжатые блоки при переходе к соседним узлам. Старые снимки продолжают открываться без пересборки.
+- При записи широких страниц Atlas кодирует строки по очереди. Каталог блоков может увеличить размер снимка.
+- Анализ C# повторно использует объявления между проходами. Для Java Atlas собирает типы и члены за один обход дерева.
+- Code Tree 0.1.4 передаёт объявления и места вызовов пакетами. Atlas сохраняет поштучное чтение для прежних совместимых библиотек.
+
+### English
+
+- On large maps, Atlas reads selected compressed blocks when navigating to neighboring nodes. Existing snapshots still open without a rebuild.
+- Atlas encodes wide pages one row at a time. The block directory can increase snapshot size.
+- C# analysis reuses declarations across passes. Java analysis gathers types and members in a single tree traversal.
+- Code Tree 0.1.4 delivers declarations and call sites in batches. Atlas retains scalar reads for compatible earlier libraries.
+
 ## [0.1.20]
 
 ### Русский

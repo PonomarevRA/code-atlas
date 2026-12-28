@@ -5,8 +5,10 @@ from pathlib import Path
 import re
 
 from .syntax_traversal import walk_named
+from .enrichment_chunks import parse_tree
 from .source_viewer import _source_path, _read_regular_file, SourceError
 from .interface_scope import CSharpSourceScope
+from .dispatch_declarations import DispatchDeclarations
 
 MAX_BYTES = 32 * 1024 * 1024
 MAX_FILE_BYTES = 1024 * 1024
@@ -148,7 +150,8 @@ def _indexed_receiver_priority(root, scope, digest):
 class SourceModel:
     """Сохраняет AST объявления и связывает их только с подтверждёнными raw IDs снимка."""
 
-    def __init__(self, root: Path, graph: dict, *, focus_indexed_receivers=False):
+    def __init__(self, root: Path, graph: dict, *, focus_indexed_receivers=False, trees=None,
+                 declarations: DispatchDeclarations | None = None):
         """
         Загружает объявления C# в пределах бюджетов файлов, байтов и узлов AST.
 
@@ -156,6 +159,8 @@ class SourceModel:
             root: Корень рабочей копии для чтения исходников.
             graph: Неизменяемый снимок с файлами и идентификаторами объявлений.
             focus_indexed_receivers: Prioritize incomplete collection dispatch when enriching call sites.
+            trees: Общий кеш синтаксиса. Выбор файлов, лимиты и привязка к graph остаются у этой модели.
+            declarations: Передача проверенных объявлений от прохода интерфейсов к делегатам.
         Raises:
             ImportError: Недоступна грамматика C# или Tree-sitter.
         """
@@ -214,21 +219,19 @@ class SourceModel:
                 self.truncated = True
                 self.warnings.append(f"Файл {file} не является UTF-8 C# исходником.")
                 continue
-            tree = self.parser.parse(source)
+            tree = parse_tree(trees, file, 'csharp', source, self.parser)
             if tree.root_node.has_error:
                 self.truncated = True
                 if len(self.warnings) < 10: self.warnings.append(f"Файл содержит AST-ошибки; повреждённые объявления пропущены: {file}.")
-            # За один обход считаем весь файл и запоминаем только объявления.
-            # Если бюджет исчерпан, частичные данные этого файла не публикуем.
-            declarations = []
-            count = 0
-            for node in walk_named(tree.root_node):
-                count += 1
-                if self.ast_nodes + count > MAX_AST_NODES:
-                    break
-                if node.type in TYPE_KINDS:
-                    declarations.append(node)
-            if self.ast_nodes + count > MAX_AST_NODES:
+            remaining = MAX_AST_NODES - self.ast_nodes
+            cached = None
+            if declarations is not None and not focus_indexed_receivers:
+                cached = declarations.take(file, source, tree.root_node, remaining)
+            if cached is None:
+                count, definitions = self._scan(file, source, tree.root_node, remaining)
+            else:
+                count, definitions = cached
+            if count > remaining:
                 self.truncated = True
                 unretained += 1
                 if unretained >= MAX_BUDGET_REJECTIONS:
@@ -239,7 +242,10 @@ class SourceModel:
             self.files[file] = source
             for node in self.scope.files[file]:
                 self.nodes_by_name[file, name_of(node.get("label", ""))].append(node)
-            self._collect(file, source, tree.root_node, declarations)
+            # Повреждённые файлы анализируем заново с локальным порядком предупреждений.
+            if declarations is not None and focus_indexed_receivers and not tree.root_node.has_error:
+                declarations.remember(file, source, count, definitions)
+            self._bind(file, definitions)
         self.fingerprint = digest.hexdigest()
         for definition in self.types:
             self.type_index[(definition["qualifiedName"], len(definition["typeParameters"]))].append(definition)
@@ -280,9 +286,42 @@ class SourceModel:
             candidates.append(node["id"])
         return candidates[0] if len(set(candidates)) == 1 else None
 
+    def _scan(self, file, source, ast, remaining):
+        """
+        Считает узлы ast файла file и извлекает объявления из байтов source.
+
+        При превышении remaining возвращает первую недопустимую стоимость
+        и пустой список, чтобы не публиковать часть файла.
+        """
+        declarations = []
+        count = 0
+        for node in walk_named(ast):
+            count += 1
+            if count > remaining:
+                return count, []
+            if node.type in TYPE_KINDS:
+                declarations.append(node)
+        return count, self._collect(file, source, ast, declarations)
+
+    def _bind(self, file, definitions):
+        """
+        Привязывает объявления definitions файла file к узлам и владельцам текущего графа.
+
+        Первый проход может создать отсутствующие методы и конструкторы.
+        Повторный поиск по текущим координатам сохраняет неоднозначные ID пустыми.
+        """
+        for definition in definitions:
+            owner_id = self._raw_id(file, definition["ast"], definition["name"], is_type=True)
+            definition["id"] = owner_id
+            self.types.append(definition)
+            for method in definition["methods"]:
+                method["id"] = self._raw_id(file, method["ast"], method["name"], owner_id=owner_id)
+                method["owner"] = definition
+                self.methods.append(method)
+
     def _collect(self, file, source, ast, declarations):
         """
-        Добавляет типы и их члены после проверки бюджета всего файла.
+        Возвращает типы и их члены без привязки к узлам графа.
 
         Args:
             file: Путь из снимка для привязки к идентификаторам.
@@ -292,6 +331,7 @@ class SourceModel:
         """
         usings = [text(node, source).removeprefix("global ").removeprefix("using ").removesuffix(";").strip() for node in ast.named_children if node.type == "using_directive"]
         file_namespace = next((text(node.child_by_field_name("name"), source) for node in ast.named_children if node.type == "file_scoped_namespace_declaration"), "")
+        definitions = []
         for declaration in declarations:
             if declaration.has_error:
                 self.truncated = True
@@ -308,8 +348,14 @@ class SourceModel:
             parameters = next((child for child in declaration.named_children if child.type == "type_parameter_list"), None)
             type_parameters = [text(child.child_by_field_name("name") or child, source).strip() for child in parameters.named_children] if parameters else []
             base_list = next((child for child in declaration.named_children if child.type == "base_list"), None)
-            definition = {"id": self._raw_id(file, declaration, name, is_type=True), "name": name, "qualifiedName": ".".join([namespace, *reversed(parents), name]).strip("."), "namespace": namespace, "usings": usings, "typeParameters": type_parameters, "baseTypes": [text(child, source) for child in base_list.named_children] if base_list else [], "kind": "interface" if declaration.type == "interface_declaration" else "class", "file": file, "ast": declaration, "fields": {}, "properties": {}, "methods": []}
-            self.types.append(definition)
+            definition = {
+                "name": name, "qualifiedName": ".".join([namespace, *reversed(parents), name]).strip("."),
+                "namespace": namespace, "usings": usings, "typeParameters": type_parameters,
+                "baseTypes": [text(child, source) for child in base_list.named_children] if base_list else [],
+                "kind": "interface" if declaration.type == "interface_declaration" else "class",
+                "file": file, "ast": declaration, "fields": {}, "properties": {}, "methods": [],
+            }
+            definitions.append(definition)
             body = declaration.child_by_field_name("body")
             for child in body.named_children if body else []:
                 if child.type == "field_declaration":
@@ -326,14 +372,18 @@ class SourceModel:
                     property_name = text(child.child_by_field_name("name"), source)
                     definition["properties"][property_name] = text(child.child_by_field_name("type"), source)
                 if child.type in METHOD_KINDS:
-                    self._method(definition, child, source)
+                    definition["methods"].append(self._method(child, source))
             # C# primary-constructor parameters are lexically accessible in instance members.
             primary = declaration.child_by_field_name("parameters") or next((child for child in declaration.named_children if child.type == "parameter_list"), None)
             for parameter in primary.named_children if primary else []:
                 if parameter.type == "parameter": definition["fields"][text(parameter.child_by_field_name("name"), source)] = text(parameter.child_by_field_name("type"), source)
 
-    def _method(self, owner, declaration, source):
-        """Сохраняет сигнатуру и modifiers: dispatch проверяет доступность, delegate сохраняет свои правила."""
+        return definitions
+
+    def _method(self, declaration, source):
+        """
+        Извлекает сигнатуру и модификаторы declaration из байтов source без ID и владельца.
+        """
         name = text(declaration.child_by_field_name("name"), source)
         type_parameters = next((child for child in declaration.named_children if child.type == "type_parameter_list"), None)
         generic = [text(child.child_by_field_name("name") or child, source) for child in type_parameters.named_children] if type_parameters else []
@@ -345,8 +395,12 @@ class SourceModel:
             values.append({"name": text(parameter.child_by_field_name("name"), source), "type": text(parameter.child_by_field_name("type"), source), "modifier": next((value for value in modifiers if value in {"ref", "out", "in"}), ""), "optional": any(child.type == "equals_value_clause" for child in parameter.named_children)})
         explicit = next((child for child in declaration.named_children if child.type == "explicit_interface_specifier"), None)
         method_modifiers = [text(child, source) for child in declaration.named_children if child.type == "modifier"]
-        record = {"id": self._raw_id(owner["file"], declaration, name, owner_id=owner["id"]), "owner": owner, "name": name, "parameters": values, "genericParameters": generic, "returns": text(declaration.child_by_field_name("returns"), source), "explicitInterface": text(explicit, source).rstrip("."), "modifiers": method_modifiers, "ast": declaration, "constructor": declaration.type == "constructor_declaration"}
-        owner["methods"].append(record); self.methods.append(record)
+        return {
+            "name": name, "parameters": values, "genericParameters": generic,
+            "returns": text(declaration.child_by_field_name("returns"), source),
+            "explicitInterface": text(explicit, source).rstrip("."), "modifiers": method_modifiers,
+            "ast": declaration, "constructor": declaration.type == "constructor_declaration",
+        }
 
     def resolve(self, value: str, owner: dict, substitution=None) -> str | None:
         """Разрешает квалифицированный тип по лексическому namespace/import; неоднозначность остаётся None."""
