@@ -10,22 +10,24 @@ import { closestPatternFile, fileEdgeKey, paintPatternOverview } from './key-map
 import { preparePatternOverview } from './key-map-pattern-progress.js';
 import { createKeyMapWheelZoom, FULL_MAP_MAX_SCALE, keyMapZoomBand, keyMapZoomCamera,
   keyMapZoomStep, nextKeyMapZoomScale } from './key-map-zoom.js';
+import { createKeyMapCard } from './key-map-card.js';
+import { keyMapPointer } from './key-map-pointer.js';
 import { cameraWindow } from './svg-viewport.js';
 
 const LEVELS = ['projects', 'areas', 'files', 'symbols'];
 const LEVEL_LABELS = ['Проекты', 'Группы', 'Файлы', 'Точки символов'];
 const PATTERN_FILE_ZOOM = 1.55;
-const PATTERN_INDEX_ZOOM = 2.5;
+const PATTERN_INDEX_ZOOM = 7;
 
 /** Switch detail on zoom while retaining an overview even for a very small project. */
 export function keyMapDetail(scale, overviewScale, chosen = 'auto') {
   const groups = Math.max(.026, overviewScale * 1.08);
   const files = Math.max(.095, groups * 1.4);
   const symbols = Math.max(.29, files * 1.4);
-  const cardThreshold = Math.max(.63, symbols * 1.4);
+  const labelThreshold = Math.max(.63, symbols * 1.4);
   const thresholds = [groups, files, symbols];
   const index = chosen === 'auto' ? thresholds.filter(threshold => scale >= threshold).length : LEVELS.indexOf(chosen);
-  return {level: LEVELS[index], index, thresholds, cardThreshold, cards: index === 3 && scale >= cardThreshold};
+  return {level: LEVELS[index], index, thresholds, labelThreshold, labels: index === 3 && scale >= labelThreshold};
 }
 
 /** Fit a block, or open its ranked leading edge when the detail scale clips it. */
@@ -52,13 +54,40 @@ function contains(outer, inner) {
  * @returns {object} Full map lifecycle and viewport handlers for the shared workspace.
  */
 export function createFullKeyMap({ view, request, level, status, caption, inspector, openSource, revealDetails, onViewSaved }) {
-  let context, layout, layer, page, preparation, viewportRequest, detailRequest, timer, frame, selected;
-  let root, trace, current;
+  let context, layout, scene, layer, page, preparation, viewportRequest, detailRequest, timer, frame, selected;
+  let root, trace, current, pointer;
   const history = createKeyMapHistory(captureSelection, restoreSelection);
   let pattern, patternPending, patternVisible, patternCamera, patternBands, patternFocus;
   let indexedBands;
   let overviewScale = .000001;
   const wheelZoom = createKeyMapWheelZoom();
+  const card = createKeyMapCard(view, () => { current.cardOpen = false; });
+
+  /** Keyboard selection moves focus into the inspector, so listen on both map surfaces. */
+  function onEscape(event) {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.target.closest('input, textarea, select')) return;
+    if (current?.cardOpen && view.viewport.querySelector('.key-map-card')) card.close();
+    else clearSelection();
+  }
+
+  /** Leave the camera, map and history intact while retiring the current traversal. */
+  function clearSelection() {
+    if (!current) return;
+    history.visit();
+    detailRequest?.abort();
+    trace?.dispose();
+    card.hide();
+    detailRequest = current = selected = trace = null;
+    setRoot(null);
+    showHint();
+    view.svg.focus({preventScroll: true});
+  }
+
+  /** Explain the two independent actions without adding permanent map controls. */
+  function showHint() {
+    inspector.replaceChildren(el('h2', 'Вся карта'), el('p',
+      'Нажмите на точку, чтобы увидеть связи. Нажмите на пустое место, чтобы снять выбор.', 'muted'));
+  }
 
   /** Build a snapshot-pinned endpoint for the currently displayed repository. */
   function endpoint(name, values = {}) {
@@ -70,6 +99,11 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
    * Cancel active reads and release the spatial scene before another view takes the shared camera.
    */
   function stop() {
+    pointer?.dispose();
+    pointer = null;
+    card.hide();
+    view.svg.removeEventListener('keydown', onEscape);
+    inspector.removeEventListener('keydown', onEscape);
     trace?.dispose();
     preparation?.abort();
     viewportRequest?.controller.abort();
@@ -77,12 +111,12 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     patternFocus?.controller.abort();
     clearTimeout(timer);
     if (frame) cancelAnimationFrame(frame);
-    layer?.replaceChildren();
-    layer?.remove();
+    scene?.replaceChildren();
+    scene?.remove();
     view.virtualMapBounds = null;
     if (view.onZoomRequest === zoom) view.onZoomRequest = null;
     wheelZoom.reset();
-    context = layout = layer = page = preparation = viewportRequest = detailRequest = frame = selected = null;
+    context = layout = scene = layer = page = preparation = viewportRequest = detailRequest = frame = selected = null;
     if (trace && inspector.contains(trace.element)) inspector.replaceChildren();
     history.reset();
     current = root = trace = null;
@@ -96,7 +130,7 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     context = next;
     caption.textContent = '';
     view.render([], [], null, [], null, null, new Map());
-    inspector.replaceChildren(el('h2', 'Вся карта'), el('p', 'Выберите область или символ на карте.', 'muted'));
+    showHint();
     if (!context?.snapshotId) {
       status.textContent = 'Для полной карты нужен опубликованный снимок.';
       return;
@@ -108,9 +142,16 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       if (controller !== preparation || controller.signal.aborted) return;
       if (result.snapshotId !== next.snapshotId) throw new Error('Карта обновилась. Откройте актуальный снимок.');
       layout = result;
+      pointer = keyMapPointer(view.svg, viewportChanged, clearSelection);
       view.onZoomRequest = zoom;
-      layer = svgElement('g', {class: 'key-map-world', 'data-viewport-content': ''});
-      view.viewport.append(layer);
+      view.svg.addEventListener('keydown', onEscape);
+      inspector.addEventListener('keydown', onEscape);
+      // SvgViewport can remount any direct child. Register one stable scene for the
+      // snapshot and keep both the replaceable geometry and transient preview inside.
+      scene = svgElement('g', {'data-viewport-content': ''});
+      layer = svgElement('g', {class: 'key-map-world'});
+      scene.append(layer);
+      view.viewport.append(scene);
       patternPending = true;
       try {
         const data = await request(endpoint('pattern'), undefined, {signal: controller.signal});
@@ -169,7 +210,7 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       view.fit();
       const fitScale = view.camera.scale;
       const labelScale = fitScale * PATTERN_FILE_ZOOM;
-      patternBands = [keyMapZoomBand(fitScale, labelScale), keyMapZoomBand(labelScale, fitScale * PATTERN_INDEX_ZOOM)];
+      patternBands = [keyMapZoomBand(fitScale, labelScale), keyMapZoomBand(labelScale, fitScale * PATTERN_INDEX_ZOOM, true)];
       patternCamera = {...view.camera};
     }
     viewportChanged();
@@ -181,13 +222,14 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     patternVisible = false;
     layer.removeAttribute('data-key-pattern-step');
     layer.replaceChildren();
+    card.hide();
     view.virtualMapBounds = layout.bounds;
     view.fit();
     overviewScale = view.camera.scale;
-    const {thresholds, cardThreshold} = keyMapDetail(overviewScale, overviewScale);
-    const starts = [overviewScale, ...thresholds, cardThreshold];
+    const {thresholds, labelThreshold} = keyMapDetail(overviewScale, overviewScale);
+    const starts = [overviewScale, ...thresholds, labelThreshold];
     indexedBands = starts.map((start, index) => keyMapZoomBand(start,
-      starts[index + 1] ?? FULL_MAP_MAX_SCALE, start === cardThreshold));
+      starts[index + 1] ?? FULL_MAP_MAX_SCALE, start === labelThreshold));
   }
 
   /** Move from a simulated particle to the corresponding file in the full snapshot. */
@@ -199,8 +241,8 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     wheelZoom.reset();
     level.value = 'auto';
     if (patternVisible) enterIndexedMap();
-    const {cardThreshold} = keyMapDetail(view.camera.scale, overviewScale);
-    const minimum = Math.min(FULL_MAP_MAX_SCALE, cardThreshold * 1.04);
+    const {labelThreshold} = keyMapDetail(view.camera.scale, overviewScale);
+    const minimum = Math.min(FULL_MAP_MAX_SCALE, labelThreshold * 1.04);
     view.camera = keyMapBlockCamera(block, view.svg.clientWidth, view.svg.clientHeight, minimum);
     view.transform();
     viewportChanged();
@@ -222,7 +264,7 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
   function zoomBand() {
     if (patternVisible) return Number(view.camera.scale >= patternBands[1][0]);
     const detail = keyMapDetail(view.camera.scale, overviewScale, level.value);
-    return detail.cards ? 4 : detail.index;
+    return detail.labels ? 4 : detail.index;
   }
 
   /** Step through one layer at a time and preserve the cursor anchor across the scene handoff. */
@@ -285,7 +327,7 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     const next = Math.min(block.level + 1, 3);
     if (level.value !== 'auto') level.value = LEVELS[next];
     const minimum = detail.thresholds[next - 1] * 1.04;
-    const maximum = (detail.thresholds[next] ?? detail.cardThreshold) * .95;
+    const maximum = (detail.thresholds[next] ?? detail.labelThreshold) * .95;
     view.camera = keyMapBlockCamera(block, width, height, minimum, maximum);
     view.transform();
   }
@@ -303,8 +345,8 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     history.visit();
     wheelZoom.reset();
     if (patternVisible) enterIndexedMap();
-    const {cardThreshold} = keyMapDetail(view.camera.scale, overviewScale);
-    const scale = Math.min(FULL_MAP_MAX_SCALE, Math.max(1, cardThreshold * 1.04, view.camera.scale));
+    const {labelThreshold} = keyMapDetail(view.camera.scale, overviewScale);
+    const scale = Math.min(FULL_MAP_MAX_SCALE, Math.max(1, labelThreshold * 1.04, view.camera.scale));
     level.value = 'auto';
     view.camera = {scale, x: view.svg.clientWidth / 2 - node.x * scale, y: view.svg.clientHeight / 2 - node.y * scale};
     view.transform();
@@ -322,9 +364,11 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     viewportChanged();
   }
 
-  /** Select a file's key symbol while leaving all simulated coordinates and the camera in place. */
-  function selectPatternFile(block) {
-    const node = {ord: block.rootOrdinal, label: block.label, file: block.file, kind: 'Файл'};
+  /** Select a real representative in place. Older window responses only support drill-down. */
+  function selectRepresentative(block, {x, y}) {
+    if (!Number.isSafeInteger(block.rootOrdinal)) return openBlock(block);
+    const node = {x, y, ord: block.rootOrdinal, label: block.label, file: block.file,
+      kind: ['Проект', 'Группа', 'Файл'][block.level] || 'Файл'};
     selectNode(node, block);
   }
 
@@ -384,16 +428,20 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     view.camera = entry.camera;
     view.transform();
     if (entry.root !== root) setRoot(entry.root);
-    void inspectNode(entry.node, entry.block, entry.query, entry.trail);
+    void inspectNode(entry.node, entry.block, entry.query, entry.trail, entry.cardOpen);
   }
 
   /**
    * A map click normally starts a new traversal. While picking it completes a pinned pair.
    * @param {object} node Symbol or representative from the active snapshot.
-   * @param {object|null} block Pattern file for an overview selection, otherwise null.
+   * @param {object|null} block Selected project, group or file, absent for a symbol.
    */
   function selectNode(node, block = null) {
     const picking = trace?.picking;
+    if (!picking && current?.cardOpen && node.ord === selected && current.block?.id === block?.id) {
+      clearSelection();
+      return;
+    }
     if (current && (picking || node.ord !== current.node.ord || block !== current.block)) history.visit();
     const next = picking ? {...root, target: {ord: node.ord, label: node.label}}
       : dependencyFocus(node, 'outgoing', root?.depth);
@@ -428,15 +476,33 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
   }
 
   /**
+   * Opening Details can cover the clicked point on the right. Move only the clipped
+   * point inside the new viewport, leaving scale, ordinary pan and visible clicks alone.
+   * @param {object} node Coordinates in the active projection, not the representative's file layout.
+   */
+  function revealSelection(node) {
+    const {svg, camera} = view;
+    const width = svg.clientWidth;
+    const x = node.x * camera.scale + camera.x;
+    revealDetails();
+    const available = svg.clientWidth;
+    if (!Number.isFinite(x) || !available || available >= width || x < available || x > width) return;
+    // Leave room for the focus ring. This adjustment runs only once per selection.
+    view.camera = {...camera, x: camera.x + available - x - 16};
+    view.transform();
+  }
+
+  /**
    * Read the selected node's direct neighbors, ignoring responses for a past visit.
    * @param {object} node Symbol in the active snapshot.
-   * @param {object|null} block File context for a pattern click.
+   * @param {object|null} block Source block when a representative dot was clicked.
    * @param {string} query Filter restored from the local navigation history.
    * @param {Array} trail Compact sequence of direct visits ending at this selection.
+   * @param {boolean} cardOpen Restore preview visibility along with the camera on history navigation.
    */
-  async function inspectNode(node, block = null, query = '', trail = extendTrail(node)) {
-    current = {node, block, query, trail};
-    selected = node.id;
+  async function inspectNode(node, block = null, query = '', trail = extendTrail(node), cardOpen = true) {
+    current = {node, block, query, trail, cardOpen};
+    selected = node.ord;
     trace?.dispose();
     detailRequest?.abort();
     const controller = detailRequest = new AbortController();
@@ -449,23 +515,35 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       if (!block && !node.id.startsWith('xlsx:')) content.push(sourceButton(node));
     }
     if (block) {
-      const zoom = el('button', 'Приблизить к файлу');
+      const names = ['Открыть проект', 'Открыть группу', 'Приблизить к файлу'];
+      const zoom = el('button', names[block.level] || names[2]);
       zoom.type = 'button';
-      zoom.addEventListener('click', () => openPatternFile(block));
+      zoom.addEventListener('click', () => {
+        if (block.level < 2) openBlock(block);
+        else openPatternFile(block);
+      });
       content.push(zoom);
     }
-    trace = tracePanel({node, initial: root, trail, change: setRoot, readPath, saveView,
+    trace = tracePanel({node, initial: root, trail, change: focus => {
+      selected = focus ? node.ord : null;
+      if (!focus) current.cardOpen = false;
+      setRoot(focus);
+    }, readPath, saveView,
       visitStep: step => focusNode(step, false)});
     content.push(trace.element);
     const links = el('div', 'Загружаем связи…');
     inspector.replaceChildren(...content, links);
-    revealDetails();
+    revealSelection(node);
     title.focus({preventScroll: true});
     (navigation.childElementCount ? navigation : title).scrollIntoView({block: 'nearest'});
     viewportChanged();
     try {
       const result = await request(endpoint('neighbors', {ordinal: node.ord}), undefined, {signal: controller.signal});
       if (controller !== detailRequest || result.snapshotId !== context?.snapshotId) return;
+      if (block && result.node) {
+        current.representative = result.node;
+        viewportChanged();
+      }
       if (block && result.node?.file) {
         const symbol = el('p', 'Ключевой узел · ' + result.node.label, 'key-map-representative');
         trace.element.before(symbol);
@@ -483,13 +561,13 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     const controller = new AbortController();
     const pending = viewportRequest = {controller, detail, bounds, focus};
     try {
-      const parameters = {level: detail.level, cards: detail.cards, x: bounds.x, y: bounds.y,
+      const parameters = {level: detail.level, x: bounds.x, y: bounds.y,
         right: bounds.x + bounds.width, bottom: bounds.y + bounds.height};
       Object.assign(parameters, traceParameters(focus));
       const data = await request(endpoint('window', parameters), undefined, {signal: controller.signal});
       if (pending !== viewportRequest || data.snapshotId !== context?.snapshotId || focus !== root) return;
       const current = keyMapDetail(view.camera.scale, overviewScale, level.value);
-      if (current.level !== detail.level || current.cards !== detail.cards) return;
+      if (current.level !== detail.level) return;
       page = {bounds, detail, data, focus};
       viewportChanged();
     } catch (error) {
@@ -514,34 +592,40 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     if (!layout || patternPending || frame) return;
     frame = requestAnimationFrame(() => {
       frame = null;
+      if (pointer?.held()) return;
       const {camera, svg} = view;
       const area = cameraWindow(camera, svg.clientWidth, svg.clientHeight, 0);
       if (!area || !layer) return;
+      // A preview must not obscure a potential path endpoint while the user is picking it.
+      const preview = current?.cardOpen && !trace?.picking ? current.representative || current.node : null;
       if (patternVisible) {
         const index = zoomBand();
         if (root && patternFocus?.focus !== root) void readPatternFocus(root);
         trace?.report(patternFocus?.dependencyCount, patternFocus?.error);
         const focus = patternFocus?.files ? patternFocus : null;
         const fileLabels = index === 1;
-        const count = paintPatternOverview(layer, pattern.data, pattern.frame, area, camera.scale,
-          selectPatternFile, focus, fileLabels);
+        const {shown, total} = paintPatternOverview(layer, pattern.data, pattern.frame, area, camera.scale,
+          selectRepresentative, focus, fileLabels, selected, camera.scale / patternBands[0][0]);
+        card.paint(layer, preview, area, camera.scale, current?.block?.id);
         const sampled = pattern.data.truncated ? ' · обзор по выбранным файлам' : '';
         const stage = fileLabels ? 'Узоры Тьюринга · имена файлов' : 'Узоры Тьюринга';
         setZoomStatus(stage, patternBands[index], ` · шаг ${pattern.frame.step}${sampled}`);
-        caption.textContent = `В окне: ${count} файлов`;
+        caption.textContent = shown === total ? `В окне: ${total} файлов`
+          : `Показано ${shown} из ${total} файлов в окне · приближайте для деталей`;
         return;
       }
       const detail = keyMapDetail(camera.scale, overviewScale, level.value);
-      const sameLevel = page?.detail.level === detail.level && page.detail.cards === detail.cards;
-      const stage = detail.cards ? 'Карточки кода' : LEVEL_LABELS[detail.index];
-      setZoomStatus(stage, indexedBands[detail.cards ? 4 : detail.index],
+      const sameLevel = page?.detail.level === detail.level;
+      const stage = detail.labels ? 'Имена символов' : LEVEL_LABELS[detail.index];
+      setZoomStatus(stage, indexedBands[detail.labels ? 4 : detail.index],
         sameLevel && page.data.truncated ? ' · Приблизьте для деталей' : '');
       const focus = root;
       const matchingTrace = sameLevel && page.focus === focus;
       trace?.report(matchingTrace ? page.data.dependencyCount : undefined);
       if (page) {
-        const count = paintKeyMap(layer, page.data, area, camera.scale, page.detail.cards, selected, openBlock, selectNode,
+        const count = paintKeyMap(layer, page.data, area, camera.scale, detail.labels, selected, openBlock, selectNode, selectRepresentative,
           page.focus === focus && focus != null && page.data.dependencyCount !== undefined);
+        card.paint(layer, preview, area, camera.scale, current?.block?.id);
         let hint = '';
         if (!sameLevel) hint = ' · Загружаем слой';
         else if (page.data.truncated) hint = ' · Часть элементов свёрнута';
@@ -550,6 +634,7 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       } else {
         caption.textContent = '';
         layer.replaceChildren();
+        card.hide();
       }
       clearTimeout(timer);
       if (matchingTrace && contains(page.bounds, area)) {
@@ -557,7 +642,7 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
         viewportRequest = null;
         return;
       }
-      if (viewportRequest?.detail.level === detail.level && viewportRequest.detail.cards === detail.cards
+      if (viewportRequest?.detail.level === detail.level
           && viewportRequest.focus === focus
           && contains(viewportRequest.bounds, area)) return;
       viewportRequest?.controller.abort();

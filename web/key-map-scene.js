@@ -4,8 +4,6 @@ import { groupColor, mapColorMode, nodeColor, ownerColor } from './colors.js';
 import { intersectsWindow } from './svg-viewport.js';
 
 const NS = 'http://www.w3.org/2000/svg';
-const CARD_WIDTH = 210;
-const CARD_HEIGHT = 95;
 const painted = new WeakMap();
 let labelContext;
 
@@ -31,13 +29,8 @@ export function selectable(item, label, activate) {
   });
 }
 
-/** Trim a captured label so the card fits even for generated identifiers. */
-function shorten(text, limit) {
-  return text.length > limit ? text.slice(0, limit - 1) + '…' : text;
-}
-
 /** Measure SVG captions using the same font as the displayed text. */
-function measureLabel(text, font) {
+export function measureLabel(text, font) {
   labelContext ??= document.createElement('canvas').getContext('2d');
   labelContext.font = font;
   return labelContext.measureText(text).width;
@@ -63,7 +56,7 @@ function groupPigment(defs) {
       const gradient = svgElement('radialGradient', {id});
       gradient.append(svgElement('stop', {offset: '0%', 'stop-color': color, 'stop-opacity': .26}));
       gradient.append(svgElement('stop', {offset: '58%', 'stop-color': color, 'stop-opacity': .13}));
-      gradient.append(svgElement('stop', {offset: '100%', 'stop-color': color, 'stop-opacity': .015}));
+      gradient.append(svgElement('stop', {offset: '100%', 'stop-color': color, 'stop-opacity': 0}));
       defs.append(gradient);
       known.set(color, `url(#${id})`);
     }
@@ -84,13 +77,13 @@ function blockCaption(caption, scale, color) {
   return group;
 }
 
-/** Render one project, expert area, or file with the original block outline. */
+/** Keep the full drill-down target but fade its pigment toward neighboring groups. */
 function blockShape(block, scale, color, pigment, activate, caption, tracing = false) {
   const group = svgElement('g', {class: 'key-map-block' + focusClass(tracing, block.focused), 'data-key-block': block.level});
   group.append(svgElement('rect', {x: block.x, y: block.y, width: block.width, height: block.height,
     rx: Math.min(block.width, block.height) * (block.level === 2 ? .12 : .17),
-    fill: pigment, 'fill-opacity': activate ? 1 : .45,
-    stroke: color, 'stroke-opacity': activate ? .52 : .22, 'vector-effect': 'non-scaling-stroke'}));
+    class: 'key-map-field', fill: pigment, 'fill-opacity': activate ? 1 : .45,
+    stroke: color, 'vector-effect': 'non-scaling-stroke'}));
   if (!activate) {
     group.setAttribute('pointer-events', 'none');
     return group;
@@ -110,20 +103,19 @@ function edgeShape(from, to, scale, edge, aggregate, color, tracing, continuatio
   if (continuation) attributes.class += ' key-map-continuation';
   if (aggregate) {
     const strength = Math.min(1, Math.log2(1 + edge.weight) / 9);
-    attributes['stroke-width'] = .8 + strength * 1.45;
-    attributes['stroke-opacity'] = .26 + strength * .42;
+    attributes['stroke-width'] = .65 + strength * 1.25;
+    attributes['stroke-opacity'] = tracing && edge.focused ? .85 : .21 + strength * .32;
   }
-  else attributes['stroke-opacity'] = tracing && edge.focused ? .9 : .42;
+  else attributes['stroke-opacity'] = tracing && edge.focused ? .9 : .34;
   const path = svgElement('path', attributes);
   const label = aggregate ? `Связанных пар символов: ${edge.weight}` : edge.relation;
   path.append(svgElement('title', {}, continuation ? `${label} · за пределами экрана` : label));
   return path;
 }
 
-/** Match the connection boundary to the displayed symbol geometry. */
-function symbolBounds(node, cards) {
-  const width = cards ? CARD_WIDTH : 0, height = cards ? CARD_HEIGHT : 0;
-  return {x: node.x - width / 2, y: node.y - height / 2, width, height};
+/** A click changes the preview only. Edges always terminate at the symbol. */
+function symbolBounds(node) {
+  return {x: node.x, y: node.y, width: 0, height: 0};
 }
 
 /** Route edges touching the viewport, retaining the real geometry of their unseen endpoint. */
@@ -145,49 +137,55 @@ function landmarkBounds(block) {
   return {x: block.x + block.width / 2, y: block.y + block.height / 2, width: 0, height: 0};
 }
 
-/** Draw a dot or code card only after its geometry actually intersects the viewport. */
-function symbolShape(node, cards, scale, selected, activate, color, tracing, dots) {
-  const group = svgElement('g', {class: 'key-map-symbol' + focusClass(tracing, node.focused || node.id === selected),
-    'data-key-symbol': cards ? 'card' : 'point'});
-  if (selected === node.id) group.classList.add('selected');
+/** Keep incident edges visible even when the center of a screen-filling block is outside. */
+function blockPort(block, area) {
+  const center = landmarkBounds(block);
+  return intersectsWindow(center, area) ? center : block;
+}
+
+/** Keep centers labelled first. Reserve a single screen-sized hit area at every zoom. */
+function symbolShape(node, labels, scale, selected, activate, color, tracing, dots) {
+  const active = node.ord === selected;
+  const group = svgElement('g', {class: 'key-map-symbol' + focusClass(tracing, node.focused || active),
+    'data-key-symbol': 'point'});
   selectable(group, node.label, () => activate(node));
-  if (cards) {
-    group.classList.add('topology-card');
-    const left = node.x - CARD_WIDTH / 2, top = node.y - CARD_HEIGHT / 2;
-    group.append(svgElement('rect', {x: left, y: top, width: CARD_WIDTH, height: CARD_HEIGHT, rx: 13,
-      class: node.center ? 'topology-card-shell key-map-center' : 'topology-card-shell'}));
-    const dot = svgElement('circle', {cx: left + CARD_WIDTH - 15, cy: top + 15, fill: color});
-    group.append(dot);
-    dots.push({point: node, dot, center: node.center, size: .7});
-    group.append(svgElement('text', {x: left + 13, y: top + 21, class: 'topology-card-location'},
-      shorten(node.kind || 'Символ', 31)));
-    group.append(svgElement('text', {x: left + 13, y: top + 47, class: 'topology-card-title'}, shorten(node.label, 25)));
-    const location = node.file.split('/').at(-1) || 'Без файла';
-    group.append(svgElement('text', {x: left + 13, y: top + 73, class: 'topology-card-location'},
-      shorten(`${location}${node.line ? ':' + node.line : ''}`, 29)));
-  } else {
-    const dot = svgElement('circle', {cx: node.x, cy: node.y, fill: color,
-      class: node.center ? 'key-map-center' : ''});
-    group.append(dot);
-    dots.push({point: node, dot, center: node.center});
-    group.append(svgElement('circle', {cx: node.x, cy: node.y, r: 11 / scale, fill: 'transparent'}));
+  const dot = svgElement('circle', {cx: node.x, cy: node.y, fill: color,
+    class: node.center ? 'key-map-center' : 'key-map-point'});
+  if (active) dot.setAttribute('data-key-card-anchor', '');
+  group.append(dot);
+  dots.push({point: node, dot, center: node.center});
+  group.append(svgElement('circle', {cx: node.x, cy: node.y, r: 11 / scale, fill: 'transparent',
+    class: 'key-map-hit'}));
+  if (labels || node.center) {
+    // Limit each caption to its symbol's own cell. Text stays legible at maximum zoom.
+    const width = Math.min(184, 210 * scale);
+    const {label} = keyMapLandmarkCaption(node.label, measureLabel, width);
+    if (label) group.append(svgElement('text', {class: 'key-map-symbol-name', 'text-anchor': 'middle', y: 26,
+      transform: `translate(${node.x} ${node.y}) scale(${1 / scale})`}, label));
   }
   group.append(svgElement('title', {}, node.file ? `${node.label}\n${node.file}` : node.label));
   return group;
 }
 
-/** Keep the point and its optional badge together as one drill-down target. */
-function landmarkShape({file, block, label, x, y, badge}, scale, activate, color, tracing, dots) {
+/** Keep the point and its optional badge together as one keyboard-accessible representative. */
+function landmarkShape({file, block, label, x, y, badge}, scene, color, dots) {
+  const {scale, tracing, selected, selectRepresentative} = scene;
   const target = file || block;
   const title = file ? file.file : `${block.root.label} · ${block.label}`;
-  const attributes = {class: 'key-map-file-landmark' + focusClass(tracing, target.focused),
+  const active = selected != null && selected === target.rootOrdinal;
+  const attributes = {class: 'key-map-file-landmark' + focusClass(tracing, target.focused || active),
     transform: `translate(${x} ${y}) scale(${1 / scale})`};
   if (file) attributes['data-key-file'] = file.file;
   else attributes['data-key-root'] = block.id;
   const marker = svgElement('g', attributes);
-  selectable(marker, `Приблизить · ${title}`, () => activate(target));
+  selectable(marker, `Ключевой узел · ${title}`, () => selectRepresentative(target, {x, y}));
   marker.append(svgElement('circle', {r: 11, fill: 'transparent'}));
-  const dot = svgElement('circle', {fill: color, class: 'key-map-file-dot'});
+  const dot = svgElement('circle', {fill: color, class: 'key-map-file-dot key-map-center'});
+  if (active) {
+    dot.setAttribute('data-key-card-anchor', target.id);
+    dot.setAttribute('data-world-x', x);
+    dot.setAttribute('data-world-y', y);
+  }
   marker.append(dot);
   dots.push({point: {x, y}, dot, center: true, scale: 1});
   if (badge) {
@@ -206,7 +204,7 @@ function samePlacement(entry, previous) {
 }
 
 /** Move only the landmark overlay when panning changes its visible label placements. */
-function paintFileLandmarks(scene, files, area, scale, onBlock) {
+function paintFileLandmarks(scene, files, area, scale) {
   if (!scene.landmarkLayer) return;
   const placements = placeFileLandmarks(files, area, scale, scene.captions,
     name => keyMapLandmarkCaption(name, measureLabel));
@@ -215,11 +213,11 @@ function paintFileLandmarks(scene, files, area, scale, onBlock) {
   scene.landmarks = placements;
   scene.fileDots = [];
   scene.landmarkLayer.replaceChildren(...placements.map(entry =>
-    landmarkShape(entry, scale, onBlock, ownerColor(entry.file).stroke, scene.tracing, scene.fileDots)));
+    landmarkShape(entry, scene, ownerColor(entry.file).stroke, scene.fileDots)));
 }
 
 /** Place missing block labels after the established captions and named file landmarks. */
-function paintBlockRoots(scene, area, scale, onBlock) {
+function paintBlockRoots(scene, area, scale) {
   if (!scene.rootLayer) return;
   const placements = placeBlockRoots(scene.unlabelled, area, scale, scene.captions, scene.landmarks,
     (name, maxWidth) => keyMapLandmarkCaption(name, measureLabel, maxWidth));
@@ -228,7 +226,7 @@ function paintBlockRoots(scene, area, scale, onBlock) {
   scene.roots = placements;
   scene.rootDots = [];
   scene.rootLayer.replaceChildren(...placements.map(entry =>
-    landmarkShape(entry, scale, onBlock, nodeColor(entry.block.root), scene.tracing, scene.rootDots)));
+    landmarkShape(entry, scene, nodeColor(entry.block.root), scene.rootDots)));
 }
 
 /** Resize points in place during pan, leaving world coordinates and event targets intact. */
@@ -241,11 +239,10 @@ function resizeDots(scene, area) {
 }
 
 /** Replace a single bounded scene; offscreen DOM and raw edges never accumulate. */
-export function paintKeyMap(layer, data, area, scale, cards, selected, onBlock, onNode, tracing = false) {
-  const halfW = cards ? CARD_WIDTH / 2 : 11 / scale;
-  const halfH = cards ? CARD_HEIGHT / 2 : 11 / scale;
+export function paintKeyMap(layer, data, area, scale, labels, selected, onBlock, onNode, selectRepresentative, tracing = false) {
+  const radius = 11 / scale;
   const visibleNodes = data.nodes.filter(node => intersectsWindow(
-    {x: node.x - halfW, y: node.y - halfH, width: halfW * 2, height: halfH * 2}, area));
+    {x: node.x - radius, y: node.y - radius, width: radius * 2, height: radius * 2}, area));
   const visibleBlocks = data.blocks.filter(block => intersectsWindow(block, area));
   const context = data.context.filter(block => intersectsWindow(block, area));
   const density = data.density.filter(cell => intersectsWindow({x: cell.x, y: cell.y, width: 0, height: 0}, area));
@@ -255,16 +252,16 @@ export function paintKeyMap(layer, data, area, scale, cards, selected, onBlock, 
   const visible = [...visibleNodes, ...visibleBlocks, ...context, ...density, ...overviewPoints, ...landmarks];
   const previous = painted.get(layer);
   const mode = mapColorMode();
-  if (previous?.data === data && previous.scale === scale && previous.cards === cards && previous.selected === selected
+  if (previous?.data === data && previous.scale === scale && previous.labels === labels && previous.selected === selected
       && previous.tracing === tracing && previous.mode === mode
       && previous.visible.length === visible.length && visible.every((item, index) => previous.visible[index] === item)
       && layer.firstChild) {
-    paintFileLandmarks(previous, data.fileLandmarks, area, scale, onBlock);
-    paintBlockRoots(previous, area, scale, onBlock);
+    paintFileLandmarks(previous, data.fileLandmarks, area, scale);
+    paintBlockRoots(previous, area, scale);
     resizeDots(previous, area);
     return visibleNodes.length + visibleBlocks.length;
   }
-  const scene = {data, scale, cards, selected, visible, tracing, mode, dots: [], fileDots: [], rootDots: [],
+  const scene = {data, scale, labels, selected, selectRepresentative, visible, tracing, mode, dots: [], fileDots: [], rootDots: [],
     captions: [], landmarks: [], landmarkLayer: null, unlabelled: [], roots: [], rootLayer: null};
   painted.set(layer, scene);
 
@@ -281,7 +278,8 @@ export function paintKeyMap(layer, data, area, scale, cards, selected, onBlock, 
   }
   const blocks = new Map([...data.blocks, ...(data.blockEdgeAnchors || [])].map(block => [block.id, block]));
   paintConnections(content, data.blockLinks, blocks, new Set(visibleBlocks.map(block => block.id)),
-    {bounds: block => block, area, scale, color: blockColor, tracing});
+    {bounds: block => blockPort(block, area),
+      area, scale, color: blockColor, tracing});
   if (data.landmarkLinks?.length && landmarks.length) {
     const connections = svgElement('g', {class: 'key-map-landmark-links'});
     const files = new Map([...data.fileLandmarks, ...(data.landmarkEdgeAnchors || [])].map(file => [file.id, file]));
@@ -296,31 +294,36 @@ export function paintKeyMap(layer, data, area, scale, cards, selected, onBlock, 
     content.append(dot);
   }
   for (const block of visibleBlocks) {
-    const caption = keyMapBlockCaption(block, scale, measureLabel);
+    let caption = keyMapBlockCaption(block, scale, measureLabel);
+    // Small blocks use a compact label next to their actual root instead.
+    if (block.root && caption && block.height * scale < 2 * (caption.height + 14)) caption = null;
     if (caption) {
-      caption.x = block.x + 4 / scale;
-      caption.y = block.y + 5 / scale;
+      caption.x = block.x + (block.width - caption.width / scale) / 2;
+      caption.y = block.y + Math.max(3 / scale, block.height / 2 - (caption.height + 11) / scale);
       scene.captions.push({x: caption.x, y: caption.y, width: caption.width / scale, height: caption.height / scale});
-    }
-    else if (block.root) scene.unlabelled.push(block);
+    } else if (block.root) scene.unlabelled.push(block);
     const color = blockColor(block);
     content.append(blockShape(block, scale, color, pigment(color), onBlock, caption, tracing));
+    if (caption && block.root) {
+      const {x, y} = landmarkBounds(block);
+      content.append(landmarkShape({block, x, y}, scene, color, scene.dots));
+    }
   }
   const nodes = new Map([...data.nodes, ...(data.symbolEdgeAnchors || [])].map(node => [node.id, node]));
   paintConnections(content, [...data.edges, ...(data.boundaryEdges || [])], nodes,
     new Set(visibleNodes.map(node => node.id)),
-    {bounds: node => symbolBounds(node, cards), area, scale, color: nodeColor, tracing, aggregate: false});
+    {bounds: symbolBounds, area, scale, color: nodeColor, tracing, aggregate: false});
   for (const node of visibleNodes) {
-    content.append(symbolShape(node, cards, scale, selected, onNode, nodeColor(node), tracing, scene.dots));
+    content.append(symbolShape(node, labels, scale, selected, onNode, nodeColor(node), tracing, scene.dots));
   }
   if (data.fileLandmarks?.length) {
     scene.landmarkLayer = svgElement('g', {class: 'key-map-file-landmarks'});
-    paintFileLandmarks(scene, data.fileLandmarks, area, scale, onBlock);
+    paintFileLandmarks(scene, data.fileLandmarks, area, scale);
     content.append(scene.landmarkLayer);
   }
   if (scene.unlabelled.length) {
     scene.rootLayer = svgElement('g', {class: 'key-map-block-roots'});
-    paintBlockRoots(scene, area, scale, onBlock);
+    paintBlockRoots(scene, area, scale);
     content.append(scene.rootLayer);
   }
   resizeDots(scene, area);

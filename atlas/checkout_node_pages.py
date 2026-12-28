@@ -50,13 +50,20 @@ def _rows(path: list, value):
         yield {'path': path, 'value': value}
 
 
-def _cursor_offset(cursor: str | None, digest: str, total: int) -> int:
+def _checksum(digest, offset, selected):
+    """Bind selected pages to their offset, preserving the legacy checksum unchanged."""
+    if not selected:
+        return digest
+    return sha256(f'sections-v1:{digest}:{offset}'.encode()).hexdigest()
+
+
+def _cursor_offset(cursor: str | None, digest: str, total: int, selected=False) -> int:
     """Check the cursor against this session, snapshot, node and current source bytes."""
     if cursor is None:
         return 0
     checksum, offset = cursor.split('.', 1)
     number = int(offset)
-    if not compare_digest(checksum, digest) or number >= total:
+    if not compare_digest(checksum, _checksum(digest, number, selected)) or number >= total:
         raise DescriptionCursorError('Порция описания устарела. Запросите текущий снимок или начните без cursor.')
     return number
 
@@ -72,13 +79,18 @@ def checkout_description_page(details: dict, session_id: str, snapshot_id: str, 
     serialized = json.dumps([session_id, snapshot_id, node_id, stable], ensure_ascii=False,
                             sort_keys=True, separators=(',', ':'))
     digest = sha256(serialized.encode('utf-8')).hexdigest()
-    summary = {key: stable[key] for key in IDENTITY_FIELDS
+    # The selection (including its schema version) participates in the digest above.
+    identity = IDENTITY_FIELDS
+    if 'selection' in stable:
+        identity += ('selection', 'analyzerVersion', 'unresolved', 'analysisIssue')
+    summary = {key: stable[key] for key in identity
                if key in stable and json_bytes(stable[key]) <= 2_500}
     summary.update(nodeId=node_id, snapshotId=snapshot_id)
     keys = [key for key in DETAIL_ORDER if key in stable]
     keys.extend(sorted(stable.keys() - set(keys)))
     records = [row for key in keys if key not in summary for row in _rows([key], stable[key])]
-    offset = _cursor_offset(cursor, digest, len(records))
+    selected = 'selection' in stable
+    offset = _cursor_offset(cursor, digest, len(records), selected)
     page = []
     projection = {'mode': 'paged', 'offset': offset, 'totalDetails': len(records), 'nextCursor': None}
     response = {**scope, **summary, 'truncated': True, 'projection': projection, 'details': page}
@@ -93,6 +105,6 @@ def checkout_description_page(details: dict, session_id: str, snapshot_id: str, 
     if not page and next_offset < len(records):
         raise DescriptionCursorError('Поле описания превышает бюджет страницы; сузьте чтение до файла.')
     if next_offset < len(records):
-        projection['nextCursor'] = f'{digest}.{next_offset}'
+        projection['nextCursor'] = f'{_checksum(digest, next_offset, selected)}.{next_offset}'
     projection['detailsRemaining'] = next_offset < len(records)
     return response

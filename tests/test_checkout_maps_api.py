@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from atlas.checkout_maps import CheckoutMaps
+from atlas.checkout_batch import BatchItem
 from atlas.checkout_maps_api import register_checkout_routes
 from atlas.checkout_maps_mcp import CHECKOUT_TOOLS, register_checkout_tools
 from atlas.server import create_app
@@ -63,6 +64,21 @@ def private_api(tmp_path, monkeypatch):
             yield client, manager, clocks, source, canonical, sid, snapshot
     finally:
         manager.close()
+
+
+def test_trace_log_rejects_unpinned_stale_and_invalid_requests(private_api):
+    """A diagnostic cannot point at another revision, file path or unbounded page."""
+    client, _, _, _, _, sid, snapshot = private_api
+    path = f'/api/checkout-sessions/{sid}/trace-log'
+    body = {'query': 'example_failure', 'snapshotId': snapshot}
+    assert client.post(path, json={'query': 'example_failure'}).status_code == 422
+    assert client.post(path, json={**body, 'file': '../../outside'}).status_code == 422
+    assert client.post(path, json={**body, 'offset': -1}).status_code == 422
+    assert client.post(path, json={**body, 'limit': 17}).status_code == 422
+    assert client.post(path, json={**body, 'snapshotId': 'wrong'}).status_code == 409
+    result = client.post(path, json=body).json()
+    assert result['snapshotId'] == snapshot and result['checkoutSessionId'] == sid
+    assert result['total'] == 0 and result['coverage']['local']['status'] == 'unknown'
 
 
 @pytest.mark.parametrize('damage', ['corrupt-index', 'linked-index'])
@@ -310,6 +326,9 @@ def tool_arguments():
             'search_worktree_overlay': {'overlayId': sid, 'query': 'fixture'},
             'search_checkout_file': {'sessionId': sid, 'path': 'service.py'},
             'describe_checkout_node': {'sessionId': sid, 'snapshotId': 's', 'nodeId': 'n'},
+            'read_checkout_source': {'sessionId': sid, 'snapshotId': 's', 'nodeId': 'n'},
+            'read_checkout_sources': {'sessionId': sid, 'snapshotId': 's', 'items': [BatchItem(nodeId='n')]},
+            'trace_checkout_log': {'sessionId': sid, 'snapshotId': 's', 'query': 'sample_failure'},
             'get_checkout_brief': {'sessionId': sid, 'snapshotId': 's'},
             'get_checkout_test_coverage': {'sessionId': sid, 'snapshotId': 's'},
             'read_checkout_module_blocks': {'sessionId': sid, 'snapshotId': 's'},
@@ -319,6 +338,40 @@ def tool_arguments():
             'plan_checkout_code_changes': {'sessionId': sid, 'baselineAssessmentId': identity,
                 'intent': 'Forecast a draft', 'drafts': [{'file': 'service.py', 'content': 'def first():\n    return 2\n'}]},
             'compare_checkout_code_health': {'sessionId': sid, 'beforeAssessmentId': identity, 'afterAssessmentId': identity}}
+
+
+def test_mcp_checkout_sections_and_source(private_api):
+    """Verify source and explicit selections across MCP and the real snapshot boundary."""
+    client, _, _, _, _, sid, snapshot = private_api
+    registry = ToolRegistry()
+    endpoint = f'/api/checkout-sessions/{sid}'
+
+    async def request(method, path, body=None):
+        """Route unmodified wire arguments to the isolated API."""
+        response = client.request(method, path, json=body)
+        assert response.is_success, response.text
+        return response.json()
+
+    register_checkout_tools(registry, request)
+    args = dict(snapshotId=snapshot, nodeId='first')
+    describe = registry.tools['describe_checkout_node']
+    legacy = asyncio.run(describe(sessionId=sid, **args))
+    assert 'selection' not in legacy
+    for sections in ([], ['unknown']):
+        assert client.post(endpoint + '/describe', json={**args, 'sections': sections}).status_code == 422
+    selected = asyncio.run(describe(sessionId=sid, sections=['incoming', 'documentation'], **args))
+    assert selected['selection']['sections'] == ['incoming', 'documentation']
+    assert selected['calls'] == {'incoming': legacy['calls']['incoming']}
+    assert selected['documentation'] == legacy['documentation']
+    assert 'health' not in selected and 'outgoing' in selected['selection']['omitted']
+    assert selected['warning'] == legacy['warning']
+    result = asyncio.run(registry.tools['read_checkout_source'](sessionId=sid, **args))
+    assert result['status'] == 'unavailable' and not result['complete']
+    batch = asyncio.run(registry.tools['read_checkout_sources'](
+        sessionId=sid, snapshotId=snapshot, items=[BatchItem(nodeId='first'), BatchItem(nodeId='other')]))
+    assert batch['status'] == 'partial' and batch['items'][1]['reason'] == 'unknown_node'
+    assert client.post(endpoint + '/sources', json={'items': [{'nodeId': 'first'}],
+                                                     'snapshotId': 'stale'}).status_code == 409
 
 
 def test_mcp_rebuild_sends_empty_json_object_and_exposes_write_semantics():

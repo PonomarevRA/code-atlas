@@ -4,6 +4,22 @@ For each stable version, record one to five short user-facing changes in Russian
 
 Для каждой стабильной версии добавляйте от одного до пяти коротких пунктов на русском и английском. Опишите, что пользователь сможет сделать или что стало работать лучше. Инструкции по установке и внутренние изменения ведите отдельно.
 
+## [0.1.20]
+
+### Русский
+
+- Вся карта открывается с ключевыми узлами. Плотные группы файлов разделены по папкам, а карточка появляется по нажатию.
+- По фрагменту журнала Atlas находит возможные места записи в коде. Видны совпадения, ограничения поиска и расхождения с текущими исходниками.
+- Из временной карты можно получить проверенный исходник метода или только выбранные разделы описания. Пакетное чтение доступно по запросу.
+- Сводка покрытия показывает, какие файлы разобраны частично. Code Tree 0.1.3 учитывает условную компиляцию в Metal и Objective-C.
+
+### English
+
+- The full map opens with key nodes. Dense file groups split by folder and cards open on click.
+- Search a checkout map with a log fragment to find possible emitters. Review the matches, search limits and source drift.
+- Read a method with source verification or request only selected sections of its description. Batch reads remain opt-in.
+- Coverage reports identify partially analyzed files. Code Tree 0.1.3 accounts for conditional compilation in Metal and Objective-C.
+
 ## [0.1.19]
 
 ### Русский

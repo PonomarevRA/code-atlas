@@ -135,6 +135,16 @@ description: "Найти реализацию, связи, тесты и вли�
    не поддержан, повтори без него. В обычном компактном поиске обеих карт
    начни с первых пяти кандидатов. Сверь `matchReason`, путь, `total` и `truncated`.
    При неоднозначности уточни имя или укажи больший `limit` до 120.
+   Для журнала на временной карте сначала вызови `trace_checkout_log(sessionId, snapshotId, query)`.
+   Передай короткое имя события, исключения или очищенный JSON с `event` и `reason`.
+   Не отправляй токены, пути пользователя и тела запросов. Сверь `matchLine`, `handler`,
+   `literalSearch.limitations` и `coverage.local`. Когда `binding=declaration`, прочитай
+   `read_checkout_source` по `id` с `expectedSourceHash=sourceByteHash`. Для Python
+   `possibleCauses[].nodeId` позволяет проверить вызванный метод в том же файле.
+   Сопоставь кандидатов со стеком и временем из журнала. Статический поиск не доказывает причину.
+   В описании Python `counts.logs` относится к модели выполнения. Для `try` и генераторов
+   отдельно проверь `counts.logCandidates` и `logSites` через `sections=["callSites"]`.
+   При обычном поиске не передавай `file`. Для точного пути используй `search_checkout_file(path)`.
    Для Metal (`.metal`) и Objective-C (`.m`, `.mm`, заголовки `.h` с признаками Objective-C)
    ищи функции и селекторы через `search_checkout_file`. Проверь имя ядра также в файле
    хоста через `literalMatches.lines`. Совпадение строки может быть комментарием.
@@ -142,7 +152,12 @@ description: "Найти реализацию, связи, тесты и вли�
    `search_checkout_file` во временной сессии даже при пустом ответе графа.
    Для приблизительного имени используй
    `explore=true`. Первая находка остаётся кандидатом. Координаты не подтверждают вызов.
-5. Передай фактические ID в `describe_checkout_node(sessionId, snapshotId, nodeId)`.
+5. После выбора по файлу, строке и владельцу используй фактические ID. Для точного
+   исходника вызови `read_checkout_source(sessionId, snapshotId, nodeId)`, для фактов —
+   `describe_checkout_node(sessionId, snapshotId, nodeId, sections=["signature", "incoming"])`.
+   Выбирай разделы по задаче. Если схема не знает `sections`, опусти параметр.
+   Пакет `read_checkout_sources` используй только по явному запросу пользователя.
+   См. [хеши, разделы и продолжения](references/checkout-sessions.md#чтение-выбранного-узла).
    Проверь исходник, `coverage`, предупреждения, `partial` и `truncated`. При смене
    снимка найди ID заново. Отсутствие ребра не доказывает отсутствие зависимости.
    Из `nextCalls` выбирай только действия по задаче. Заполни `requires` из проверенных данных.

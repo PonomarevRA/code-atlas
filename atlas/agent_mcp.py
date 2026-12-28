@@ -84,6 +84,8 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
         "Начинайте поиск search_checkout_nodes и search_nodes с compact=true (первые 5). "
         "При неоднозначности уточните запрос или limit. Сверьте raw-ID и исходники. "
         "Учитывайте partial/truncated; отсутствие ребра не доказывает отсутствие зависимости. "
+        "Для события журнала на временной карте используйте trace_checkout_log с именем события "
+        "или очищенным JSON с event и reason. Сверьте matchLine и возможные причины по read_checkout_source. "
         "Если упали тесты, передайте отчёт JUnit или TRX в prepare_test_feedback либо "
         "prepare_checkout_test_feedback с contextLines=1. Проверьте navigation.focus и nextCall. "
         "При анализе кода проверяйте readabilityRecommendations в describe_node. "

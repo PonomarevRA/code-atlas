@@ -11,9 +11,14 @@ from .api_models import NodeSearchInput
 from .module_blocks import ModuleBlocksInput, read_blocks
 from .module_request import run_module_request
 from .checkout_file_search import search_checkout_file
+from .checkout_coverage_index import add_search_coverage, checkout_status
 from .checkout_health_page import compact_checkout_health, compact_checkout_plan, checkout_record_page
 from .checkout_comparison_page import CheckoutComparison, comparison_page
 from .checkout_node_pages import CURSOR_PATTERN, DescriptionCursorError, checkout_description_page
+from .checkout_source import SourceRequest, read_source
+from .checkout_logs import LogQuery, on_symbol_miss, search_logs
+from .checkout_batch import BatchRequest, read_batch
+from .checkout_sections import Sections, describe_sections
 from .checkout_maps import CheckoutMapError, CheckoutMaps
 from .checkout_maps.errors import CheckoutCapacity, CheckoutMapBuilding
 from .checkout_maps.orientation import BriefQuery, TestsQuery, checkout_brief, checkout_tests
@@ -115,6 +120,7 @@ class WorktreeSearchInput(BaseModel):
 
 class CheckoutDescriptionInput(CheckoutNodeInput):
     """Keep an opaque continuation on the same private node and snapshot."""
+    sections: Sections | None = None
     cursor: str | None = Field(default=None, pattern=CURSOR_PATTERN)
     limit: int = Field(default=12, ge=1, le=40, strict=True)
 
@@ -186,13 +192,14 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
     @app.post('/api/checkout-sessions', status_code=202)
     def ensure(body: CheckoutEnsureInput):
         """Create or reuse only this owner/checkout's private map; never a permanent registration."""
-        return sessions.ensure(body.checkout, body.ownerKey, body.label, overlay_base=body.overlayBase)
+        return checkout_status(sessions.ensure(
+            body.checkout, body.ownerKey, body.label, overlay_base=body.overlayBase))
 
     @app.post('/api/checkout-sessions/ensure-with-reclaim', status_code=202)
     def ensure_with_reclaim(body: CheckoutEnsureInput):
         """Admit this task and reclaim at most one eligible idle map if full."""
-        return sessions.ensure(body.checkout, body.ownerKey, body.label, reclaim_idle=True,
-                               overlay_base=body.overlayBase)
+        return checkout_status(sessions.ensure(
+            body.checkout, body.ownerKey, body.label, reclaim_idle=True, overlay_base=body.overlayBase))
 
     @app.get('/api/checkout-sessions')
     def list_sessions():
@@ -202,7 +209,7 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
     @app.get('/api/checkout-sessions/{session_id}')
     def status(session_id: SessionId):
         """Poll build/deletion progress without keepalive."""
-        return sessions.status(session_id)
+        return checkout_status(sessions.status(session_id))
 
     @app.get('/api/checkout-sessions/{session_id}/progress')
     def progress(session_id: SessionId):
@@ -249,6 +256,8 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
                     raise pending
             result = entry.store.search_project_nodes(entry.project_id, body.snapshotId,
                                                       body.query, body.limit, None, body.compact)
+            on_symbol_miss(entry, result, body.query, body.limit)
+            add_search_coverage(entry, result)
             entry.store.assert_snapshot(entry.project_id, result['snapshotId'])
             if body.compact:
                 # Trim previews before applying the HTTP byte cap, just as MCP requests.
@@ -281,17 +290,49 @@ def register_checkout_routes(app: FastAPI, sessions) -> None:
         with sessions.access(session_id) as entry:
             return _bounded(session_id, checkout_tests(entry, body))
 
+    @app.post('/api/checkout-sessions/{session_id}/trace-log')
+    def trace_log(session_id: SessionId, body: LogQuery):
+        """Return syntax evidence for one event under an explicit checkout lease."""
+        with sessions.access(session_id) as entry:
+            return _bounded(session_id, search_logs(entry, body.snapshotId, body.query, body.limit, body.offset))
+
+    @app.post('/api/checkout-sessions/{session_id}/source')
+    def source(session_id: SessionId, body: SourceRequest):
+        """Pin the private map until the safe source slice and snapshot have been verified."""
+        with sessions.access(session_id) as entry:
+            key = ('source', body.nodeId, body.model_dump_json())
+            return entry.store._read_snapshot_analysis(
+                entry.project_id, body.snapshotId, lambda root, graph: read_source(root, graph, session_id, body),
+                description=key)
+
+    @app.post('/api/checkout-sessions/{session_id}/sources')
+    async def sources(session_id: SessionId, body: BatchRequest, request: Request):
+        """Lease one private snapshot through cancellation, publication and final verification."""
+        def read(cancelled):
+            """Each batch owns its cancellation event, even for otherwise identical calls."""
+            with sessions.access(session_id) as entry:
+                key = ('sources', tuple(i.nodeId for i in body.items), cancelled)
+                return entry.store._read_snapshot_analysis(
+                    entry.project_id, body.snapshotId,
+                    lambda root, graph: read_batch(root, graph, session_id, body, cancelled),
+                    description=key)
+
+        return await run_module_request(request, read)
+
     @app.post('/api/checkout-sessions/{session_id}/describe')
     def describe(session_id: SessionId, body: CheckoutDescriptionInput):
         """Reuse Atlas node/source evidence and preserve stale-snapshot failures."""
         with sessions.access(session_id) as entry:
             def read_description(root, graph):
                 """Keep the audited builder read-only while the session lease pins its store."""
+                if body.sections:
+                    return describe_sections(root, graph, body.nodeId, body.snapshotId, body.sections)
                 return build_node_description(root, graph, body.nodeId, body.snapshotId)
 
+            key = ('checkout', body.nodeId, tuple(body.sections or ()))
             try:
                 result = entry.store._read_snapshot_analysis(entry.project_id, body.snapshotId,
-                                                             read_description, description=('checkout', body.nodeId))
+                                                             read_description, description=key)
             except ExecutionPathError as error:
                 raise StoreError(str(error), error.status) from error
             try:

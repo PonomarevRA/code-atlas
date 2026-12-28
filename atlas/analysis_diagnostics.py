@@ -2,6 +2,8 @@
 
 from collections import Counter
 from copy import deepcopy
+from pathlib import PurePosixPath
+import re
 
 
 _IMPORT_REASONS = {
@@ -49,6 +51,70 @@ class PythonImportCoverage:
         return coverage
 
 
+def safe_file_path(path):
+    """Accept only printable, portable, checkout-relative source names from a snapshot."""
+    if not isinstance(path, str) or not 0 < len(path) <= 4096 or not path.isprintable():
+        return False
+    relative = PurePosixPath(path)
+    return bool(relative.parts and not relative.is_absolute() and '..' not in relative.parts
+                and ':' not in path and '\\' not in path and relative.as_posix() == path)
+
+
+def file_coordinate(path):
+    """Keep display paths bounded and distinguish a suffix from an actionable full path."""
+    if len(path) > 200:
+        return {'path': '…' + path[-199:], 'pathTruncated': True}
+    return {'path': path}
+
+
+def valid_issue_code(code):
+    """Accept only the provider protocol's bounded machine codes."""
+    return isinstance(code, str) and re.fullmatch('[A-Z][A-Z0-9_]{0,63}', code) is not None
+
+
+def consistent_file_counts(diagnostics):
+    """Require an exhaustive partition of detected files before interpreting missing issues."""
+    failed = diagnostics.get('failedFileCount')
+    deferred = diagnostics.get('excludedDataCount')
+    processed = diagnostics.get('processedFileCount')
+    total = diagnostics.get('sourceFileCount')
+    counts = failed, deferred, processed, total
+    return (all(type(count) is int and count >= 0 for count in counts)
+            and failed + deferred + processed == total
+            and diagnostics.get('analysisStatus') in ('complete', 'partial'))
+
+
+def issue_sample(diagnostics):
+    """Project a small set of actionable file coordinates without worker errors or source text."""
+    if diagnostics.get('analysisStatus') != 'partial':
+        return {}
+    rows = diagnostics.get('issues') or []
+    if not isinstance(rows, list):
+        return {'issues': [], 'issuesTruncated': True}
+    issues = []
+    for row in rows[:8]:
+        if not isinstance(row, dict) or not safe_file_path(row.get('path')):
+            continue
+        path, code, node_id = row['path'], row.get('code'), row.get('nodeId')
+        if not valid_issue_code(code):
+            continue
+        if not isinstance(node_id, str) or not re.fullmatch(r'(ct-error|atlas-analysis-error):[0-9a-f]{64}', node_id):
+            continue
+        item = {**file_coordinate(path), 'code': code, 'nodeId': node_id}
+        for key in ('line', 'column', 'count'):
+            if type(row.get(key)) is int and 0 < row[key] <= 2**31 - 1:
+                item[key] = row[key]
+        if row.get('excludedData') is True:
+            item['excludedData'] = True
+        issues.append(item)
+    truncated = bool(diagnostics.get('truncated')) or len(issues) < len(rows)
+    if not consistent_file_counts(diagnostics) or diagnostics.get('nativeDetails') == 'unavailable':
+        truncated = True
+    elif len(issues) != diagnostics['failedFileCount'] + diagnostics['excludedDataCount']:
+        truncated = True
+    return {'issues': issues, 'issuesTruncated': truncated}
+
+
 def diagnostic_summary(graph: dict) -> dict:
     """
     Separate detected-file extraction from deferred data before response budgeting.
@@ -63,12 +129,9 @@ def diagnostic_summary(graph: dict) -> dict:
     coverage = {key: diagnostics[key] for key in
                 ('sourceFileCount', 'processedFileCount', 'failedFileCount', 'excludedDataCount', 'truncated')
                 if key in diagnostics}
+    coverage.update(issue_sample(diagnostics))
     failed, deferred = diagnostics.get('failedFileCount'), diagnostics.get('excludedDataCount')
-    processed, total = diagnostics.get('processedFileCount'), diagnostics.get('sourceFileCount')
-    counts = (failed, deferred, processed, total)
-    if (all(type(count) is int and count >= 0 for count in counts)
-            and failed + deferred + processed == total
-            and diagnostics.get('analysisStatus') in {'complete', 'partial'}):
+    if consistent_file_counts(diagnostics):
         # A deferred data report is not a failed code parser, and is not analyzed data.
         # Keep the original overall partial status so clients cannot lose that boundary.
         coverage['programExtractionStatus'] = 'partial' if failed else 'complete'

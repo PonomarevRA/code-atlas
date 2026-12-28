@@ -1,11 +1,11 @@
 export const FULL_MAP_MAX_SCALE = 5;
 
-/** Build stable, logarithmically spaced camera stops. Only cards include the upper bound. */
-export function keyMapZoomBand(start, end, cards = false) {
-  const count = cards ? 12 : 6;
+/** Build stable, logarithmically spaced camera stops. Only the final band includes the upper bound. */
+export function keyMapZoomBand(start, end, finalBand = false) {
+  const count = finalBand ? 12 : 6;
   return Array.from({length: count}, (_, index) => {
-    if (cards && index === count - 1) return end;
-    return start * (end / start) ** (index / (cards ? count - 1 : count));
+    if (finalBand && index === count - 1) return end;
+    return start * (end / start) ** (index / (finalBand ? count - 1 : count));
   });
 }
 

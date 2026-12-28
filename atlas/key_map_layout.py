@@ -5,6 +5,7 @@ from math import ceil, isqrt
 from pathlib import Path
 
 from .key_node_map import _STRUCTURAL
+from .key_map_overview import capture_pattern_files
 from .key_map_patterns import project_offsets
 from .progressive_map import _encode
 
@@ -39,6 +40,58 @@ def _spiral(index):
             (-ring, ring - 1 - step), (-ring + 1 + step, -ring))[side]
 
 
+def _folder_owner(path, depth):
+    """Use a relative folder as a layout key only. Never infer ownership from a host path."""
+    if not path or path.startswith('/') or ':' in path or '\x00' in path:
+        return 'unknown'
+    parts = path.split('/')
+    if '..' in parts:
+        return 'unknown'
+    parts = [part for part in parts if part and part != '.']
+    if not parts:
+        return 'unknown'
+    return 'folder:' + '/'.join(parts[:-1][:depth]) if len(parts) > 1 else 'root'
+
+
+def _group_unassigned(db):
+    """Refine only a dominant directory, once per distinct path rather than per symbol."""
+    db.create_function('folder_owner', 2, _folder_owner, deterministic=True)
+    db.executescript("""
+        CREATE TEMP TABLE folders (path TEXT PRIMARY KEY, owner TEXT) WITHOUT ROWID;
+        INSERT OR IGNORE INTO folders(path) SELECT path FROM subjects WHERE project='';
+        UPDATE folders SET owner=folder_owner(path, 1);
+    """)
+    # A common source prefix should not recreate a single island. Stop at a useful
+    # split, or after four levels even when a generated tree has a very long prefix.
+    total = db.execute('SELECT count(*) FROM folders').fetchone()[0]
+    if not total:
+        db.execute('DROP TABLE folders')
+        return
+    for depth in range(2, 5):
+        dominant = db.execute("""
+            SELECT owner FROM folders WHERE owner LIKE 'folder:%'
+            GROUP BY owner HAVING count(*) > ?
+        """, (max(127, total // 2),)).fetchone()
+        if not dominant:
+            break
+        db.execute('UPDATE folders SET owner=folder_owner(path, ?) WHERE owner=?', (depth, dominant[0]))
+    db.execute("""
+        UPDATE subjects SET project=f.owner FROM folders f
+        WHERE subjects.project='' AND subjects.path=f.path
+    """)
+    db.execute('DROP TABLE folders')
+
+
+def _owner_title(key, projects):
+    """Keep real project titles distinct from fallback folders, including equal names."""
+    if key.startswith('project:'):
+        project = key.removeprefix('project:')
+        return projects.get(project) or project
+    if key.startswith('folder:'):
+        return key.removeprefix('folder:')[:219] + '/'
+    return 'Файлы в корне' if key == 'root' else 'Вне подпроектов'
+
+
 def _capture_subjects(db):
     """
     Index incoming semantic links and rank distinct neighbors for the layout.
@@ -68,13 +121,15 @@ def _capture_subjects(db):
     """)
     db.execute("""
         CREATE TEMP TABLE subjects AS
-        SELECT n.ord, coalesce(n.project, '__unassigned__') AS project,
+        SELECT n.ord, CASE WHEN coalesce(n.project,'') IN ('', '__unassigned__') THEN ''
+                           ELSE 'project:' || n.project END AS project,
                coalesce(n.community, '') AS area,
                replace(coalesce(nullif(json_extract(n.data,'$.file'),''),json_extract(n.data,'$.source_file'),''),
                        char(92), '/') AS path,
                coalesce(d.total,0) AS score
         FROM preview.nodes n LEFT JOIN degrees d ON d.node=n.ord
     """)
+    _group_unassigned(db)
     db.executescript("""
         CREATE INDEX subjects_by_file ON subjects(project, area, path, score DESC, ord);
         CREATE TEMP TABLE files AS
@@ -159,7 +214,7 @@ def _place_blocks(db, plans):
     for project, x, y, w, h in boxes:
         areas = {a[0]: (a[3], a[4]) for a in plans[project]}
         project_id = _block(
-            db, 0, None, projects.get(project) or ('Вне подпроектов' if project == '__unassigned__' else project),
+            db, 0, None, _owner_title(project, projects),
             '', x, y, w, h, sum(a[0] for a in areas.values()), max(a[1] for a in areas.values()))
         for area, dx, dy, aw, ah in layouts[project][2]:
             ax, ay = x + dx + 1, y + dy + 2
@@ -258,6 +313,7 @@ def build_layout(db, preview, identity, metadata):
     bounds = _place_blocks(db, _area_plans(db))
     _write_block_links(db)
     _write_block_roots(db)
+    capture_pattern_files(db)
     bounds = _interpolate_projects(db, bounds)
     db.executescript("""
         CREATE INDEX blocks_by_window ON blocks(level,x);

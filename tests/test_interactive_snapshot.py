@@ -274,3 +274,32 @@ def test_paged_catalog_preserves_handlers_and_never_replaces_full_view(projected
     assert entries[0]['handlerNodeIds'] == ['first']
     assert describe(state, project) == graph['nodes'][0]
     assert state.semantic_input_snapshot(project, path)['edges'] == graph['edges']
+
+
+def test_batch_restores_distinct_rows_and_fences_snapshot_switch(projected):
+    """A new registry pointer invalidates the whole result after all items were read."""
+    state, project, path, graph, _ = projected
+    key = ('sources', ('second', 'unknown', 'first', 'first'), Event())
+    pending, release = Event(), Event()
+
+    def read(_root, snapshot):
+        """Inspect both restored rows and wait until another thread replaces the registry."""
+        assert snapshot['nodes'] == graph['nodes']
+        pending.set()
+        assert release.wait(5)
+        return {'items': ['first', 'second']}
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(state._read_snapshot_analysis, project, 'first', read, description=key)
+        try:
+            assert pending.wait(5)
+            replacement = path.parent.parent / 'after' / path.name
+            replacement.parent.mkdir()
+            replacement.write_bytes(path.read_bytes())
+            with state.lock:
+                state.projects[project]['_graph'] = str(replacement)
+        finally:
+            release.set()
+        with pytest.raises(store.StoreError) as error:
+            future.result(timeout=5)
+        assert error.value.status == 409

@@ -62,11 +62,17 @@ export function normalizeRoute(value = {}) {
   return route;
 }
 
-/** Читает только известные query-поля; остальные параметры страницы остаются нетронутыми. */
+/** Открываем общий обзор только для входа без явного вида или адреса внутри карты. */
+function isMapLanding(value) {
+  return ROUTE_KEYS.every(key => !value[key] || ['repo', 'workspace', 'overview', 'algorithm'].includes(key));
+}
+
+/** Читает только известные query-поля. Старые ссылки на код без view сохраняют исходный режим. */
 export function readRoute(href) {
   const url = new URL(href);
   const value = {};
   for (const key of ROUTE_KEYS) value[key] = url.searchParams.get(key);
+  if (isMapLanding(value)) value.view = 'centers';
   return normalizeRoute(value);
 }
 

@@ -37,6 +37,17 @@ class Browser {
 }
 
 assert.equal(normalizeRoute(null).view, 'architecture');
+for (const query of ['', 'workspace=1', 'repo=r', 'repo=r&algorithm=graphistry&overview=closed']) {
+  const landing = readRoute('http://localhost/?' + query);
+  assert.equal(landing.view, 'centers', query);
+  assert.equal(landing.display, 'topology', query);
+}
+for (const query of ['view=architecture', 'node=entry', 'path=method', 'project=p&level=files', 'display=flow']) {
+  assert.equal(readRoute('http://localhost/?repo=r&' + query).view, 'architecture', query);
+}
+for (const view of ['groups', 'system', 'centers']) {
+  assert.equal(readRoute('http://localhost/?repo=r&view=' + view).view, view);
+}
 assert.equal(navigationSnapshot(null).route.repo, null);
 assert.equal(navigationSnapshot({ route: null }).route.level, 'projects');
 assert.equal(normalizeRoute({ repo: 'r', view: 'unknown', level: 'bogus', page: '-1', display: 'invalid' }).page, 0);

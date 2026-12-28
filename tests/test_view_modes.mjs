@@ -1,7 +1,13 @@
 /** Раздел интерфейса отделён от масштаба систем: значения фильтров не теряются. */
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {VIEW_MODES,normalizeViewMode,isSystemMode,systemScale,presentViewMode} from '../web/view-modes.js';
-assert.deepEqual(VIEW_MODES.map(item=>item.id),['architecture','system','centers','groups']);
+const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+const selector = html.match(/<select id="view-mode">([\s\S]*?)<\/select>/)[1];
+assert.deepEqual([...selector.matchAll(/<option value="(\w+)"/g)].map(match => match[1]), VIEW_MODES.map(item => item.id));
+assert.match(selector, /^<option value="centers" selected>/);
+assert.match(html, /<input id="key-map-full-setting"[^>]*\bchecked\b/);
+assert.match(html, /<input data-centers="full"[^>]*\bchecked\b/);
 assert.equal(normalizeViewMode('solution'),'system');assert.equal(normalizeViewMode('unknown'),'architecture');
 assert.equal(isSystemMode('solution'),true);assert.equal(isSystemMode('groups'),false);
 assert.equal(systemScale('system',''),'repositories');assert.equal(systemScale('solution','projects'),'repositories');assert.equal(systemScale('system','projects'),'projects');

@@ -3,6 +3,7 @@ import ast
 
 from .parsed_source import parsed_tree, retained_python_context, source_bytes
 from ..node_documentation import empty_documentation
+from ..log_emitters import python_log_sites
 from .python_support.source import Source, declaration_context, resolve, has_yield
 from .python_support.flow import Flow
 from .python_support.parameters import parameter_facts
@@ -73,6 +74,11 @@ def analyze(source: dict, node: dict, *, max_events: int) -> dict:
     reader = retained_python_context(source, tree, lambda: Source(text, source_bytes(source)),
                                      name='_atlas_python_reader')
     result.update(_declaration_facts(reader, declaration, owners))
+    if not isinstance(declaration, ast.ClassDef):
+        sites, limited = python_log_sites(declaration)
+        if sites:
+            result['logSites'] = sites
+            result['logSitesTruncated'] = limited
     flow = Flow(reader, max_events)
     if isinstance(declaration, ast.ClassDef):
         steps = []

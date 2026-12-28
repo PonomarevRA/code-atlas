@@ -68,14 +68,22 @@ def _file_landmarks(db, window, bounds):
     """, (right, 2 * x, 2 * right, 2 * y, 2 * bottom, FILE_LANDMARK_LIMIT)))
 
 
+def _owner_style(project_id, label):
+    """Color fallback folders without claiming that a symbol belongs to a build project."""
+    style = {'codeProjectId': project_id, 'colorProject': label}
+    if project_id in (None, '', '__unassigned__') and label != 'Вне подпроектов':
+        style['colorByFolder'] = True
+    return style
+
+
 def _add_block_roots(db, blocks):
-    """Attach the key symbol and its captured project identity to returned blocks."""
+    """Expose the key symbol and its snapshot ordinal so a point can open the existing neighbor view."""
     if not blocks:
         return
     by_id = {block['id']: block for block in blocks}
     marks = ','.join('?' for _ in by_id)
     rows = db.execute(f"""
-        SELECT r.block,p.x,p.y,
+        SELECT r.block,r.ordinal,p.x,p.y,
                coalesce(nullif(json_extract(n.data,'$.label'),''),n.id),f.parent,n.project,owner.label,
                json_extract(n.data,'$.kind')
         FROM block_roots r JOIN positions p ON p.ord=r.ordinal
@@ -83,10 +91,11 @@ def _add_block_roots(db, blocks):
         JOIN blocks area ON area.id=f.parent JOIN blocks owner ON owner.id=area.parent
         WHERE r.block IN ({marks})
     """, tuple(by_id))
-    for identifier, x, y, label, group, project_id, project_label, kind in rows:
-        ownership = {'codeProjectId': project_id, 'colorProject': project_label}
+    for identifier, ordinal, x, y, label, group, project_id, project_label, kind in rows:
+        ownership = _owner_style(project_id, project_label)
         block = by_id[identifier]
         block.update(ownership)
+        block['rootOrdinal'] = ordinal
         block['root'] = {'x': x, 'y': y, 'label': label[:220], 'kind': kind, 'group': group, **ownership}
 
 
@@ -111,7 +120,7 @@ def _overview_points(db, window, bounds, reached_blocks):
         ORDER BY b.id
     """, (right, x, bottom, y, x, right, y, bottom,
           x, columns / (right - x), y, rows / (bottom - y)))
-    return [{'x': cx, 'y': cy, 'group': parent, 'codeProjectId': project_id, 'colorProject': project_label,
+    return [{'x': cx, 'y': cy, 'group': parent, **_owner_style(project_id, project_label),
              'focused': identifier in reached_blocks}
             for identifier, cx, cy, parent, project_id, project_label in samples]
 
@@ -121,7 +130,7 @@ def _node(row, *, selected=False):
     ordinal, identifier, x, y, degree, center, payload, group, project_id, project_label = row
     data = json.loads(payload)
     node = {'ord': ordinal, 'id': identifier, 'x': x, 'y': y, 'degree': degree, 'center': bool(center),
-            'group': group, 'codeProjectId': project_id, 'colorProject': project_label,
+            'group': group, **_owner_style(project_id, project_label),
             'label': str(data.get('label') or identifier)[:220], 'kind': str(data.get('kind') or '')[:100],
             'file': str(data.get('file') or data.get('source_file') or '')[:2048], 'line': data.get('line')}
     if selected and 'excel' in data:
@@ -339,7 +348,7 @@ class KeyMapView:
         direction. Raise ValueError if the published layout cannot be verified.
         """
         preview = Path(preview_db.execute('PRAGMA database_list').fetchone()[2])
-        identity = f'{identity}:patterns-3'
+        identity = f'{identity}:patterns-4'
         path = checked_path(preview.parent, KEY_MAP_INDEX, directory=False)
         layout = _layout_metadata(path, identity)
         if layout is None:

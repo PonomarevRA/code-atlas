@@ -200,6 +200,58 @@ def test_real_graph_description_binds_raw_ids_and_preserves_inputs(tmp_path):
     assert result['methodFlow']['status'] == 'parsed'
 
 
+@pytest.mark.parametrize('code,line', [
+    ('def run():\n    try:\n        work()\n    except Exception:\n        sink.event("error")\n', 5),
+    ('def run():\n    yield 1\n    sink.event("report")\n', 3),
+    ('def run():\n    import sink\n    sink.event("report")\n', 3),
+])
+def test_lexical_logs_survive_opaque_python_flow(tmp_path, code, line):
+    """A partial path must not erase the static message or imply runtime execution."""
+    from atlas.checkout_sections import select_sections
+    (tmp_path / 'code.py').write_text(code)
+    graph = {'nodes': [{'id': 'n', 'label': 'run()', 'file': 'code.py', 'line': 1, 'kind': 'function'}],
+             'edges': []}
+    result = build_node_description(tmp_path, graph, 'n', 's')
+    brief = select_sections(result, ['incoming'])
+    assert brief['counts']['logCandidates'] == 1 and brief['counts']['logs'] == 0
+    assert not brief['logEvidence']['runtimeVerified'] and 'logSites' not in brief
+    assert select_sections(result, ['callSites'])['logSites'] == [
+        dict(callee='event', line=line, messageLine=line)]
+
+
+def test_lexical_logs_exclude_dynamic_payloads_and_nested_declarations():
+    """Stay in one callable, bound result size and avoid copying messages to the summary."""
+    result = direct('def run():\n    def inner():\n        log.event("nested")\n'
+                    '    log.event(dynamic, note="private")\n    return lambda: emit("nested")\n', line=1)
+    assert not result.get('logSites')
+    result = direct('def run():\n' + '    log.event("private")\n' * 34, line=1)
+    assert result['logSitesTruncated'] and len(result['logSites']) == 32
+    assert 'private' not in str(result['logSites'])
+
+
+@pytest.mark.parametrize('expression', [
+    'logger.log("ERROR",\n               "stream_failed")',
+    'sink.event("open",\n               message="stream_failed")',
+])
+def test_distinct_message_lines_match_the_log_search(expression):
+    """The trace and the method summary must agree even after a literal first argument."""
+    from atlas.log_sites import syntax_sites
+    text = f'def run():\n    {expression}\n'
+    matches = list(syntax_sites('code.py', text.encode(), 'stream_failed'))
+    assert [(row['matchLine'], row['matchKind']) for row in matches] == [(3, 'event')]
+    rows = direct(text, line=1)['logSites']
+    assert [(row['line'], row['messageLine']) for row in rows] == [(2, 2), (2, 3)]
+    compact = direct(text.replace(',\n', ','), line=1)
+    assert len(compact['logSites']) == 1 and not compact['logSitesTruncated']
+
+
+def test_message_line_budget_across_multiple_arguments():
+    """Overflow on the last argument still marks the lexical summary as partial."""
+    text = 'def run():\n' + '    emit("step")\n' * 31 + '    sink.event("open",\n               message="fail")\n'
+    result = direct(text, line=1)
+    assert len(result['logSites']) == 32 and result['logSitesTruncated']
+
+
 def test_utf8_sites_and_docstring_budget(tmp_path):
     """Sites match original UTF-8 bytes even when a previous expression contains non-ASCII text."""
     text = 'def run():\n    """' + 'я' * 8100 + '"""\n    café("я"); other()\n'

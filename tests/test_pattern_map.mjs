@@ -12,6 +12,43 @@ import {analyze} from '../web/pattern-map/groups.js';
 import {envelopes} from '../web/pattern-map/simulation.js';
 import {bindPatternNavigation} from '../web/pattern-map/navigation.js';
 import {calculatePattern, PATTERN_OPTIONS} from '../web/key-map-pattern-worker.js';
+import {densityFactor, separateDenseFiles} from '../web/key-map-density.js';
+import {patternDots} from '../web/key-map-pattern-scene.js';
+
+test('dense islands use real intra-folder links and leave the simulation and sparse owners untouched', () => {
+  const files = Array.from({length: 204}, (_, i) => ({g: i < 192 ? 0 : 1, block: {degree: 204 - i}}));
+  const edges = [[0, 192, 999], [0, 5, 300]];
+  for (let i = 1; i < files.length; i++) {
+    if (i % 12) edges.push([i - 1, i, 5]);
+  }
+  const data = {files, groups: [{id: 'dir'}, {id: 'other'}], edges};
+  const frame = {x: new Float64Array(files.length), y: new Float64Array(files.length), groups: []};
+  const before = structuredClone({frame, data});
+  const projected = separateDenseFiles(data, frame);
+  assert.deepEqual({frame, data}, before);
+  assert.deepEqual(separateDenseFiles(data, frame), projected);
+  assert.equal(projected.groups.length, 16);
+  assert.ok(projected.groups.every(g => g.members.length === 12 && g.members.every(i => i < 192)));
+  assert.equal(projected.x[192], 0);
+  assert.equal(projected.y[192], 0);
+  assert.equal(new Set(projected.x.slice(0, 192)).size, 192);
+  assert.equal(densityFactor(12, 0), 0);
+  assert.equal(densityFactor(192, 90), 0);
+  assert.ok(densityFactor(192, 3) > densityFactor(48, 3));
+  assert.equal(separateDenseFiles({...data, edges: []}, frame), frame);
+});
+
+test('zoom reveals a satellite in the key-node margin without moving any underlying file', () => {
+  const points = [0, 6, 70].map((x, index) => ({x, y: 0, index, priority: index ? 1 : 3,
+    file: {block: {degree: 200 - index}}, anchor: !index}));
+  const area = {x: -100, y: -100, width: 200, height: 200};
+  assert.deepEqual(patternDots(points, area, 1, 1).map(p => p.index), [0, 2]);
+  assert.deepEqual(patternDots(points, area, 4, 4).map(p => p.index), [0, 1, 2]);
+  assert.deepEqual(points.map(p => p.x), [0, 6, 70]);
+  points[1].pinned = true;
+  points[1].priority = 5;
+  assert.equal(patternDots(points, area, 1, 1)[0].index, 1);
+});
 
 const scope={projectId:'repo',snapshotId:'rev',sceneToken:'a'.repeat(64)};
 const scene={...scope,groups:[{id:'A',label:'A'},{id:'B',label:'B'}],files:Array.from({length:20},(_,i)=>({id:'f'+i,g:i%2,nodes:30})),edges:[[0,1,2],[2,3,1]],links:[[0,1,3]]};
@@ -29,6 +66,13 @@ test('the full map runs real Turing transport and grouping through step 1200 in 
     assert.deepEqual(frame.x, exact.view.x);
     assert.deepEqual(frame.y, exact.view.y);
     assert.deepEqual(frame.groups, exact.groups().result.small.groups);
+    if (frame.step < 1200) return assert.equal(frame.field, undefined);
+    const {light, dark, width, height, domain} = frame.field;
+    assert.deepEqual(domain, exact.view.domain);
+    assert.equal(light.length, width * height * 4);
+    assert.equal(dark.length, light.length);
+    assert.notDeepEqual(light, dark);
+    assert.ok(light.some((value, index) => index % 4 === 3 && value > 0));
   });
   assert.deepEqual(steps, [0, 200, 400, 600, 800, 1000, 1200]);
   assert.notDeepEqual(first, Array.from(exact.view.x));

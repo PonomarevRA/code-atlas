@@ -61,7 +61,7 @@ export function projectColor(name, { unassigned = false, mode = mapColorMode() }
 export function ownerColor(node, projects = []) {
   const id = String(node.codeProjectId ?? '__unassigned__');
   const project = projects.find(item => String(item.id) === id);
-  return projectColor(node.colorProject || project?.label || id, { unassigned: id === '__unassigned__' });
+  return projectColor(node.colorProject || project?.label || id, { unassigned: id === '__unassigned__' && !node.colorByFolder });
 }
 /** Цвет имени узла варьируется в пределах ±18° оттенка его проекта; без владельца — нейтральная гамма. */
 export function nodeColor(node, projects = []) {
@@ -75,7 +75,7 @@ export function nodeColor(node, projects = []) {
   const hash = nameHash(name);
   const mode = mapColorMode();
   const lightness = (mode === 'dark' ? 62 : 36) + (hash >>> 8) % 12;
-  if (node.codeProjectId == null || node.codeProjectId === '__unassigned__') {
+  if (!node.colorByFolder && (node.codeProjectId == null || node.codeProjectId === '__unassigned__')) {
     return accent(210, 5 + hash % 8, lightness, mode).stroke;
   }
   const hue = (base.hue + hash % 37 - 18 + 360) % 360;

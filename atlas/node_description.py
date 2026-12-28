@@ -61,7 +61,8 @@ def _incoming_call_sites(analysis: SourceAnalysis, graph: dict, nodes: dict,
     return sites, truncated
 
 
-def build_node_description(project_path: Path, graph: dict, node_id: str, snapshot_id: str) -> dict:
+def build_node_description(project_path: Path, graph: dict, node_id: str, snapshot_id: str,
+                           *, infer_project: bool = True) -> dict:
     """
     Описывает выбранный узел и ограниченные входящие callsites; источники и сокращения явные.
 
@@ -70,6 +71,7 @@ def build_node_description(project_path: Path, graph: dict, node_id: str, snapsh
         graph: Неизменяемый опубликованный снимок.
         node_id: Существующий raw-ID; диагностический узел не запускает чтение AST.
         snapshot_id: Ревизия результата и происхождения.
+        infer_project: Восстановить отсутствующий проект для полной выдачи или раздела анализаторов.
     Returns:
         Описание программных фактов либо отдельный analysis-diagnostic без вымышленных связей.
     Raises:
@@ -148,7 +150,7 @@ def build_node_description(project_path: Path, graph: dict, node_id: str, snapsh
     incoming_call_sites, incoming_sites_truncated = _incoming_call_sites(analysis, graph, nodes, node_id, incoming)
     projects = graph.get("codeProjects", [])
     project_id = nodes[node_id].get("codeProjectId")
-    if not project_id or not projects:
+    if infer_project and (not project_id or not projects):
         copies = [dict(node) for node in graph.get("nodes", [])]
         projects = assign_code_projects(copies)
         project_id = next(node["codeProjectId"] for node in copies if node["id"] == node_id)
@@ -157,10 +159,18 @@ def build_node_description(project_path: Path, graph: dict, node_id: str, snapsh
               "logs": sum(event["kind"] == "log" for event in result["events"]),
               "spans": sum(event["kind"] == "span" for event in result["events"]),
               "branches": len(result["controlFlow"]["branches"])}
+    if result.get("logSites"):
+        counts['logCandidates'] = len(result['logSites'])
+        result['logEvidence'] = {
+            'scope': 'Python literal emitters in lexical body, independent of counts.logs in method flow',
+            'runtimeVerified': False, 'section': 'callSites', 'truncated': result['logSitesTruncated']}
     summary = (f"Тип узла: {result['kind']}; состояние исходника: {result['sourceStatus']}. "
                f"Связей вызова/dispatch в снимке: входящих {counts['incoming']}, исходящих {counts['outgoing']}. "
                f"В выбранном объявлении найдено управляющих конструкций: {counts['branches']}, "
                f"лог-событий: {counts['logs']}, trace-событий/кандидатов: {counts['spans']}.")
+    if 'logCandidates' in counts:
+        summary += (f" Отдельно в синтаксическом дереве найдено кандидатов на запись в журнал "
+                    f"с литералом сообщения — {counts['logCandidates']}. Исполнение не проверено.")
     return {**result, "nodeId": node_id, "label": nodes[node_id].get("label", node_id),
             "snapshotId": snapshot_id, "sourceKind": source_kind, "project": project,
             "factualSummary": summary, "counts": counts,

@@ -39,6 +39,13 @@ _NAMES = {'CMakeLists.txt', 'tsconfig.json', 'compile_commands.json', 'platformi
 # Source checkouts can use older providers. Bundles and migrations need the current writer.
 CURRENT_INDEX = 'CTI021'
 _SUPPORTED_INDEXES = ('CTI010', 'CTI011', 'CTI012', 'CTI013', 'CTI014', 'CTI019', 'CTI020', CURRENT_INDEX)
+# Qualify CLI and index together. A new reader format does not extend an already tested CLI.
+_CLI_INDEXES = {
+    '0.1.0': _SUPPORTED_INDEXES,
+    '0.1.1': _SUPPORTED_INDEXES,
+    '0.1.2': ('CTI021',),
+    '0.1.3': ('CTI021',),
+}
 _MAX_FILE = 16 * 1024 * 1024
 _TIMEOUT = 600
 
@@ -243,7 +250,8 @@ def _version(binary: str, folder: Path) -> dict:
     info = json.loads(payload)
     if not isinstance(info, dict) or type(info.get('abi')) is not int:
         raise CodeTreeError('Unsupported Code Tree executable')
-    if info.get('version') not in ('0.1.0', '0.1.1', '0.1.2') or info['abi'] != 1 or info.get('index') not in _SUPPORTED_INDEXES:
+    version = info.get('version')
+    if not isinstance(version, str) or info['abi'] != 1 or info.get('index') not in _CLI_INDEXES.get(version, ()):
         raise CodeTreeError('Unsupported Code Tree executable')
     return {'version': info['version'], 'abi': info['abi'], 'index': info.get('index')}
 

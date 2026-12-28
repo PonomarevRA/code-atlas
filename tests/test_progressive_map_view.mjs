@@ -1,3 +1,4 @@
+import {keyCardPosition} from '../web/key-map-card.js';
 import assert from 'node:assert/strict';
 import { createMapPageReader, mapDetailPage, mapOverviewCards, mapOverviewGraph, needsFullMap } from '../web/progressive-map.js';
 import { keyMapBlockCamera, keyMapDetail } from '../web/key-map-controller.js';
@@ -78,31 +79,31 @@ assert.equal(keyMapBlockCamera({...block, level: 1}, 800, 600, .1, .25).scale, .
   'opening a small group cannot skip the next detail level');
 
 for (const overview of [.003, .12, 1.6]) {
-  const {thresholds: [groupsScale, filesScale, pointsScale], cardThreshold} = keyMapDetail(overview, overview);
-  const stages = [overview, groupsScale, filesScale, pointsScale, cardThreshold]
+  const {thresholds: [groupsScale, filesScale, pointsScale], labelThreshold} = keyMapDetail(overview, overview);
+  const stages = [overview, groupsScale, filesScale, pointsScale, labelThreshold]
     .map(scale => {
       const detail = keyMapDetail(scale, overview);
-      return [detail.level, detail.cards];
+      return [detail.level, detail.labels];
     });
   assert.deepEqual(stages, [
     ['projects', false], ['areas', false], ['files', false], ['symbols', false], ['symbols', true],
-  ], 'zoom crosses groups, files and points before cards, even for tiny repositories');
-  assert.ok(cardThreshold < 5, 'cards remain reachable at the maximum shared camera zoom');
+  ], 'zoom crosses groups, files and points before names, even for tiny repositories');
+  assert.ok(labelThreshold < 5, 'names remain reachable at the maximum shared camera zoom');
 
-  const bounds = [overview, groupsScale, filesScale, pointsScale, cardThreshold];
+  const bounds = [overview, groupsScale, filesScale, pointsScale, labelThreshold];
   for (const [index, lower] of bounds.entries()) {
     const upper = bounds[index + 1] ?? FULL_MAP_MAX_SCALE;
-    const cards = lower === cardThreshold;
-    const band = keyMapZoomBand(lower, upper, cards);
-    assert.equal(band.length, cards ? 12 : 6);
+    const finalBand = lower === labelThreshold;
+    const band = keyMapZoomBand(lower, upper, finalBand);
+    assert.equal(band.length, finalBand ? 12 : 6);
     assert.equal(band[0], lower);
-    assert.equal(band.at(-1) === upper, cards);
+    assert.equal(band.at(-1) === upper, finalBand);
     for (const [step, scale] of band.entries()) {
       assert.equal(keyMapZoomStep(band, scale), step);
       assert.equal(nextKeyMapZoomScale(band, scale, 1), band[step + 1] ?? null);
       assert.equal(nextKeyMapZoomScale(band, scale, -1), band[step - 1] ?? null);
       const detail = keyMapDetail(scale, overview);
-      assert.deepEqual([detail.level, detail.cards], stages[index]);
+      assert.deepEqual([detail.level, detail.labels], stages[index]);
     }
     const between = (band[2] + band[3]) / 2;
     assert.equal(nextKeyMapZoomScale(band, between, 1), band[3]);
@@ -273,3 +274,16 @@ assert.equal(controls.get('progressive-map-retry').hidden,true);
 controller.showOverview({groups:true});assert.equal(rendered.at(-1).length,2,'community catalogue remains the existing mode');
 assert.ok(rendered.at(-1).every(item=>!item.groupSummary));
 console.log('Initial progressive project cards: truthful counts, responsive page capacity, guarded full-map transition and legacy communities PASS');
+
+// The preview stays inside a desktop or narrow viewport without covering its point.
+for (const width of [800, 320, 180]) {
+  for (const x of [0, width / 2, width]) {
+    for (const y of [0, 150, 300]) {
+      const box = keyCardPosition(x, y, width, 300);
+      assert.ok(box.x >= 0 && box.x + box.width <= width);
+      assert.ok(box.y >= 0 && box.y + 86 <= 300);
+      assert.ok(x < box.x || x > box.x + box.width || y < box.y || y > box.y + 86);
+    }
+  }
+}
+assert.equal(keyCardPosition(-1, 200, 800, 300), null);

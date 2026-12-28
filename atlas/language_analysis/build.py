@@ -18,7 +18,9 @@ from .runtime import language_name
 _LOG = logging.getLogger(__name__)
 _MAX_FILES = 4096
 _MAX_BYTES = 32 * 1024 * 1024
-_MAX_SECONDS = 6
+_MIN_SECONDS = 6
+_MAX_SECONDS = 24
+_FILES_PER_SECOND = 50
 _MAX_ROWS = 100_000
 _MARKERS = {
     'python': ('pyproject.toml', 'setup.cfg', 'setup.py'),
@@ -78,6 +80,10 @@ class Preview:
         self.files = set(inventory['files'])
         enabled = {mod['id'] for mod in rules.get('mods', [])}
         self.selected = dict(_selection(inventory['files'], enabled))
+        # Parsing competes with native extraction. Scale the deadline for larger
+        # inventories while retaining a fixed upper bound on the optional pass.
+        self.seconds = min(_MAX_SECONDS, max(_MIN_SECONDS, len(self.selected) / _FILES_PER_SECOND))
+        self.exhausted = None
         self.limited = inventory.get('truncated', False)
         self.captured = {}
         self.skipped = Counter()
@@ -85,12 +91,26 @@ class Preview:
         self.published = False
         self.isolated = ag_preview.SETTING in os.environ
 
+    @staticmethod
+    def _limit(index, size, count, deadline):
+        """Identify which constraint stopped the preview before the next source read."""
+        if index >= _MAX_FILES:
+            return 'files'
+        if count >= _MAX_ROWS:
+            return 'rows'
+        if size >= _MAX_BYTES:
+            return 'bytes'
+        if monotonic() >= deadline:
+            return 'seconds'
+
     def _records(self, root, cache, progress=None, reader=None):
-        """Stream declarations into SQLite without accumulating trees or a second node list."""
-        deadline = monotonic() + _MAX_SECONDS
+        """Stream declarations into SQLite and retain the first budget that prevented admission."""
+        deadline = monotonic() + self.seconds
         size = count = 0
         for index, (path, language) in enumerate(self.selected.items()):
-            if index >= _MAX_FILES or monotonic() >= deadline or count >= _MAX_ROWS or size >= _MAX_BYTES:
+            limit = self._limit(index, size, count, deadline)
+            if limit:
+                self.exhausted = self.exhausted or limit
                 self.skipped['budget'] += len(self.selected) - index
                 break
             relative = Path(path)
@@ -98,10 +118,16 @@ class Preview:
                     or relative.as_posix() != path or ':' in path or '\\' in path):
                 self.skipped['unsafePath'] += 1
                 continue
+            read_limit = min(MAX_SOURCE_BYTES, _MAX_BYTES - size)
             try:
-                content = _read_regular_file(root, relative, min(MAX_SOURCE_BYTES, _MAX_BYTES - size))
+                content = _read_regular_file(root, relative, read_limit)
             except SourceError as error:
-                self.skipped['size' if error.status == 413 else 'unreadable'] += 1
+                if error.status == 413 and read_limit < MAX_SOURCE_BYTES:
+                    # Only the remaining total was checked. A later, smaller file may still fit.
+                    self.exhausted = 'bytes'
+                    self.skipped['budget'] += 1
+                else:
+                    self.skipped['size' if error.status == 413 else 'unreadable'] += 1
                 continue
             size += len(content)
             facts, digest, origin = cache.analyze(path, content, reader=reader)
@@ -121,6 +147,7 @@ class Preview:
             for declaration in facts['declarations']:
                 if count >= _MAX_ROWS:
                     self.limited = True
+                    self.exhausted = self.exhausted or 'rows'
                     break
                 yield {**base, **declaration}
                 count += 1
@@ -148,7 +175,7 @@ class Preview:
     def publish(self, root, output, cache, progress=None):
         """Optional parsing must not fail the main graph when a grammar cannot load."""
         try:
-            session = ag_preview.isolated_reader(root, _MAX_SECONDS) if self.isolated else nullcontext()
+            session = ag_preview.isolated_reader(root, self.seconds) if self.isolated else nullcontext()
             with session as reader:
                 records = self._records(root, cache, progress, reader)
                 self.published = early_declarations.publish_languages(output, records)
@@ -196,6 +223,8 @@ class Preview:
             'engines': dict(engines), 'cacheHits': self.hits, 'declarations': declarations,
             'testDeclarations': tests, 'fixtureDeclarations': fixtures, 'diagnosticCount': findings,
             'samples': sorted(samples, key=_priority)[:8],
+            'budget': {'maxFiles': _MAX_FILES, 'maxBytes': _MAX_BYTES, 'maxRows': _MAX_ROWS,
+                       'maxSeconds': self.seconds, 'exhausted': self.exhausted},
             'limitations': dict(issues), 'earlySearch': self.published,
         }
 

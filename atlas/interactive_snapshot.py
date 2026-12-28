@@ -88,24 +88,30 @@ class InteractiveSnapshot:
         return node
 
     def for_description(self, node_id):
-        """Restore the selected raw row, keeping semantic enrichment and original graph order."""
+        """Restore selected rows once, retaining semantic enrichment and graph order."""
         if self.collection is None:
             return self.graph
+        pending = set(node_id) if isinstance(node_id, tuple) else {node_id}
         nodes = self.graph['nodes']
+        result = None
         # The description builder indexes by raw ID, with the last occurrence winning.
         for index in range(len(nodes) - 1, -1, -1):
-            if nodes[index]['id'] != node_id:
+            identity = nodes[index]['id']
+            if identity not in pending:
                 continue
             node = self._restore(index)
-            if node['id'] != node_id:
+            if node['id'] != identity:
                 raise ValueError('Snapshot node order changed')
             for key in ('codeProjectFacts', 'semanticFacts'):
                 if key in nodes[index]:
                     node[key] = nodes[index][key]
-            result = nodes.copy()
+            if result is None:
+                result = nodes.copy()
             result[index] = node
-            return {**self.graph, 'nodes': result}
-        return self.graph
+            pending.remove(identity)
+            if not pending:
+                break
+        return self.graph if result is None else {**self.graph, 'nodes': result}
 
 
 class InteractiveCache:

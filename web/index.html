@@ -46,8 +46,8 @@
 </details>
 <p id="status" class="status" role="status" aria-live="polite">Укажите абсолютный путь к локальной папке.</p>
 <div class="divider"></div><div class="section-heading"><span class="eyebrow">02 / НАВИГАЦИЯ</span><span id="node-count" class="mono">0</span></div>
-<label for="display-provider">Отображение</label><select id="display-provider"></select><p id="display-provider-note" class="small muted" hidden></p><label for="view-mode">Представление</label><select id="view-mode"><option value="architecture" selected>Код</option><option value="system">Архитектура</option><option value="centers">Ключевые узлы</option><option value="groups">Группы · экспертный</option></select>
-<label class="key-map-setting" hidden><input id="key-map-full-setting" type="checkbox" aria-controls="key-node-map"> Вся карта</label>
+<label for="display-provider">Отображение</label><select id="display-provider"></select><p id="display-provider-note" class="small muted" hidden></p><label for="view-mode">Представление</label><select id="view-mode"><option value="centers" selected>Ключевые узлы</option><option value="architecture">Код</option><option value="system">Архитектура</option><option value="groups">Группы · экспертный</option></select>
+<label class="key-map-setting" hidden><input id="key-map-full-setting" type="checkbox" aria-controls="key-node-map" checked> Вся карта</label>
 <div data-architecture-tools><label for="architecture-preset">Связи архитектуры</label><select id="architecture-preset"><option value="dependencies">Зависимости</option><option value="all">Все связи</option></select><p class="small muted">Зависимости: вызовы, ссылки, импорты, наследование и реализации. Это факты статического анализа.</p></div><details class="advanced-controls"><summary>Фильтры и алгоритм группировки</summary><div data-code-tools><label for="algorithm">Алгоритм группировки</label><select id="algorithm" disabled><option value="graphistry">Graphistry (CPU · Louvain)</option></select></div>
 <fieldset class="code-project-filter"><legend>Проекты внутри репозитория</legend><div class="project-actions"><button id="all-code-projects" type="button">Все</button><button id="no-code-projects" type="button">Ни одного</button></div><div id="code-projects" class="code-projects"></div></fieldset>
 <div data-groups-tools><label for="communities">Группы кода</label><select id="communities"><option value="">Обзор всех групп</option></select><p id="grouping-info" class="small muted">Группы определяются по связям в коде</p></div>
@@ -94,7 +94,7 @@
 <div class="view-navigation"><button id="back-overview" hidden>← Все группы</button><strong id="view-title">Группы кода</strong><span id="view-instruction">Выберите проект, файл и символ</span></div>
 <section id="key-node-map" class="key-node-map" aria-label="Область ключевых узлов" hidden>
   <div class="key-node-map-controls">
-    <label><input data-centers="full" type="checkbox"> Вся карта</label>
+    <label><input data-centers="full" type="checkbox" checked> Вся карта</label>
     <label data-key-layout hidden>Детализация <select data-centers="level">
       <option value="auto">Авто по масштабу</option><option value="projects">Проекты</option>
       <option value="areas">Группы</option><option value="files">Файлы</option><option value="symbols">Методы и символы</option>

@@ -121,6 +121,10 @@ def test_agent_mcp_real_stdio_create_and_get(atlas_server):
                     'modId': 'semantic-python', 'paths': {'pythonPath': ''}}))
                 assert reset['mode'] == 'automatic'
                 assert 'get_test_coverage' in tools
+                search_fields = tools['search_checkout_nodes'].inputSchema['properties']
+                assert 'explore=true' in search_fields['file']['description']
+                assert 'codeProjectId' in search_fields['file']['description']
+                assert 'search_checkout_file' in search_fields['file']['description']
                 schema = tools['plan_code_changes'].inputSchema
                 projection_array = next(item for item in schema['properties']['projections']['anyOf'] if item.get('type') == 'array')
                 projection_schema = schema['$defs'][projection_array['items']['$ref'].split('/')[-1]]

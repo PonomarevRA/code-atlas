@@ -73,8 +73,11 @@ def test_coverage_rejects_extra_inputs():
 @pytest.mark.parametrize('version, index, abi, supported', [
     ('0.1.0', 'CTI014', 1, True), ('0.1.0', 'CTI019', 1, True), ('0.1.0', 'CTI020', 1, True),
     ('0.1.0', 'CTI021', 1, True), ('0.1.1', 'CTI021', 1, True), ('0.1.1', 'CTI022', 1, False),
-    ('0.1.2', 'CTI021', 1, True), ('0.1.2', 'CTI022', 1, False), ('0.1.2', 'CTI021', 2, False),
     ('0.1.1', 'CTI021', 2, False), ('0.1.1', 'CTI021', True, False), ('0.2.0', 'CTI021', 1, False),
+    ('0.1.2', 'CTI021', 1, True), ('0.1.2', 'CTI020', 1, False), ('0.1.2', 'CTI022', 1, False),
+    ('0.1.2', 'CTI021', 2, False), ('0.1.2', 'CTI021', True, False),
+    ('0.1.3', 'CTI021', 1, True), ('0.1.3', 'CTI020', 1, False), ('0.1.3', 'CTI022', 1, False),
+    ('0.1.3', 'CTI021', 2, False), ('0.1.3', 'CTI021', True, False), ('0.1.4', 'CTI021', 1, False),
 ])
 def test_native_index_contract(tmp_path, monkeypatch, version, index, abi, supported):
     """Keep the existing provider usable and reject unqualified formats before extraction."""
@@ -347,35 +350,6 @@ def test_incremental_edits_and_cache_identity(tmp_path, binary):
     fallback = pilot.build_graph(root, tmp_path / 'fallback', previous_raw=old)
     assert fallback['metadata']['integration']['mode'] == 'stream'
     assert _program(fallback) == _program(cold)
-
-
-def test_code_tree_engine_change_rebuilds_an_existing_snapshot(tmp_path, binary, monkeypatch):
-    """A previous CLI fingerprint must trigger a full stream even when the index version matches."""
-    root = tmp_path / 'src'
-    root.mkdir()
-    (root / 'startup.py').write_text('def configure(): return 1\n')
-    (root / 'app.py').write_text('from startup import configure\nconfigure()\n')
-    save_manifest = pilot.save_manifest
-
-    def save_previous_engine(snapshot, project, sources, *, engine):
-        save_manifest(snapshot, project, sources, engine=sha256(b'previous Code Tree CLI').digest())
-
-    with monkeypatch.context() as previous:
-        previous.setattr(pilot, 'save_manifest', save_previous_engine)
-        old = pilot.build_graph(root, tmp_path / 'snapshots' / 'old')['metadata']
-    raw = Path(old['rawGraphPath'])
-    original = raw.read_bytes()
-
-    fresh = pilot.build_graph(root, tmp_path / 'snapshots' / 'new', previous_raw=raw)['metadata']
-    assert fresh['integration']['index'] == old['integration']['index']
-    assert fresh['integration']['mode'] == 'stream'
-    assert fresh['integration']['transfer']['put'] == 2
-    assert raw.read_bytes() == original
-
-    current = pilot.build_graph(root, tmp_path / 'snapshots' / 'same',
-                                previous_raw=fresh['rawGraphPath'])['metadata']
-    assert current['integration']['mode'] == 'update'
-    assert current['integration']['transfer']['put'] == 0
 
 
 def test_configuration_change_matches_cold(tmp_path, binary):

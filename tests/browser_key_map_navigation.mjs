@@ -34,6 +34,7 @@ async function serve(route) {
  */
 async function mount(excelFormula = '') {
   const {createFullKeyMap} = await import('/key-map-controller.js');
+  const {SvgViewport, resetSvgViewport} = await import('/svg-viewport.js');
   const nodes = ['Validate', 'Resolve', 'Resolve', 'Save'].map((label, ord) => ({
     ord, id: 'n' + ord, label, kind: 'method', file: ['api', 'local', 'remote', 'db'][ord] + '/Service.cs',
     x: 400 + ord * 1500, y: 300, line: 9 + ord,
@@ -45,7 +46,9 @@ async function mount(excelFormula = '') {
   }
   const calls = window.calls = [];
   const view = window.view = {
-    svg: document.querySelector('svg'), viewport: document.querySelector('g'), render() {},
+    svg: document.querySelector('svg'), viewport: document.querySelector('g'),
+    camera: {x: 0, y: 0, scale: 1},
+    render() { resetSvgViewport(this); },
     fit() {
       const {x, y, width, height} = this.virtualMapBounds;
       const scale = width ? Math.min(760 / width, 680 / height) : .01;
@@ -56,9 +59,11 @@ async function mount(excelFormula = '') {
     transform() {
       const {x, y, scale} = this.camera;
       this.viewport.setAttribute('transform', 'translate(' + x + ',' + y + ') scale(' + scale + ')');
+      this.viewportWindow.update();
       window.map.viewportChanged();
     },
   };
+  view.viewportWindow = new SvgViewport(view);
   const level = window.level = document.createElement('select');
   for (const value of ['auto', 'projects', 'areas', 'files', 'symbols']) level.add(new Option(value, value));
 
@@ -96,7 +101,11 @@ async function mount(excelFormula = '') {
       }
       if (params.dependencyRoot !== undefined) {
         const focusedFiles = params.dependencyDirection === 'incoming' ? [0, 3] : [0, 1, 2];
-        return {snapshotId, focusedFiles, rootFile: 0, dependencyCount: focusedFiles.length - 1};
+        if (window.delayPattern) {
+          window.delayPattern = false;
+          await new Promise(resolve => { window.releasePattern = resolve; });
+        }
+        return {snapshotId, focusedFiles, rootFile: Number(params.dependencyRoot), dependencyCount: focusedFiles.length - 1};
       }
       const files = nodes.map((node, index) => ({
         g: index % 2, project: index % 2 ? 'Client' : 'Server', root: index < 2,
@@ -132,12 +141,22 @@ async function mount(excelFormula = '') {
     let count = incoming ? 1 : 2;
     if (params.dependencyDepth === '0') count = 0;
     if (window.wide) count = 120;
+    if (params.level !== 'symbols') {
+      const level = ['projects', 'areas', 'files'].indexOf(params.level);
+      const block = {id: 7, label: 'Scope', level, x: 0, y: 0, width: 800, height: 600, total: 4,
+        file: level === 2 ? 'api/Service.cs' : '', rootOrdinal: 0, root: nodes[0], focused: traced};
+      return {snapshotId, blocks: [block], context: [], density: [], blockLinks: [], edges: [], nodes: [],
+        dependencyCount: traced ? count : undefined};
+    }
     return {snapshotId, blocks: [], context: [], density: [], blockLinks: [], edges: [],
       dependencyCount: traced ? count : undefined,
       nodes: nodes.map(node => ({...node, focused: !node.ord || (incoming ? node.ord === 3 : node.ord !== 3)}))};
   }
   window.map = createFullKeyMap({view, level, request, inspector: document.querySelector('#selection'),
-    status: document.createElement('p'), caption: document.createElement('p'), revealDetails() {},
+    status: document.createElement('p'), caption: document.createElement('p'),
+    revealDetails() {
+      if (window.detailsWidth) view.svg.style.width = window.detailsWidth + 'px';
+    },
     onViewSaved() { window.refreshes = (window.refreshes || 0) + 1; },
     openSource(node) { window.opened = node.id; }});
   await window.map.start({repository: 'demo', snapshotId});
@@ -249,11 +268,158 @@ async function reviewSavedJourneys() {
   console.log('PASS · immutable viewer shows path order, repeated visits, neighborhood and legacy selection');
 }
 
+/** Exercise real pointer hits and both symbol bands independently of the trace history tests. */
+async function reviewClickCards() {
+  const card = page.locator('[data-key-symbol="card"]');
+  const point = page.locator('[data-key-symbol="point"]').first();
+  const caption = page.locator('.key-map-symbol-name').first();
+  const transform = () => page.locator('svg > g').getAttribute('transform');
+  // Keep Validate under a fixed screen point at either end of the zoom range.
+  const move = async (scale, dx = 0) => page.evaluate(async ({scale, dx}) => {
+    view.camera = {scale, x: 400 + dx - 400 * scale, y: 300 - 300 * scale};
+    view.transform();
+    await new Promise(requestAnimationFrame);
+  }, {scale, dx});
+  await point.waitFor();
+  await move(5);
+  await caption.waitFor();
+  assert.equal(await card.count(), 0);
+  await move(.4);
+  await caption.waitFor({state: 'detached'});
+  assert.equal(await card.count(), 0);
+  const initial = await transform();
+  await point.click();
+  await card.waitFor();
+  await page.locator('.key-map-symbol.key-map-traced').first().waitFor();
+  assert.equal(await transform(), initial);
+  assert.match(await card.textContent(), /Validate/);
+  const width = (await card.boundingBox()).width;
+  await move(5);
+  assert.ok(Math.abs((await card.boundingBox()).width - width) < 1);
+  assert.equal(await card.count(), 1);
+  await move(5, -600);
+  await card.waitFor({state: 'detached'});
+  await move(.4);
+  await card.waitFor();
+  await page.getByRole('button', {name: 'Закрыть карточку'}).click();
+  await move(5);
+  assert.equal(await card.count(), 0);
+  assert.equal(await page.locator('.key-map-symbol.key-map-traced').count(), 1);
+  await point.press('Space');
+  await card.waitFor();
+  await move(1);
+  await page.keyboard.press('Escape');
+  await card.waitFor({state: 'detached'});
+  await move(2);
+  assert.equal(await card.count(), 0, 'A viewport update must not remount a dismissed preview');
+  assert.equal(await page.evaluate(() => view.viewportWindow.entries.length), 1);
+  assert.ok(await page.evaluate(() => calls.every(c => c.cards !== 'true')));
+  // Opening the inspector must not crop away a click on the right of a previously wide map.
+  await move(1, 292);
+  await page.evaluate(() => { window.detailsWidth = 540; });
+  await point.click();
+  await card.waitFor();
+  assert.equal(await page.evaluate(() => view.camera.scale), 1);
+  const bounds = await page.locator('svg').boundingBox();
+  const marker = await point.locator('[data-key-card-anchor]').boundingBox();
+  const preview = await card.boundingBox();
+  assert.ok(marker.x + marker.width <= bounds.x + bounds.width);
+  assert.ok(preview.x >= bounds.x && preview.x + preview.width <= bounds.x + bounds.width);
+  await move(1, 292);
+  await card.waitFor({state: 'detached'});
+  await page.evaluate(() => { window.detailsWidth = 0; view.svg.style.width = ''; });
+  await move(1, -100);
+  await card.waitFor();
+  await point.click();
+  await card.waitFor({state: 'detached'});
+  await page.locator('[data-key-card-anchor]').waitFor({state: 'detached'});
+  await page.evaluate(() => { window.detailsWidth = 540; });
+  const beforeReveal = await transform();
+  await point.click();
+  await card.waitFor();
+  assert.equal(await transform(), beforeReveal);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => { window.detailsWidth = 0; view.svg.style.width = ''; });
+  for (const [scale, level] of [[.12, 2], [.05, 1], [.015, 0]]) {
+    await move(scale);
+    await page.locator('[data-key-block="' + level + '"]').waitFor();
+    const root = page.locator('[data-key-root="7"]');
+    await root.waitFor();
+    const camera = await transform();
+    await root.click();
+    await page.locator('.key-map-representative').waitFor();
+    await card.waitFor();
+    assert.match(await card.textContent(), /Validate/);
+    assert.equal(await transform(), camera);
+    await page.keyboard.press('Escape');
+    await card.waitFor({state: 'detached'});
+  }
+  await page.evaluate(() => window.map.stop());
+  console.log('PASS · click-only card, stable size, camera, pan, close, Space, Escape and trace');
+}
+
+/** Deliver either asynchronous response in the middle of a real pointer gesture. */
+async function reviewPendingSelection() {
+  const first = page.locator('[data-key-pattern-file="0"]');
+  const second = page.locator('[data-key-pattern-file="3"]');
+  const card = page.locator('.key-map-card');
+  const svg = page.locator('svg').first();
+  const active = page.locator('[data-key-card-anchor]');
+  const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const camera = await page.locator('svg > g').getAttribute('transform');
+  for (const type of ['Neighbors', 'Pattern']) {
+    await page.evaluate(type => {
+      window['release' + type] = null;
+      window['delay' + type] = true;
+    }, type);
+    await first.press('Enter');
+    await page.waitForFunction(type => !!window['release' + type], type);
+    await settle();
+    const rect = await second.boundingBox();
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await page.mouse.down();
+    await page.evaluate(type => window['release' + type](), type);
+    await settle();
+    await page.mouse.up();
+    await card.filter({hasText: 'Save'}).waitFor();
+    assert.equal(await active.getAttribute('data-key-pattern-file'), '3');
+    if (type === 'Neighbors') {
+      await page.keyboard.press('Escape');
+      await card.waitFor({state: 'detached'});
+      assert.equal(await active.count(), 1);
+      await page.keyboard.press('Escape');
+    } else {
+      const box = await svg.boundingBox();
+      await page.mouse.move(box.x + 10, box.y + 10);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 60, box.y + 10);
+      await page.mouse.move(box.x + 10, box.y + 10);
+      await page.mouse.up();
+      assert.equal(await active.count(), 1, 'A pan is not a background tap');
+      await page.mouse.click(box.x + 10, box.y + 10);
+    }
+    await active.waitFor({state: 'detached'});
+    await card.waitFor({state: 'detached'});
+    assert.equal(await page.locator('.key-map-muted').count(), 0);
+    assert.equal(await page.locator('svg > g').getAttribute('transform'), camera);
+  }
+  console.log('PASS · delayed neighbors and focus during click, second Escape, drag and blank tap');
+}
+
 try {
   await page.route('**/*', serve);
   await page.goto('http://map.test/');
   await page.evaluate(mount);
-  await page.locator('[data-key-symbol="card"]').first().press('Enter');
+  await reviewClickCards();
+  await page.evaluate(async () => {
+    window.pattern = true;
+    await window.map.start({repository: 'demo', snapshotId: 'frozen'});
+  });
+  await page.locator('image.key-map-pattern-field').waitFor();
+  await reviewPendingSelection();
+  await page.reload();
+  await page.evaluate(mount);
+  await page.locator('[data-key-symbol="point"]').first().press('Enter');
   const panel = page.locator('#selection');
   await panel.locator('.key-neighbors li button').first().waitFor();
   const search = panel.getByRole('searchbox');
@@ -426,7 +592,12 @@ try {
     await window.map.start({repository: 'demo', snapshotId: 'frozen'});
   });
   const particle = page.locator('[data-key-pattern-file="0"]');
+  const preview = page.locator('[data-key-symbol="card"]');
+  assert.equal(await preview.count(), 0);
+  await page.locator('image.key-map-pattern-field').waitFor();
   await particle.press('Enter');
+  await preview.waitFor();
+  assert.equal(await preview.count(), 1);
   await reported(/Validate · 2$/);
   await incoming.click();
   await reported(/Validate · 1$/);
@@ -445,9 +616,19 @@ try {
   assert.equal(await page.evaluate(() => calls.filter(c => c.pathname.endsWith('pattern') && !c.dependencyDirection).length), 2);
   console.log('PASS · pattern step 1200, directional focus, return from a card without recomputing');
   await page.locator('[data-key-pattern-file="3"]').click();
+  await page.locator('.key-map-representative').waitFor();
+  await preview.filter({hasText: 'Save'}).waitFor();
+  await page.evaluate(async () => {
+    view.transform();
+    await new Promise(requestAnimationFrame);
+  });
+  assert.equal(await preview.count(), 1);
+  assert.match(await preview.textContent(), /Save/);
   await depth.selectOption('2');
   await direction('Кратчайший путь').click();
+  await preview.waitFor({state: 'detached'});
   await page.locator('[data-key-pattern-file="1"]').click();
+  await preview.waitFor();
   await steps.nth(2).waitFor();
   await page.waitForFunction(() => document.querySelectorAll('.key-map-pattern-edge.key-map-traced').length === 2);
   assert.equal(await page.locator('.key-map-pattern-edge.key-map-muted').count(), 2);
@@ -461,7 +642,9 @@ try {
   await reported(/Validate · 1$/);
   await search.fill('');
   await panel.getByText('Приблизить к файлу').click();
-  await page.locator('[data-key-symbol="card"]').first().waitFor();
+  await page.locator('[data-key-symbol="point"]').first().waitFor();
+  await preview.waitFor();
+  assert.equal(await preview.count(), 1);
   await panel.getByRole('button', {name: /^Назад/}).click();
   await particle.waitFor();
   await search.waitFor();
@@ -473,7 +656,7 @@ try {
   await page.reload();
   const formula = '=IF(Ввод!A2>0,"<img src=x>","' + 'А'.repeat(88) + '")';
   await page.evaluate(mount, formula);
-  await page.locator('[data-key-symbol="card"]').first().press('Enter');
+  await page.locator('[data-key-symbol="point"]').first().press('Enter');
   const expression = panel.locator('.excel-details code');
   assert.equal(await expression.textContent(), formula);
   assert.equal(await panel.locator('img').count(), 0);

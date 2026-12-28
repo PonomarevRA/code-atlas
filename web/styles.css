@@ -694,25 +694,48 @@ p {
 .key-map-file-landmark .key-map-file-dot { stroke: var(--atlas-surface, #fff); stroke-width: 1.5; }
 .graph-node.key-map-file-landmark text { fill: var(--atlas-text, #203330); font: 600 11px system-ui; opacity: 1; stroke: none; }
 .key-map-file-landmark:hover rect, .key-map-file-landmark:focus-visible rect { stroke: var(--accent); }
-.key-map-symbol .topology-card-shell { fill: var(--atlas-surface, #fff); stroke: var(--atlas-cardBorder, #b7c9c0); }
-.key-map-world .key-map-center { stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.key-map-world .graph-node:focus-visible > rect, .key-map-world .selected > rect {
-  stroke: var(--accent); stroke-width: 3; vector-effect: non-scaling-stroke;
+.key-map-field { stroke-opacity: 0; }
+.key-map-block:is(:hover, :focus-visible) .key-map-field { stroke-opacity: .42; }
+.key-map-world .key-map-center, .key-map-world .key-map-point {
+  stroke: var(--atlas-surface, #fff); stroke-width: 1; vector-effect: non-scaling-stroke;
 }
+.key-map-world .key-map-center { stroke: var(--accent); stroke-width: 1.7; }
+.key-map-world .key-map-symbol:is(:hover, :focus-visible) .key-map-hit,
+.key-map-world .key-map-symbol [data-key-card-anchor] + .key-map-hit {
+  stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke;
+}
+.key-map-world .key-map-symbol .key-map-symbol-name {
+  fill: var(--atlas-text, #203330); stroke: var(--atlas-surface, #fff); stroke-width: 3;
+  font: 600 11px system-ui; opacity: 1; paint-order: stroke; pointer-events: none;
+}
+.key-map-card { pointer-events: visiblePainted; }
+.key-map-card .key-card-surface { fill: var(--atlas-surface, #fff); stroke: var(--atlas-cardBorder, #b7c9c0); }
+.key-map-card text { fill: var(--atlas-muted, #455a52); font: 500 12px system-ui; }
+.key-map-card .key-card-title { fill: var(--atlas-text, #203330); font: 650 14px system-ui; }
+.key-map-card .key-card-close { pointer-events: all; cursor: pointer; }
+.key-card-close rect { fill: transparent; }
+.key-card-close path { stroke: var(--atlas-text, #203330); stroke-width: 1.6; stroke-linecap: round; }
+.key-card-close:is(:hover, :focus-visible) rect { fill: var(--accent); fill-opacity: .14; stroke: var(--accent); }
 .key-map-density { fill: var(--accent); opacity: .2; pointer-events: none; }
 .key-map-overview-point { opacity: .72; pointer-events: none; }
-.key-map-pattern-cluster { fill-opacity: .12; stroke-opacity: .46; vector-effect: non-scaling-stroke; pointer-events: none; }
 .key-map-pattern-progress { opacity: .76; }
-.key-map-pattern-dot { cursor: pointer; stroke: var(--atlas-surface, #fff); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.key-map-pattern-dot { cursor: pointer; stroke: var(--atlas-surface, #fff); stroke-width: .5; vector-effect: non-scaling-stroke; }
+.key-map-pattern-dot:where(:not(.key-map-center, .key-map-traced, :hover, :focus-visible, [data-key-card-anchor])) {
+  stroke: transparent; stroke-width: 3; pointer-events: all;
+}
 .key-map-pattern-dot:is(:hover, :focus-visible) { stroke: var(--accent); stroke-width: 2; }
-.key-map-pattern-dot.key-map-pattern-selected { stroke: var(--accent); stroke-width: 2.5; }
+.key-map-world .key-map-pattern-dot:is(.key-map-pattern-selected, [data-key-card-anchor]) { stroke: var(--accent); stroke-width: 2.5; }
 .key-map-pattern-edge { opacity: .25; }
 .key-map-pattern-edge.key-map-traced { opacity: .75; }
 .key-map-pattern-project-edge { opacity: .38; stroke-dasharray: 4 3; }
-.key-map-pattern-label rect { fill: var(--atlas-surface, #fff); }
+.key-map-pattern-label rect { fill: var(--atlas-surface, #fff); fill-opacity: .88; }
+.key-map-pattern-label:is(:hover, :focus-visible) rect { stroke: var(--accent); }
 .graph-node.key-map-pattern-label text { fill: var(--atlas-text, #203330); font: 600 11px system-ui; stroke: none; opacity: 1; }
 .key-map-edge { fill: none; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .key-map-world .key-map-muted { opacity: .19; }
+.key-map-world .key-map-edge.key-map-muted { opacity: .045; }
+.key-map-world .key-map-pattern-label.key-map-muted { pointer-events: none; }
+.key-map-world .key-map-pattern-dot.key-map-traced { stroke-width: 1.5; }
 .key-map-world .key-map-muted:is(:hover, :focus-visible) { opacity: .66; }
 .key-map-edge:not([stroke-width]) { stroke-width: 1.25; }
 .key-map-edge.key-map-traced { stroke-width: 2.4; }

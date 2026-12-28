@@ -14,6 +14,19 @@ import stat
 
 MAX_SOURCE_BYTES = 1024 * 1024
 _capture = ContextVar("snapshot_source_check", default=None)
+_batch_sources = ContextVar("checkout_source_batch", default=None)
+
+
+@contextmanager
+def reuse_checked_sources(snapshot_id, sources):
+    """Reuse only this request's checked reads during nested description analysis."""
+    token = _batch_sources.set((snapshot_id, sources))
+    try:
+        yield
+    finally:
+        _batch_sources.reset(token)
+
+
 # Разрешены табуляция, LF, FF и CR. Остальные управляющие байты C0 считаем бинарными.
 _BINARY_CONTROL = re.compile(rb"[\x00-\x08\x0b\x0e-\x1f]")
 
@@ -138,6 +151,12 @@ def _read_regular_file(
             os.close(directory_fd)
 
 
+def _source_line(node):
+    """Share the same one-based anchor validation on fresh and already checked bytes."""
+    line = node.get('line')
+    return line if type(line) is int and line > 0 else None
+
+
 def read_node_source(project_path: Path, node: dict, snapshot_id: str, *, include_syntax: bool = True) -> dict:
     """Возвращает текущий UTF-8-файл и позицию из снимка, не обещая совпадение версий.
 
@@ -145,6 +164,11 @@ def read_node_source(project_path: Path, node: dict, snapshot_id: str, *, includ
     кодировки и хеш исходных байтов остаются такими же, как у просмотрщика.
     """
     root, relative = _source_path(project_path, node)
+    batch = _batch_sources.get()
+    if not include_syntax and batch and batch[0] == snapshot_id and _capture.get() is None:
+        cached = batch[1].get((root, relative))
+        if cached is not None:
+            return {**cached, 'line': _source_line(node)}
     content = _read_regular_file(root, relative)
     source_read_at = datetime.now(timezone.utc).isoformat()
     if _BINARY_CONTROL.search(content):
@@ -153,9 +177,7 @@ def read_node_source(project_path: Path, node: dict, snapshot_id: str, *, includ
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise SourceError("Файл имеет неподдерживаемую кодировку. Ожидается UTF-8.", 415) from exc
-    line = node.get("line")
-    if not isinstance(line, int) or isinstance(line, bool) or line < 1:
-        line = None
+    line = _source_line(node)
     # Как в редакторе: пустой файл содержит одну видимую строку, завершающий
     # перевод строки создаёт последнюю пустую строку. Сам текст не меняем.
     normalized_newlines = text.replace("\r\n", "\n").replace("\r", "\n")

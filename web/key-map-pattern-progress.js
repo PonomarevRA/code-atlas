@@ -1,6 +1,7 @@
 import { FINAL_STEP } from './key-map-pattern-worker.js';
 import { patternBounds, patternProgress } from './key-map-pattern-scene.js';
 import { cameraWindow } from './svg-viewport.js';
+import { separateDenseFiles } from './key-map-density.js';
 
 /** Fit the overview without applying a camera transition in the shared map view. */
 function fittedCamera(bounds, width, height) {
@@ -67,7 +68,7 @@ export function preparePatternOverview(data, layer, view, signal, progress) {
     }
     worker.addEventListener('error', () => finish(new Error('Не удалось рассчитать узоры Тьюринга.')), {once: true});
     worker.addEventListener('message', ({data: frame}) => {
-      frames.push(frame);
+      frames.push(frame.step === FINAL_STEP ? separateDenseFiles(data, frame) : frame);
       if (!frameId) advance();
     });
     // The integrator only needs the group index. Block geometry stays in the UI thread.

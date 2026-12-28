@@ -53,7 +53,7 @@ export function keyMapEdgePath(source, target, scale, continuation) {
 }
 
 /** Fit a name by measured width, preserving the suffix in qualified names and filenames. */
-function fitName(name, width, measure, font = BLOCK_LABEL_FONT) {
+export function fitName(name, width, measure, font = BLOCK_LABEL_FONT) {
   if (measure(name, font) <= width) return name;
   const characters = Array.from(name);
   let left = 2, right = characters.length - 1, fitted = '';

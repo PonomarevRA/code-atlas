@@ -8,14 +8,17 @@ EDGE_LIMIT = 8192
 PROJECT_LIMIT = 128
 
 
-def _sample_files(db):
-    """Keep project roots, sample expert areas, and reserve a majority for dependency hubs."""
-    return db.execute("""
+def capture_pattern_files(db):
+    """Rank the file sample once per layout so a click never reranks the repository."""
+    db.execute('CREATE TABLE pattern_files (position INTEGER PRIMARY KEY, block INTEGER, owner INTEGER, rank INTEGER)')
+    # One extra row detects a truncated sample. Preserve the same order for the
+    # simulation, dependency projections and files split across several areas.
+    db.execute("""
+        INSERT INTO pattern_files (block,owner,rank)
         WITH fragments AS (
-            SELECT b.id,b.level,b.label,b.path,b.x,b.y,b.right-b.x AS width,b.bottom-b.y AS height,b.total,b.score,b.parent,
-                   owner.id AS project,owner.label AS project_label,
-                   row_number() OVER (PARTITION BY owner.id,b.path ORDER BY b.score DESC,b.total DESC,b.id) AS fragment
-            FROM blocks b JOIN blocks a ON a.id=b.parent JOIN blocks owner ON owner.id=a.parent
+            SELECT b.id,b.path,b.total,b.score,b.parent,a.parent AS project,
+                   row_number() OVER (PARTITION BY a.parent,b.path ORDER BY b.score DESC,b.total DESC,b.id) AS fragment
+            FROM blocks b JOIN blocks a ON a.id=b.parent
             WHERE b.level=2
         ), ranked AS (
             SELECT *,
@@ -26,16 +29,19 @@ def _sample_files(db):
             SELECT *,row_number() OVER (ORDER BY area_rank,rank,score DESC,total DESC,id) AS sample
             FROM ranked
         )
-        SELECT s.id,s.level,s.label,s.path,s.x,s.y,s.width,s.height,s.total,s.score,
-               s.project,s.project_label,s.rank,r.ordinal
-        FROM spread s JOIN block_roots r ON r.block=s.id
-        ORDER BY s.rank<>1,s.sample>?,s.score DESC,s.total DESC,s.id LIMIT ?
-    """, (POINT_LIMIT // 3, POINT_LIMIT + 1)).fetchall()
+        SELECT id,project,rank FROM spread
+        ORDER BY rank<>1,sample>?,score DESC,total DESC,id LIMIT ?
+    """, (POINT_LIMIT // 3, POINT_LIMIT + 1))
 
 
 def read_pattern_overview(db):
     """Capture bounded particles, their indexed roots and dependencies for simulation."""
-    rows = _sample_files(db)
+    rows = db.execute("""
+        SELECT b.id,b.level,b.label,b.path,b.x,b.y,b.right-b.x,b.bottom-b.y,b.total,b.score,
+               p.owner,owner.label,p.rank,r.ordinal
+        FROM pattern_files p JOIN blocks b ON b.id=p.block JOIN blocks owner ON owner.id=p.owner
+        JOIN block_roots r ON r.block=b.id ORDER BY p.position
+    """).fetchall()
     files, groups, indexes = [], [], {}
     for row in rows[:POINT_LIMIT]:
         identifier, level, name, path, x, y, width, height, total, score, project, label, rank, ordinal = row
@@ -75,7 +81,10 @@ def read_pattern_focus(db, focus, ordinal):
     reached, count = focus.blocks, focus.count
     if not reached:
         return {'focusedFiles': [], 'dependencyCount': count}
-    sample = {(row[10], row[3]): row[0] for row in _sample_files(db)[:POINT_LIMIT]}
+    sample = {(owner, path): block for owner, path, block in db.execute("""
+        SELECT p.owner,b.path,p.block FROM pattern_files p JOIN blocks b ON b.id=p.block
+        WHERE p.position <= ?
+    """, (POINT_LIMIT,))}
     rows = db.execute("""
         SELECT b.id,a.parent,b.path FROM json_each(?) AS r
         JOIN blocks b ON b.id=r.value AND b.level=2 JOIN blocks a ON a.id=b.parent

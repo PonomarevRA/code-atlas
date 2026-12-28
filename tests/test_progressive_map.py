@@ -169,6 +169,7 @@ def test_complete_key_map_serves_hierarchy_and_visible_symbols_without_hydration
     assert (anchor['x'], anchor['y'], anchor['width'], anchor['height']) == (
         first['x'], first['y'], first['width'], first['height'],
     )
+    assert first['rootOrdinal'] == anchor['rootOrdinal']
     assert first['file'] == 'src/one.py' and first['degree'] == 2
     assert {file['file'] for file in landmarks} == {'src/one.py', 'src/two.py'}
     assert all(file['level'] == 2 for file in landmarks)
@@ -201,6 +202,7 @@ def test_complete_key_map_serves_hierarchy_and_visible_symbols_without_hydration
     assert nodes['a']['degree'] == 2 and nodes['a']['center']
     assert {b['root']['label'] for b in file_blocks if b['file'] == 'src/one.py'} == {'A', 'C'}
     a_project = next(block for block in project_page['blocks'] if block['degree'] == 2)
+    assert a_project['rootOrdinal'] == nodes['a']['ord']
     assert a_project['root'] == {key: nodes['a'][key] for key in
                                  ('x', 'y', 'label', 'kind', 'group', 'codeProjectId', 'colorProject')}
     assert a_project['colorProject'] == nodes['a']['colorProject']
@@ -282,6 +284,53 @@ def test_full_map_traces_outgoing_dependencies_across_windows(project):
         for second in projects[index + 1:]:
             assert (first['x'] + first['width'] <= second['x'] or second['x'] + second['width'] <= first['x']
                     or first['y'] + first['height'] <= second['y'] or second['y'] + second['height'] <= first['y'])
+
+
+def test_key_map_keeps_build_owners_and_splits_folders_without_project_rules(project):
+    """A visual directory is not a new project and must preserve the original symbol graph."""
+    client, store, snapshot, graph = project
+    graph['codeProjects'][0]['label'] = 'engine'
+    graph['nodes'][0]['file'] = 'engine/known.c'
+    graph['nodes'][1].update(file='engine/given.c', codeProjectId='p')
+    graph['nodes'][2].update(file='engine/elsewhere.c', codeProjectId='__unassigned__')
+    paths = [r'utils\run.ps1', './lib/helper.rs', 'README.md', '../escape.cs', '/host/private.cs', 'C:/temp/a.js', '']
+    for index, path in enumerate(paths):
+        graph['nodes'].append({'id': f'path-{index}', 'label': 'helper', 'kind': 'file', 'file': path})
+    snapshot.write_text(json.dumps(graph), encoding='utf-8')
+    write_progressive_map(store.data_dir, snapshot, graph)
+    base = '/api/projects/example/map-key-'
+    scope = {'snapshotId': 'rev1'}
+    bounds = client.get(base + 'layout', params=scope).json()['bounds']
+    window = {**scope, 'x': 0, 'y': 0, 'right': bounds['width'], 'bottom': bounds['height']}
+    page = client.get(base + 'window', params={**window, 'level': 'projects'}).json()
+    groups = {b['label']: b for b in page['blocks']}
+    assert set(groups) == {'engine', 'engine/', 'lib/', 'utils/', 'Файлы в корне', 'Вне подпроектов'}
+    assert groups['engine']['total'] == 2 and groups['Вне подпроектов']['total'] == 4
+    assert groups['engine/']['codeProjectId'] == '__unassigned__'
+    assert groups['engine/']['colorByFolder'] is True and 'colorByFolder' not in groups['engine']
+    scene = client.get(base + 'pattern', params=scope).json()
+    assert {g['label'] for g in scene['groups']} == set(groups)
+    assert len(scene['edges']) == 2
+    anchor = next(f['block'] for f in scene['files'] if f['block']['file'] == 'engine/known.c')
+    reached = client.get(base + 'pattern', params={**scope, 'dependencyRoot': anchor['rootOrdinal']}).json()
+    assert reached['rootFile'] == anchor['id'] and reached['dependencyCount'] == 2
+    assert len(reached['focusedFiles']) == 3
+
+
+def test_key_map_splits_a_common_prefix_by_file_count():
+    """A large shared source folder splits, while many symbols from a single file do not."""
+    import sqlite3
+    from atlas.key_map_layout import _group_unassigned
+    db = sqlite3.connect(':memory:')
+    try:
+        db.execute('CREATE TEMP TABLE subjects(project TEXT, path TEXT)')
+        paths = [f'src/modules/{part}/lib{i}.ts' for part in ('editor', 'ui') for i in range(70)]
+        db.executemany("INSERT INTO subjects VALUES ('', ?)", ((path,) for path in paths + ['app/lib/main.go'] * 200))
+        _group_unassigned(db)
+        assert dict(db.execute('SELECT project,count(*) FROM subjects GROUP BY project')) == {
+            'folder:src/modules/editor': 70, 'folder:src/modules/ui': 70, 'folder:app': 200}
+    finally:
+        db.close()
 
 
 def test_key_map_direction_switches_across_windows_and_pattern(project, monkeypatch):

@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..analysis_diagnostics import issue_sample
 from ..source_provenance import source_provenance
 from ..source_viewer import SourceError, _read_regular_file, _source_path
 from ..store import StoreError
@@ -101,6 +102,7 @@ def checkout_brief(entry, body):
     end = body.offset + len(page)
     result = {key: data[key] for key in ('projectId', 'snapshotId', 'analysisStatus', 'purpose',
               'coverage', 'suggestedStarts', 'readingNotes', 'integrationShadow', 'languageAnalysis', 'entrypointDiscovery', 'limitations') if key in data}
+    result['coverage'] = {**result.get('coverage', {}), **issue_sample(data.get('diagnostics') or {})}
     result.update(areas=page, offset=body.offset, nextOffset=end if end < len(areas) else None,
                   availableAreas=len(areas), sourceKind='snapshot', runtimeStatus='unknown',
                   nextTools=['search_checkout_nodes', 'describe_checkout_node',

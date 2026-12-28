@@ -16,6 +16,8 @@ from .checkout_fallback import permanent_fallback
 from .checkout_guidance import guide_comparison, guide_next_calls
 from .checkout_wait import StatusPoller, guide_search, guide_status, pending_search
 from .checkout_node_pages import CURSOR_PATTERN
+from .checkout_sections import Sections
+from .checkout_batch import BatchItems
 
 
 CHECKOUT_TOOLS = [
@@ -23,6 +25,7 @@ CHECKOUT_TOOLS = [
     'get_checkout_map', 'rebuild_checkout_map', 'get_checkout_brief', 'get_checkout_test_coverage',
     'open_worktree_overlay', 'refresh_worktree_overlay', 'search_worktree_overlay',
     'finish_checkout_map', 'search_checkout_nodes', 'search_checkout_file', 'describe_checkout_node',
+    'read_checkout_source', 'read_checkout_sources', 'trace_checkout_log',
     'get_checkout_code_health', 'get_checkout_code_health_record', 'plan_checkout_code_changes',
     'compare_checkout_code_health', 'read_checkout_architecture', 'read_checkout_module_blocks',
 ]
@@ -247,7 +250,11 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None, 
                                     snapshotId: Identity | None = None,
                                     limit: Annotated[int, Field(strict=True, ge=1, le=120)] | None = None,
                                     compact: bool = False, explore: bool = False,
-                                    codeProjectId: str | None = None, file: str | None = None,
+                                    codeProjectId: Annotated[str | None, Field(
+                                        description="Only with explore=true. Use an ID from project results.")] = None,
+                                    file: Annotated[str | None, Field(
+                                        description="Only with explore=true, snapshotId, query and codeProjectId. "
+                                                    "For exact file search use search_checkout_file(path).")] = None,
                                     waitMs: Annotated[int, Field(strict=True, ge=0, le=10000)] = 0) -> dict:
         """
         Find actual raw nodes in the temporary Atlas map; save snapshotId for later reads.
@@ -262,6 +269,8 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None, 
         During rebuilds use previousSnapshotId to pin the previous published graph.
         compact omits per-node facts; use describe_checkout_node for full evidence.
         Results rank exact symbols and UI captions above incidental path matches.
+        Omit file and codeProjectId for ordinary search. For a log event use trace_checkout_log.
+        For fields and constants inspect describe_checkout_node with sections=["signature"].
         A control-route-candidate shares an ID with a route segment, not a proven call.
 
         For name/path similarity set explore=true with snapshotId and a non-empty query.
@@ -353,19 +362,76 @@ def register_checkout_tools(server, request, project_id=None, data_map_id=None, 
                            'query': query, 'offset': offset, 'limit': limit, 'analysisId': analysisId})
 
     @server.tool(annotations=read)
+    async def trace_checkout_log(
+        sessionId: Session, snapshotId: Identity, query: Annotated[str, Field(min_length=1, max_length=4096)],
+        limit: Annotated[int, Field(strict=True, ge=1, le=16)] = 8,
+        offset: Annotated[int, Field(strict=True, ge=0, le=2048)] = 0,
+    ) -> dict:
+        """Find verified log event emitters, literal messages or exception sites in Python, JS/TS and C#.
+
+        Pass a short event name, an exception class or one sanitized JSON event. Prefer identifiers to
+        raw logs. Use nodes[].matchLine for the site and nodes[].id with read_checkout_source for its
+        enclosing declaration when binding=declaration. Check limitations, changedFiles and truncation.
+        Include an exception class in reason alongside event to inspect possibleCauses for Python.
+        Continue at nextOffset with the same query and snapshot. Restart after checkout changes.
+        Use sourceByteHash as expectedSourceHash. Leads are static and do not prove runtime attribution.
+        """
+        return await call('POST', sessionId, '/trace-log',
+                          dict(snapshotId=snapshotId, query=query, limit=limit, offset=offset))
+
+    @server.tool(annotations=read)
+    async def read_checkout_source(
+        sessionId: Session, snapshotId: Identity,
+        nodeId: Annotated[str, Field(min_length=1, max_length=4096)],
+        expectedSourceHash: Annotated[str, Field(pattern='^[0-9a-f]{64}$')] | None = None,
+        includeDocumentation: bool = False,
+        maxBytes: Annotated[int, Field(strict=True, ge=0, le=64000)] = 64000,
+        maxTokens: Annotated[int, Field(strict=True, ge=0, le=64000)] | None = None,
+        cursor: Annotated[str, Field(pattern=CURSOR_PATTERN)] | None = None,
+    ) -> dict:
+        """Read an exact checkout declaration by node ID. Lines are inclusive, hashes cover raw bytes.
+
+        Concatenate pages in charOffset order until nextCursor is null. Repeat the same identity
+        and documentation choice. maxTokens estimates UTF-8 bytes / 3. No dependency inference.
+        """
+        body = dict(snapshotId=snapshotId, nodeId=nodeId, expectedSourceHash=expectedSourceHash,
+                    includeDocumentation=includeDocumentation, maxBytes=maxBytes, maxTokens=maxTokens, cursor=cursor)
+        return await call('POST', sessionId, '/source', body)
+
+    @server.tool(annotations=read)
+    async def read_checkout_sources(
+        sessionId: Session, snapshotId: Identity, items: BatchItems,
+        maxBytes: Annotated[int, Field(strict=True, ge=0, le=64000)] = 64000,
+        maxTokens: Annotated[int, Field(strict=True, ge=0, le=64000)] | None = None,
+    ) -> dict:
+        """Read up to eight nodes from one checkout. Required items first, then higher priority.
+
+        Slice fragments[item.fragment].text using zero-based Unicode charOffset and charLength.
+        Retry deferred items with their sourceByteHash as expectedSourceHash. maxTokens estimates
+        UTF-8 bytes / 3. Check item status, analysis and section warnings before inferring coverage.
+        """
+        body = dict(snapshotId=snapshotId, items=[i.model_dump(exclude_none=True) for i in items],
+                    maxBytes=maxBytes, maxTokens=maxTokens)
+        return await call('POST', sessionId, '/sources', body)
+
+    @server.tool(annotations=read)
     async def describe_checkout_node(sessionId: Session, snapshotId: Identity,
                                      nodeId: Annotated[str, Field(min_length=1, max_length=4096)],
                                      cursor: Annotated[str, Field(pattern=CURSOR_PATTERN)] | None = None,
-                                     limit: Annotated[int, Field(strict=True, ge=1, le=40)] = 12) -> dict:
+                                     limit: Annotated[int, Field(strict=True, ge=1, le=40)] = 12,
+                                     sections: Sections | None = None) -> dict:
         """
         Read source-backed facts for one node in an exact private snapshot.
 
         Large results retain provenance and return bounded details. Use projection.nextCursor
         with the same sessionId, snapshotId and nodeId. Each detail is a value at its path
         (array indices are integers); long strings have textOffset and textLength in characters.
-        A changed description invalidates the cursor. Restart without it after source changes.
+        Repeat sections on each page. Omit sections for the full description. Use read_checkout_source
+        for verbatim code. Restart without a cursor if the source or selection changes.
         """
         body = {'snapshotId': snapshotId, 'nodeId': nodeId}
+        if sections is not None:
+            body['sections'] = sections
         if cursor is not None:
             body['cursor'] = cursor
         if limit != 12:

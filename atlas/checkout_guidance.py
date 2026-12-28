@@ -99,6 +99,18 @@ def _impact(result: dict, scope: dict, body: dict) -> dict:
     return _append(result, 'get_checkout_position_dependencies', args, 'before-edit-impact')
 
 
+def _log_source(result, scope):
+    """Suggest a hash-pinned inspection without forwarding log data or starting an extra read."""
+    node = (result.get('nodes') or [{}])[0]
+    digest = node.get('sourceByteHash')
+    if node.get('binding') != 'declaration' or not node.get('id'):
+        return result
+    if not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest):
+        return result
+    args = dict(scope, nodeId=node['id'], expectedSourceHash=digest)
+    return _append(result, 'read_checkout_source', args, 'inspect-log-site')
+
+
 def guide_next_calls(result: dict, suffix: str, session_id: str | None, body: dict | None) -> dict:
     """Enrich projected reads, without performing another request or changing existing responses.
 
@@ -109,12 +121,17 @@ def guide_next_calls(result: dict, suffix: str, session_id: str | None, body: di
         return result
     if suffix in ('/file-search', '/health'):
         return _pattern(result, suffix)
-    if suffix not in ('/search', '/describe', '/architecture', '/module-blocks') or not body or result.get('provisional'):
+    if suffix == '/describe' and body and body.get('sections'):
+        return result
+    routes = ('/search', '/describe', '/architecture', '/module-blocks', '/trace-log')
+    if suffix not in routes or not body or result.get('provisional'):
         return result
     snapshot = result.get('snapshotId')
     if not snapshot or body.get('snapshotId') not in (None, snapshot):
         return result
     scope = {'sessionId': session_id, 'snapshotId': snapshot}
+    if suffix == '/trace-log':
+        return _log_source(result, scope)
     if suffix == '/architecture':
         return _append(result, 'read_checkout_module_blocks', scope, 'inspect-import-boundaries')
     if suffix == '/module-blocks':
