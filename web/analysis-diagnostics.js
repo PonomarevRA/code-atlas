@@ -4,7 +4,7 @@ import {dataFileURL} from './data-file-navigation.js';
 /**
  * Объясняет только известное состояние извлечения, не приравнивая отсутствие диагностики к успеху.
  * @param {object|null} diagnostics Публичный version1 analysisDiagnostics того же снимка.
- * @returns {object} known/partial/counts/text; неизвестные числа остаются null, а не нулём.
+ * @returns {object} Статус, счётчики и ограниченная выборка пропусков импортов. Неизвестные числа остаются null.
  */
 export function analysisDiagnosticsState(diagnostics) {
   const count=value=>Number.isSafeInteger(value)&&value>=0?value:null;
@@ -16,7 +16,19 @@ export function analysisDiagnosticsState(diagnostics) {
   if(partial&&failedFileCount>0)text+=' Файлов с ошибками: '+failedFileCount+'.';
   if(partial&&excludedDataCount>0)text+=' Файлов для отдельного слоя данных: '+excludedDataCount+'.';
   if(processedFileCount!==null&&sourceFileCount!==null)text+=' Обработано файлов: '+processedFileCount+' из '+sourceFileCount+'.';
-  return {known:true,partial,errorCount,failedFileCount,processedFileCount,sourceFileCount,excludedDataCount,text};
+  const relations=diagnostics.relationCoverage;
+  let imports=null;
+  if(partial && relations?.relation==='python-import' && relations.status==='partial'){
+    const affected=count(relations.affectedFileCount);
+    const samples=Array.isArray(relations.issues)?relations.issues.slice(0,8):[];
+    imports={
+      title:'Импорты Python'+(affected===null?'':' · неполный анализ файлов ('+affected+')'),
+      message:relations.message,
+      samples,
+      truncated:relations.truncated || affected>samples.length,
+    };
+  }
+  return {known:true,partial,errorCount,failedFileCount,processedFileCount,sourceFileCount,excludedDataCount,text,imports};
 }
 
 /**

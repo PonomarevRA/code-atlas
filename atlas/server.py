@@ -289,7 +289,7 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     async def generation_error(request, error):
         """Report explicit worker lifecycle failures without inline fallback or replay."""
         return JSONResponse({'error': str(error), 'code': error.code}, status_code=error.status)
-    register_debug_feedback_routes(app, store)
+    register_debug_feedback_routes(app, store, checkout_maps)
     app.state.libraries = libraries
     register_library_routes(app, libraries)
     app.state.wiki = wiki
@@ -428,7 +428,7 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     @app.get("/api/projects")
     def projects():
         """Возвращает ранее добавленные проекты."""
-        return store.list_projects()
+        return {**store.list_projects(), "coverageView": 1}
 
     @app.post("/api/remote-repositories", status_code=202)
     def clone_remote_repository(body: RemoteRepositoryInput):

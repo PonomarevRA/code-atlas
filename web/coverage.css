@@ -56,3 +56,8 @@
 .coverage-test pre { white-space: pre-wrap; font-size: 12px; }
 @media (max-width: 900px) { .coverage-layout { grid-template-columns: 1fr; } .coverage-detail { position: static; max-height: none; } .coverage-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .coverage-header, #coverage-root { padding: 16px; } .coverage-controls { grid-template-columns: 1fr; } .coverage-filters { grid-template-columns: 1fr; } .coverage-condition-title { flex-wrap: wrap; } }
+
+.coverage-test[aria-current="true"] { outline: 2px solid var(--atlas-accent, #268465); outline-offset: 2px; }
+
+/* Keep the search field focused while replacing stale results. */
+#coverage-results[aria-busy="true"] > :not(#coverage-filters) { visibility: hidden; pointer-events: none; }

@@ -65,6 +65,22 @@ def active_progress():
     return _current.get()
 
 
+class BuildCancelled(RuntimeError):
+    """A retired checkout reached a safe point before its revision was committed."""
+
+
+def publication_rows(phase, done, total):
+    """
+    Forward closed batches to the current worker only.
+
+    done and total count rows of a single collection. A retired checkout
+    raises BuildCancelled between objects. Standalone writers do no reporting.
+    """
+    progress = active_progress()
+    if progress is not None and progress.stage == 'publication':
+        progress.publication(phase, done, total)
+
+
 class BuildProgress:
     """Track one build. The store serializes phase transitions with its own status reads."""
 
@@ -81,6 +97,12 @@ class BuildProgress:
         self._checkpoint_lock = Lock()
         self._last_change = self._stage_started = self.start
         self._stage = 'queued'
+        self._stage_ms = {}
+        self._publication = None
+        self._phase_started = None
+        self._phase_ms = {}
+        self._cancel_requested = False
+        self._cancel_observed = False
         self.outline = None
         self.language_preview = {}
         self._extraction = ('start', 0, None)
@@ -108,8 +130,47 @@ class BuildProgress:
         """
         with self._checkpoint_lock:
             if self._stage != value:
+                now = monotonic()
+                self._stage_ms[self._stage] = int((now - self._stage_started) * 1000)
                 self._stage = value
-                self._last_change = self._stage_started = monotonic()
+                self._last_change = self._stage_started = now
+
+    def request_cancel(self):
+        """
+        Mark a retired checkout for cooperative cancellation without interrupting I/O.
+        """
+        with self._checkpoint_lock:
+            self._cancel_requested = True
+
+    def check_cancelled(self):
+        """
+        Raise BuildCancelled at a safe boundary of a retired checkout.
+        """
+        with self._checkpoint_lock:
+            if self._cancel_requested:
+                self._cancel_observed = True
+                raise BuildCancelled('Temporary checkout build cancelled')
+
+    def publication(self, phase, done=0, total=None):
+        """
+        Record a fixed phase name and optional row counts during publication.
+
+        done and total describe the current collection only. Repeated samples
+        cannot refresh the idle clock. A retirement raises BuildCancelled.
+        """
+        self.check_cancelled()
+        with self._checkpoint_lock:
+            current = (phase, done, total)
+            if self._publication == current:
+                return
+            now = monotonic()
+            if self._publication is None or self._publication[0] != phase:
+                if self._publication is not None:
+                    previous = self._publication[0]
+                    self._phase_ms[previous] = int((now - self._phase_started) * 1000)
+                self._phase_started = now
+            self._publication = current
+            self._last_change = now
 
     @property
     def extraction(self):
@@ -240,6 +301,8 @@ class BuildProgress:
             ready = build_readiness(project)
             result['readiness'] = {key: ready[key] for key in ('map', 'analysis', 'indexes')}
         else:
+            result['stopReason'] = 'cancelled' if self._cancel_observed else 'build-failed'
+            result['stoppedStage'] = self.stage
             readiness = result['readiness']
             for part in (readiness['map'], readiness['indexes']['graph'], readiness['analysis']):
                 if part['status'] != 'completed':
@@ -323,9 +386,17 @@ class BuildProgress:
             stage_elapsed = max(0, now - self._stage_started)
             readiness = self.readiness()
             result = {'stage': self.stage, 'elapsedMs': int(elapsed * 1000),
+                      'timingsMs': {**self._stage_ms, self.stage: int(stage_elapsed * 1000)},
                       'stageElapsedMs': int(stage_elapsed * 1000), 'idleMs': int(idle * 1000),
                       'eta': self._eta(elapsed, idle, readiness['map']['percent']),
                       'readiness': readiness}
+            if self._publication is not None:
+                phase, done, total = self._publication
+                phases = {**self._phase_ms, phase: int((now - self._phase_started) * 1000)}
+                result['publication'] = {'phase': phase, 'completedRows': done,
+                                         'totalRows': total, 'timingsMs': phases}
+            if self._cancel_requested:
+                result['cancelRequested'] = True
         if self.outline is not None:
             readers = self.outline.get('fileReaders', {})
             result['outline'] = {k: v for k, v in self.outline.items() if k != 'fileReaders'}

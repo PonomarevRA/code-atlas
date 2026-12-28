@@ -109,7 +109,7 @@ def _stamp(snapshot: Path, root: Path, records: bytes, engine: bytes | None = No
     return digest.digest()
 
 
-def save_manifest(snapshot: Path, root: Path, sources: dict[str, SourceRecord], *, engine: bytes | None = None) -> None:
+def save_manifest(snapshot: Path, root: Path, sources: dict[str, SourceRecord], *, engine: bytes | None = None) -> bytes | None:
     """Store hashes and validated metadata beside the exact native snapshot they describe."""
     records = bytearray(_FORMAT)
     for path, source in sources.items():
@@ -120,9 +120,11 @@ def save_manifest(snapshot: Path, root: Path, sources: dict[str, SourceRecord], 
         records.append(0)
         if len(records) + 32 > _MAX_MANIFEST:
             return  # A large snapshot remains readable, but cannot seed the next build.
+    stamp = _stamp(snapshot, root, records, engine)
     with (snapshot / _MANIFEST).open('xb') as handle:
-        handle.write(_stamp(snapshot, root, records, engine))
+        handle.write(stamp)
         handle.write(records)
+    return stamp
 
 
 def _decode_paths(records: bytes, version_two: bool) -> dict[str, SourceRecord]:

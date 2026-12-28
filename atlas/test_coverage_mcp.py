@@ -3,9 +3,9 @@
 analysisId связывает страницы со всем результатом текущего анализа, включая Gherkin.
 Счётчики отчётов, объявленные skip и статические связи остаются разными фактами.
 """
-import hashlib
 import json
 from urllib.parse import urlencode, urlsplit
+from .coverage_selection import CoverageSelection
 from .test_coverage_evidence import FRAMEWORKS, PROVIDERS
 
 DATA_BUDGET_BYTES = 30_000
@@ -14,7 +14,6 @@ SECTIONS = {"summary", "conditions", "tests"}
 KINDS = {"all", "if", "switch", "loop"}
 RUNTIME_STATUSES = {"all", "unknown", "partial", "uncovered", "covered"}
 TEST_KINDS = {"all", "unit", "gherkin"}
-LOOPS = {"for", "foreach", "while", "do"}
 
 
 def _choice(value, choices, name):
@@ -230,35 +229,6 @@ def _test(source: dict, detail=False) -> dict:
     return result
 
 
-def _matches(row: dict, query: dict, section: str, tests: dict) -> bool:
-    """Фильтрует source facts; total testKinds важнее representative links при фильтре unit/Gherkin."""
-    if query["runtimeStatus"] != "all" and row.get("runtime", {}).get("status", "unknown") != query["runtimeStatus"]:
-        return False
-    if section == "conditions":
-        kind = "loop" if row.get("kind") in LOOPS else "switch" if str(row.get("kind", "")).startswith("switch") else row.get("kind")
-        if kind == "conditional":
-            kind = "if"
-        if query["kind"] != "all" and kind != query["kind"]:
-            return False
-        requested = query["testKind"]
-        if requested != "all":
-            counts = row.get("testKinds", {})
-            if requested in counts:
-                if not isinstance(counts[requested], int) or counts[requested] <= 0:
-                    return False
-            elif not any(tests.get(link.get("testId"), {}).get("kind") == requested for link in row.get("testLinks", [])):
-                return False
-        text = [row.get(key, "") for key in ("condition", "methodLabel", "namespace", "file")]
-        text.extend(tests.get(link.get("testId"), {}).get("name", "") for link in row.get("testLinks", []))
-    else:
-        if query["testKind"] != "all" and row.get("kind") != query["testKind"]:
-            return False
-        text = [row.get(key, "") for key in ("name", "namespace", "file", "feature", "rule")]
-        text.extend(step.get("text", "") for step in row.get("steps", []))
-    needle = query["query"].casefold()
-    return not needle or any(needle in str(value).casefold() for value in text)
-
-
 def _summary(raw: dict, compact: _Compact) -> dict:
     """Сохраняет область старых счётчиков и отдельные доказательства без произвольных ключей графа."""
     summary = compact.fields(raw, ("tests", "methods", "conditions", "namespaces", "reports"), "summary")
@@ -303,8 +273,8 @@ def _header(result: dict, query: dict, analysis_id: str, base_url: str) -> dict:
     params = [("repo", str(result.get("projectId", ""))), ("snapshot", str(result.get("snapshotId", "")))]
     if result.get("scope", {}).get("nodeId"):
         params.append(("node", str(result["scope"]["nodeId"])))
-    for key, value in (("q", query["query"]), ("kind", query["kind"]), ("runtime", query["runtimeStatus"]), ("tests", query["testKind"]), ("condition", query["conditionId"])):
-        if value and value != "all":
+    for key, value in (("q", query["query"]), ("kind", query["kind"]), ("runtime", query["runtimeStatus"]), ("tests", query["testKind"]), ("condition", query["conditionId"]), ("testId", query["testId"])):
+        if value and (key not in {"kind", "runtime", "tests"} or value != "all"):
             params.append((key, value))
     params.extend(("report", path) for path in query["reportPaths"])
     header["coverageUrl"] = base_url.rstrip("/") + "/coverage.html?" + urlencode(params)
@@ -330,7 +300,7 @@ def _placeholder(row: dict, section: str) -> dict:
     return record
 
 
-def project_test_coverage(result: dict, querydict: dict, base_url: str) -> dict:
+def project_test_coverage(result: dict | CoverageSelection, querydict: dict, base_url: str) -> dict:
     """Фильтрует один текущий result и выдаёт bounded pages/detail; input не изменяет.
 
     Неверный analysisId выдаёт ValueError с новым ID. nextOffset основан на реально
@@ -342,12 +312,16 @@ def project_test_coverage(result: dict, querydict: dict, base_url: str) -> dict:
         query = validate_coverage_query(**querydict)
     except TypeError as error:
         raise ValueError("Неизвестное поле запроса coverage.") from error
-    canonical = json.dumps(result, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
-    analysis_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-    if query["analysisId"] is not None and query["analysisId"] != analysis_id:
-        raise ValueError("Анализ изменился. Начните выборку заново с offset=0; analysisId=" + analysis_id)
+    source = result if isinstance(result, CoverageSelection) else CoverageSelection(result)
+    return _project_page(source, query, base_url)
+
+
+def _project_page(source: CoverageSelection, query: dict, base_url: str) -> dict:
+    """Apply a validated filter to the complete bounded inventory before limiting bytes."""
+    analysis_id = source.check_page(query)
+    result = source.inventory
     data = _header(result, query, analysis_id, base_url)
-    tests = {test["id"]: test for test in result.get("tests", [])}
+    tests = source.tests
     section = query["section"]
     if section == "summary":
         if not _fits(data):
@@ -373,7 +347,7 @@ def project_test_coverage(result: dict, querydict: dict, base_url: str) -> dict:
         if not _fits(data):
             _shrink_header(data)
         return data
-    matches = [row for row in rows if _matches(row, query, section, tests)]
+    matches = source.filtered(query)
     data["pagination"]["total"] = len(matches)
     offset = query["offset"]
     if not _fits(data):

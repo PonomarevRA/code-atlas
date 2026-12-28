@@ -236,6 +236,9 @@ class ProjectStore:
         """
         Собирает ревизию и одной записью реестра меняет текущий снимок и историю.
 
+        Счётчики публикации относятся к job_id. Удаляемая временная карта
+        останавливается на границе этапов до атомарной записи реестра.
+
         Args:
             job_id: ID уже зарегистрированной задачи текущего worker.
         Returns:
@@ -250,6 +253,7 @@ class ProjectStore:
             project_path = Path(project["path"])
         output = None
         try:
+            self._progress.check_cancelled()
             capture = self.capture_build_provenance
             provenance = capture(project_path) if capture else None
             output = snapshot_directory(self.data_dir, project['id'], job_id)
@@ -258,6 +262,7 @@ class ProjectStore:
             outline = inventory_outline(inventory)
             with self.lock:
                 self._progress.outline = outline
+                self._progress.check_cancelled()
                 self._progress.stage = 'extraction'
             analysis_rules = active_analysis_rules(self.mods, inventory=inventory)
             with (track_build(self._progress), temporary_extraction_cache(output),
@@ -276,6 +281,7 @@ class ProjectStore:
                 from .excel_map import add_workbooks
                 add_workbooks(graph, project_path, inventory)
             with self.lock:
+                self._progress.check_cancelled()
                 self._progress.stage = 'enrichment'
             if local is not None:
                 local.attach(graph)
@@ -300,17 +306,24 @@ class ProjectStore:
                 self._progress.stage = 'publication'
             graph_path = output / "atlas-graph.json"
             mcp_path = output / "mcp-graph.json"
+            self._progress.publication('encode')
             payload = encode_health_payloads(graph)
             from .code_tree_topology_storage import publish_topology
             self._verified_objects.start()
-            manifest = write_snapshot(graph_path, payload, verified=self._verified_objects)
+            self._progress.publication('objects')
+            with track_build(self._progress):
+                manifest = write_snapshot(graph_path, payload, verified=self._verified_objects)
+            self._progress.publication('topology')
             publish_topology(graph_path, payload, manifest, budget=MAX_PUBLISHED_SOURCE_BYTES)
             job['snapshotObjects'] = {'reused': self._verified_objects.hits,
                                       'verified': self._verified_objects.checked,
                                       'written': self._verified_objects.written}
             del payload
+            self._progress.publication('preview')
             publish_progressive_map(self.data_dir, graph_path, graph)
             with self.lock:
+                # Отмена и выбор новой ревизии упорядочены одной блокировкой.
+                self._progress.publication('registry')
                 # Неуспешная сборка сюда не попадает и не сбрасывает прошлый разбор.
                 assert_analysis_rules_current(self.mods, analysis_rules, inventory=inventory)
                 self._persist_update(
@@ -366,6 +379,17 @@ class ProjectStore:
             finally:
                 with self.lock:
                     job['followupsPending'] = False
+
+    def cancel_retired_build(self):
+        """
+        Запрашивает остановку сборки при закрытии отдельного временного хранилища.
+
+        Уже опубликованный снимок остаётся доступен текущим читателям.
+        Владелец удалит каталог после выхода worker и всех читателей.
+        """
+        with self.lock:
+            if self.active_job and self.jobs[self.active_job]['status'] in ('queued', 'running'):
+                self._progress.request_cancel()
 
     def get_job(self, job_id: str) -> dict:
         """Возвращает прогресс конкретной сборки текущей сессии."""

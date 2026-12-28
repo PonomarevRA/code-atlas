@@ -19,6 +19,7 @@ from .code_tree_incremental import (
 )
 from .code_tree_java import enrich_java_overloads
 from .code_tree_native import check_library, library_path, read_graph
+from .code_tree_reuse import GraphReadCache, projection_key
 from .project_file_inventory import project_file_inventory
 from .semantic_process import analyzer_environment, discover_executable, outside_checkout
 from .source_viewer import SourceError
@@ -242,7 +243,7 @@ def _version(binary: str, folder: Path) -> dict:
     info = json.loads(payload)
     if not isinstance(info, dict) or type(info.get('abi')) is not int:
         raise CodeTreeError('Unsupported Code Tree executable')
-    if info.get('version') not in ('0.1.0', '0.1.1') or info['abi'] != 1 or info.get('index') not in _SUPPORTED_INDEXES:
+    if info.get('version') not in ('0.1.0', '0.1.1', '0.1.2') or info['abi'] != 1 or info.get('index') not in _SUPPORTED_INDEXES:
         raise CodeTreeError('Unsupported Code Tree executable')
     return {'version': info['version'], 'abi': info['abi'], 'index': info.get('index')}
 
@@ -283,11 +284,13 @@ def _check_coverage(graph: dict, hashes: dict, diagnostics: dict) -> None:
         diagnostics['analysisStatus'] = 'partial'
 
 
-def build_graph(project_path: Path, output_parent: Path, *, inventory=None, previous_raw=None) -> dict:
+def build_graph(project_path: Path, output_parent: Path, *, inventory=None, previous_raw=None,
+                read_cache: GraphReadCache | None = None) -> dict:
     """Translate a private native snapshot and publish its compact CTG only after validation."""
     root, output = project_path.resolve(strict=True), output_parent.resolve()
     if not root.is_dir() or output.is_relative_to(root):
         raise CodeTreeError('Expected a project directory and separate Atlas storage')
+    generation = read_cache.begin() if read_cache is not None else None
     binary = executable(root)
     if inventory is None:
         inventory = project_file_inventory(root, large=True)
@@ -304,8 +307,23 @@ def build_graph(project_path: Path, output_parent: Path, *, inventory=None, prev
         hashes = {name: source.digest for name, source in sources.items()}
         integration.update(reader='c-api', mode='update' if base else 'stream',
                            transfer=diagnostics.pop('transfer'), sourceScan=diagnostics.pop('sourceScan'))
-        java_sites, csharp_sites = [], []
-        graph = read_graph(library, folder / 'snapshot', java_sites=java_sites, csharp_sites=csharp_sites)
+        snapshot = folder / 'snapshot'
+        restored = None
+        if read_cache is not None:
+            # This directory is private until rename. Reuse requires a byte-identical
+            # native result even when the incremental manifest reports no changes.
+            stamp = save_manifest(snapshot, root, sources, engine=engine)
+            key = projection_key(stamp, binary, library, integration, inventory)
+            transfer = integration['transfer']
+            if base and not (transfer['put'] or transfer['deleted'] or transfer['settingsChanged']):
+                restored = read_cache.read(key)
+        if restored is not None:
+            graph, java_sites, csharp_sites = restored
+        else:
+            java_sites, csharp_sites = [], []
+            graph = read_graph(library, snapshot, java_sites=java_sites, csharp_sites=csharp_sites)
+            if read_cache is not None:
+                cache_commit = read_cache.stage(generation, key, graph, java_sites, csharp_sites)
         target = output / 'code-tree' / 'graph.ctg'
         graph['metadata'].update(rawGraphPath=str(target), sourceFileHashes=hashes, integration=integration,
                                  inventoryTruncated=inventory['truncated'], inventoryFiles=len(inventory['files']))
@@ -316,8 +334,11 @@ def build_graph(project_path: Path, output_parent: Path, *, inventory=None, prev
         enrich_csharp_generics(graph, root, hashes, csharp_sites)
         enrich_go_factories(graph, root, hashes, diagnostics.pop('goFactoryFiles'))
         attach_diagnostics(graph, diagnostics)
-        save_manifest(folder / 'snapshot', root, sources, engine=engine)
-        (folder / 'snapshot').rename(target.parent)
+        if read_cache is None:
+            save_manifest(snapshot, root, sources, engine=engine)
+        snapshot.rename(target.parent)
+        if read_cache is not None and restored is None:
+            cache_commit()
     return graph
 
 

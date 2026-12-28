@@ -463,13 +463,20 @@ class CheckoutMaps:
             return metadata
 
     def finish(self, session_id):
-        """Retire immediately; expose pending drain rather than promise instant cancellation."""
+        """
+        Retire session_id and request a stop at a private build checkpoint.
+
+        Return the current state, including pending readers or workers. Missing
+        sessions raise CheckoutMapError. Older stores drain without cancellation.
+        """
         with self.lock:
             entry = self.entries.get(session_id)
             if entry is None:
                 raise CheckoutMapError('Temporary map is unavailable', 410, 'checkout_map_gone')
             entry.state = 'deleting'
             entry.record['retiredReason'] = 'finished'
+            if hasattr(entry.store, 'cancel_retired_build'):
+                entry.store.cancel_retired_build()
             self._collect(); self._write_index()
             result = self._metadata(entry)
             if session_id not in self.entries:

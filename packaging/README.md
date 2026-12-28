@@ -123,3 +123,23 @@ without installation; that artifact is unregistered and remains caller-owned.
 
 The shared macOS setup and shell installer use the same zero-successful-rollback
 policy for executable apps. Runtime stores and data backup retention are separate.
+
+### Provider and report compatibility
+
+Run these checks with the repository Python environment, the MCP SDK and a local build.
+The script starts its own loopback service and uses a temporary registry. It builds a
+fixture, round-trips an archive, checks mixed-index rejection and tests the advertised
+JUnit and TRX inputs on both map types. The JSON output includes the executable
+hashes, ABI, index format, available commands and successfully exercised formats.
+
+```sh
+python scripts/verify_provider_pair.py --binary ../code-tree/out/native/code-tree
+python scripts/verify_provider_pair.py --app "dist/Code Atlas.app"
+node scripts/build_project_wiki.mjs --check
+```
+
+For an older macOS package with only permanent JUnit support, append `--legacy`.
+That profile exercises a valid archive and the original JUnit contract. It does not
+certify mixed-index rejection. Select capabilities from the running MCP schema.
+A source checkout and a release package can carry different features under the
+same provider version. Compare the hashes and command sets before deployment.

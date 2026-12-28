@@ -165,10 +165,11 @@ function evidenceSummary(summary, counts, truncation) {
 
 /** Страница условий: безопасный текст, локальная фильтрация, отдельные доказательства источника/отчёта/тестов. */
 export class CoverageView {
-  constructor(elements, { onSelect = () => {}, onPage = () => {}, onRuntimeFilter = () => {}, onSource = async () => null } = {}) {
+  constructor(elements, { onSelect = () => {}, onPage = () => {}, onTestPage = () => {}, onRuntimeFilter = () => {}, onSource = async () => null } = {}) {
     this.elements = elements;
     this.onSelect = onSelect;
     this.onPage = onPage;
+    this.onTestPage = onTestPage;
     this.onSource = onSource;
     this.onRuntimeFilter = onRuntimeFilter;
     this.data = null;
@@ -180,14 +181,16 @@ export class CoverageView {
   }
 
   /** Новый анализ полностью заменяет dataset; связанные raw IDs должны существовать в закреплённой карте. */
-  setData(data, context, validNodeIds, { conditionId = null, page = 0, mapTargets = new Map() } = {}) {
+  setData(data, context, validNodeIds, { conditionId = null, testId = null, page = 0, mapTargets = new Map() } = {}) {
     this.data = data;
     this.context = context;
     this.validNodeIds = validNodeIds;
     this.mapTargets = mapTargets;
     this.sourceFacts = new Map((data.sourceFacts || []).map(fact => [fact.file, fact]));
     this.page = Number.isSafeInteger(Number(page)) && Number(page) >= 0 ? Number(page) : 0;
-    this.testPage = 0;
+    this.page = data.selection?.conditions.page ?? this.page;
+    this.testPage = data.selection?.tests.page ?? 0;
+    this.selectedTest = testId;
     this.selectedId = null;
     this.sourceRevision += 1;
     this.renderSummary();
@@ -251,7 +254,7 @@ export class CoverageView {
     this.elements.warnings.append(bounds);
   }
 
-  /** Переключение фильтра сбрасывает обе страницы; текстовые данные не уходят в сеть. */
+  /** Старые серверы присылают полный набор для фильтрации в браузере. */
   setFilters(filters, { resetPage = true } = {}) {
     this.filters = filters;
     if (resetPage) {
@@ -263,16 +266,19 @@ export class CoverageView {
 
   /** Ограничивает DOM 50 условиями, сохраняя группы файлов/методов и общий счётчик выборки. */
   render() {
-    const conditions = filterCoverageConditions(this.data, this.filters);
-    const pages = Math.max(1, Math.ceil(conditions.length / PAGE_SIZE));
+    const selection = this.data.selection;
+    const conditions = selection ? this.data.conditions : filterCoverageConditions(this.data, this.filters);
+    const total = selection?.conditions.total ?? conditions.length;
+    const pages = Math.max(1, Math.ceil(total / (selection?.pageSize || PAGE_SIZE)));
     this.page = Math.min(this.page, pages - 1);
-    this.elements.count.textContent = `${conditions.length} из ${(this.data.conditions || []).length} условий в результате · страница ${this.page + 1} из ${pages}`;
+    this.elements.count.textContent = `${total} из ${this.data.summary?.conditions ?? this.data.conditions.length} условий в результате · страница ${this.page + 1} из ${pages}`;
     const root = this.elements.conditions;
     root.replaceChildren();
     this.conditionButtons = new Map();
     const files = new Map();
     const methods = new Map();
-    for (const condition of conditions.slice(this.page * PAGE_SIZE, (this.page + 1) * PAGE_SIZE)) {
+    const visible = selection ? conditions : conditions.slice(this.page * PAGE_SIZE, (this.page + 1) * PAGE_SIZE);
+    for (const condition of visible) {
       const filename = condition.file || 'Файл не сопоставлен';
       let file = files.get(filename);
       if (!file) {
@@ -304,7 +310,13 @@ export class CoverageView {
     }
     if (!conditions.length) root.append(el('p', 'Условий с выбранными фильтрами нет.'));
     this.elements.pagination.replaceChildren();
-    if (pages > 1) this.pagination(this.elements.pagination, this.page, pages, next => { this.page = next; this.render(); this.onPage(next); });
+    if (pages > 1) this.pagination(this.elements.pagination, this.page, pages, next => {
+      if (!selection) {
+        this.page = next;
+        this.render();
+      }
+      this.onPage(next);
+    });
     this.renderInventory();
   }
 
@@ -331,16 +343,40 @@ export class CoverageView {
 
   /** Инвентарь исходников не преобразует disabled/theory/scenario declarations в выполненные тесты. */
   renderInventory() {
+    const selection = this.data.selection;
     const query = String(this.filters.search || '').toLocaleLowerCase().trim();
-    const tests = (this.data.tests || []).filter(test => (!this.filters.testKind || this.filters.testKind === 'all' || test.kind === this.filters.testKind)
-      && (!query || [test.name, test.namespace, test.file].join(' ').toLocaleLowerCase().includes(query)));
-    const pages = Math.max(1, Math.ceil(tests.length / PAGE_SIZE));
+    const tests = selection ? this.data.tests : (this.data.tests || []).filter(test => {
+      if (this.filters.testKind && this.filters.testKind !== 'all' && test.kind !== this.filters.testKind) return false;
+      const fields = [test.name, test.namespace, test.file, test.feature, test.rule];
+      for (const step of test.steps || []) fields.push(step.text);
+      return !query || fields.some(value => String(value ?? '').toLocaleLowerCase().includes(query));
+    });
+    const total = selection?.tests.total ?? tests.length;
+    const pages = Math.max(1, Math.ceil(total / (selection?.pageSize || PAGE_SIZE)));
     this.testPage = Math.min(this.testPage, pages - 1);
     this.elements.tests.replaceChildren();
-    for (const test of tests.slice(this.testPage * PAGE_SIZE, (this.testPage + 1) * PAGE_SIZE)) this.elements.tests.append(this.testCard(test));
+    const visible = selection ? tests : tests.slice(this.testPage * PAGE_SIZE, (this.testPage + 1) * PAGE_SIZE);
+    for (const test of visible) {
+      const card = this.testCard(test);
+      if (test.id === this.selectedTest) {
+        card.setAttribute('aria-current', 'true');
+        card.querySelector?.('details')?.setAttribute('open', '');
+      }
+      this.elements.tests.append(card);
+    }
     if (!tests.length) this.elements.tests.append(el('p', 'В выборке нет подходящих объявлений C# и сценариев Gherkin.'));
-    this.elements.testsCount.textContent = `${tests.length} из ${(this.data.tests || []).length} объявлений · страница ${this.testPage + 1} из ${pages}`;
-    if (pages > 1) this.pagination(this.elements.tests, this.testPage, pages, next => { this.testPage = next; this.renderInventory(); });
+    if (this.selectedTest && !visible.some(row => row.id === this.selectedTest)) {
+      this.elements.tests.append(el('p', 'Тест из ссылки отсутствует в текущей выборке.'));
+    }
+    const all = this.data.summary?.tests ?? this.data.tests.length;
+    this.elements.testsCount.textContent = `${total} из ${all} объявлений · страница ${this.testPage + 1} из ${pages}`;
+    if (pages > 1) this.pagination(this.elements.tests, this.testPage, pages, next => {
+      if (selection) this.onTestPage(next);
+      else {
+        this.testPage = next;
+        this.renderInventory();
+      }
+    });
   }
 
   /** Ссылку на карту получает только raw node из текущего graph dataset. */
@@ -378,6 +414,7 @@ export class CoverageView {
     const links = condition.testLinks || [];
     if (condition.testLinksTruncated) detail.append(el('p', `Показано ${links.length} из ${condition.testLinksTotal} статических связей. Остальные доказательства не включены в ответ.`, 'coverage-muted'));
     const tests = new Map((this.data.tests || []).map(test => [test.id, test]));
+    for (const test of this.data.linkedTests || []) tests.set(test.id, test);
     for (const link of links) {
       const test = tests.get(link.testId);
       detail.append(test ? this.testCard(test) : el('p', 'Тест связи не включён в текущий инвентарь.', 'coverage-muted'));

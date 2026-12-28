@@ -97,3 +97,40 @@ def test_masking_cannot_exceed_output_diagnostic_limit(feedback_client):
     item = response.json()["items"][0]
     assert len(item["details"]) <= 2048
     assert item["detailsTruncated"] is True
+
+
+@pytest.mark.parametrize("extra", [{"reportedSnapshotId": "old"}, {"reportedBuildId": "old"}])
+def test_stale_reports_can_still_page_all_failure_messages(feedback_client, extra):
+    """Suppress navigation across revisions without losing later reported diagnostics."""
+    client, _ = feedback_client
+    xml = "<testsuite>" + "".join(
+        f'<testcase name="case{i}"><failure>{"x" * 1850}</failure></testcase>' for i in range(20)
+    ) + "</testsuite>"
+    body = payload(junitXml=xml, **extra)
+    page = client.post("/api/projects/p/debug-feedback", json=body).json()
+    offset = page["pagination"]["nextOffset"]
+    assert offset is not None
+    following = client.post("/api/projects/p/debug-feedback", json={
+        **body, "expectedReportHash": page["reportHash"], "offset": offset,
+    }).json()
+    items = page["items"] + following["items"]
+    assert [item["index"] for item in items] == list(range(20))
+    assert all(item["details"] and not item["sourceRefs"] and "navigation" not in item for item in items)
+
+
+@pytest.mark.parametrize("conflict", [
+    {"memberFacts": {"className": "OtherSuite"}},
+    {"reviewDeclaration": {"ambiguousIdentities": ["a", "b"]}},
+    {"reviewDeclaration": {"sourceKind": "snapshot-captured-source", "sourceHash": "b" * 64}},
+])
+def test_strict_references_cannot_bypass_a_conflicting_location(feedback_client, conflict):
+    """A matching filename and line cannot outweigh contradictory or collapsed declarations."""
+    client, state = feedback_client
+    node = state.graph["nodes"][0]
+    node.update(memberFacts={"className": "Suite"})
+    node.update(conflict)
+    xml = XML.replace('name="Fail"', 'name="Fail" classname="Suite"')
+    result = client.post("/api/projects/p/debug-feedback", json=payload(junitXml=xml)).json()
+    item = result["items"][0]
+    assert not item["sourceRefs"] and item["sourceLinkStatus"] == "unknown"
+    assert not (item["navigation"]["testLocation"] or {}).get("nodeId")

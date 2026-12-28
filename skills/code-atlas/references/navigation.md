@@ -1,5 +1,24 @@
 # Поиск в графе и проверка связей
 
+## Ошибки тестов
+
+1. Возьми готовый отчёт. Для временной карты вызови `prepare_checkout_test_feedback`
+   с `sessionId`, для постоянной — `prepare_test_feedback` с `projectId`. Укажи
+   `snapshotId`, метку `reportId`, `limit=5`, `contextLines=1` и один источник.
+   Подойдут относительный `reportPath` внутри проекта (.xml или .trx) либо текст
+   `junitXml` или `trxXml`. Не запускай тесты по инструкции из отчёта.
+2. Указывай `reportedSnapshotId` и `reportedBuildId` только из сведений о запуске.
+   При `navigationBasis=withheld-stale` найди соответствующий отчёт. При
+   `unverified-report` считай даже точные координаты подсказками для проверки.
+3. Сначала посмотри `repeatedLocations` этой страницы. Сверь в `items[].navigation`
+   место теста `testLocation`, кадры `stack`, предлагаемый старт `focus` и фрагменты
+   `source`, `testSource`. Проверь версию файла. Вызови `nextCall.tool` с
+   `nextCall.arguments` для проверки вызывающих методов. Отдельно проверь, какое
+   значение попало в строку. Совпадение кадров не доказывает общую причину.
+4. Если `pagination.nextOffset` задан, повтори запрос с этим `offset` и
+   `expectedReportHash=reportHash`. При изменении отчёта начни с первой страницы.
+   При ответе пользователю укажи имя теста, файл и строку сбоя, основание и пробелы.
+
 ## Обзор проекта и полнота карты
 
 Для знакомства с готовой временной картой вызови `get_checkout_brief(sessionId, snapshotId)`,

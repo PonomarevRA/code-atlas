@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..source_provenance import source_provenance
 from ..source_viewer import SourceError, _read_regular_file, _source_path
 from ..store import StoreError
-from ..test_coverage import TestCoverageError, build_test_coverage
+from ..test_coverage import TestCoverageError, analyze_test_coverage
 from ..test_coverage_mcp import project_test_coverage
 
 
@@ -104,7 +104,8 @@ def checkout_brief(entry, body):
     result.update(areas=page, offset=body.offset, nextOffset=end if end < len(areas) else None,
                   availableAreas=len(areas), sourceKind='snapshot', runtimeStatus='unknown',
                   nextTools=['search_checkout_nodes', 'describe_checkout_node',
-                             'get_checkout_position_dependencies', 'get_checkout_test_coverage'])
+                             'get_checkout_position_dependencies', 'get_checkout_test_coverage',
+                             'prepare_checkout_test_feedback'])
     if result.get('languageAnalysis'):
         result['nextTools'].append('search_checkout_file')
     if result.get('integrationShadow', {}).get('hypothesisCount'):
@@ -133,7 +134,7 @@ def checkout_tests(entry, body):
             if body.section == 'candidates':
                 from .test_locations import candidate_page
                 return candidate_page(entry.project_id, graph, body)
-            data = build_test_coverage(root, graph, body.snapshotId, body.nodeId)
+            data = analyze_test_coverage(root, graph, body.snapshotId, body.nodeId)
             data['projectId'] = entry.project_id
             filters = body.model_dump(exclude={'snapshotId', 'nodeId'})
             page = project_test_coverage(data, filters, 'http://127.0.0.1')

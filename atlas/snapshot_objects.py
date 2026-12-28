@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import snapshot_pages
+from .build_progress import publication_rows
 from .json_copy import copy_json
 from .snapshot_object_store import (
     MAX_OBJECT_BYTES, canonical_bytes, compressed_revision, object_revisions, read_object,
@@ -109,8 +110,12 @@ def _unpack_edges(payload: object) -> list[dict]:
 def _write_collection(root: Path, records: list, owners: list[str], *, edges: bool, verified=None) -> dict:
     """
     Store groups independently and preserve original graph order using compact index pairs.
+
+    The worker reports completed rows after each closed object. BuildCancelled
+    stops the writer before the graph manifest can be published.
     """
     references, order = [], [None] * len(records)
+    completed = 0
     for entries in _chunks(records, owners):
         values = [entry[1] for entry in entries]
         payload = _pack_edges(values) if edges else values
@@ -119,6 +124,8 @@ def _write_collection(root: Path, records: list, owners: list[str], *, edges: bo
         references.append({**reference, 'count': len(values)})
         for local, (original, _) in enumerate(entries):
             order[original] = [number, local]
+        completed += len(entries)
+        publication_rows('edges' if edges else 'nodes', completed, len(records))
     return {'chunks': references, 'order': order, 'count': len(records)}
 
 

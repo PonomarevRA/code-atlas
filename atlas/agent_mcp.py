@@ -12,7 +12,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .api_models import AgentSearchInput, ValueTraceInput
-from .test_coverage_mcp import project_test_coverage, validate_coverage_query
+from .test_coverage_mcp import validate_coverage_query
 from .node_comments import COMMENT_FIELDS
 from .data_mcp import register_data_tools
 from .reference_mcp import register_reference_tools
@@ -84,6 +84,8 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
         "Начинайте поиск search_checkout_nodes и search_nodes с compact=true (первые 5). "
         "При неоднозначности уточните запрос или limit. Сверьте raw-ID и исходники. "
         "Учитывайте partial/truncated; отсутствие ребра не доказывает отсутствие зависимости. "
+        "Если упали тесты, передайте отчёт JUnit или TRX в prepare_test_feedback либо "
+        "prepare_checkout_test_feedback с contextLines=1. Проверьте navigation.focus и nextCall. "
         "При анализе кода проверяйте readabilityRecommendations в describe_node. "
         "Это рекомендации для улучшения дерева, а не ошибки. При разрешённом изменении кода "
         "рассмотрите выделение сложного return в result с последующим return result;, сохраняя семантику. "
@@ -427,13 +429,16 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
         selected = selected_project(projectId)
         filters = validate_coverage_query(section, query, kind, runtimeStatus, testKind,
                                           offset, limit, conditionId, testId, analysisId, reportPaths)
-        body = {"snapshotId": snapshotId, "reportPaths": filters["reportPaths"]}
+        body = {"snapshotId": snapshotId, "reportPaths": filters.pop("reportPaths"),
+                "page": filters, "pageBase": base}
         if nodeId is not None:
             body["nodeId"] = nodeId
         result = await request("POST", f"/api/projects/{quote(selected, safe='')}/test-coverage", body, timeout=120)
         if result.get("projectId") != selected or result.get("snapshotId") != snapshotId or (result.get("scope") or {}).get("nodeId") != nodeId:
             raise ValueError("Ответ покрытия относится к другому проекту, снимку или цепочке. Повторите запрос.")
-        return project_test_coverage(result, filters, base)
+        if "pagination" not in result or not result.get("analysisId"):
+            raise ValueError("Обновите сервер Atlas для получения полных страниц покрытия.")
+        return result
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def search_documentation(snapshotId: str, query: str, projectId: str | None = None,
@@ -503,7 +508,7 @@ def create_mcp(port: int = 8765, project_id: str | None = None, data_map_id: str
     register_reference_tools(server, request)
     register_pattern_tools(server, request)
     register_module_analysis_tools(server, request, selected_project)
-    register_debug_feedback_tools(server, request, selected_project)
+    register_debug_feedback_tools(server, request, selected_project, project_id, data_map_id)
     register_checkout_tools(server, request, project_id, data_map_id, search=transport.search_nodes)
     register_change_review_tools(server, request, base, project_id, data_map_id)
     register_position_context_tools(server, request, selected_project, project_id, data_map_id)

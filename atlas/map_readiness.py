@@ -74,7 +74,9 @@ def build_readiness(project, job=None):
     if status in ('running', 'queued'):
         current['wait'] = wait_advice(progress, status)
         eta = current['wait']['eta']
-    return {'projectId': project.get('id'), 'jobId': job.get('id'),
+    telemetry = {key: deepcopy(progress[key]) for key in
+                 ('timingsMs', 'publication', 'cancelRequested', 'stopReason', 'stoppedStage') if key in progress}
+    return {'projectId': project.get('id'), 'jobId': job.get('id'), **telemetry,
             'snapshotId': snapshot if status == 'completed' else None,
             'previousSnapshotId': snapshot if status != 'completed' else None,
             'stage': progress.get('stage') if status in ('running', 'queued') else current['map']['status'],

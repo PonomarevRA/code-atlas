@@ -15,6 +15,7 @@ import pytest
 
 from atlas.checkout_maps import CheckoutMaps
 from atlas.checkout_maps_api import register_checkout_routes
+from atlas.debug_feedback_api import register_debug_feedback_routes
 from atlas.position_context_api import register_position_context_routes
 from atlas.position_context_mcp import POSITION_CONTEXT_TOOLS, register_position_context_tools
 from atlas.store import StoreError
@@ -92,6 +93,7 @@ def position_api(tmp_path):
     app = FastAPI()
     register_checkout_routes(app, manager)
     register_position_context_routes(app, permanent, manager)
+    register_debug_feedback_routes(app, permanent, manager)
 
     @app.exception_handler(StoreError)
     async def store_error(request, error):

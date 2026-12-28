@@ -1,6 +1,52 @@
 """Diagnostic facts are separate from program declarations and executable relationships."""
 
+from collections import Counter
 from copy import deepcopy
+
+
+_IMPORT_REASONS = {
+    'FILE_SIZE_LIMIT': 'Файл больше 1 МиБ.',
+    'NAME_LIMIT': 'В файле больше 512 сочетаний имени импорта и номера строки.',
+    'NAME_LENGTH_LIMIT': 'Суммарная длина имён импорта превышает 16 384 символа.',
+    'EDGE_LIMIT': 'Достигнут предел в 100 000 добавленных связей.',
+    'NOT_SCANNED': 'Импорты не проверены после достижения предела в 100 000 связей.',
+    'SOURCE_CHANGED': 'Содержимое файла изменилось после чтения исходников.',
+    'SOURCE_UNAVAILABLE': 'Не удалось прочитать исходный файл.',
+    'UNSUPPORTED_ENCODING': 'Для разбора импортов требуется UTF-8.',
+    'SYNTAX_ERROR': 'Синтаксическая ошибка помешала разобрать файл.',
+    'INVALID_IMPORT': 'Не удалось определить модуль относительно корня проекта.',
+    'PARSE_LIMIT': 'Превышены возможности синтаксического анализатора.',
+}
+
+
+class PythonImportCoverage:
+    """Count each affected file once and keep a bounded sample separate from parser failures."""
+
+    def __init__(self):
+        """Start a fresh report for this snapshot, even when names come from the cache."""
+        self.counts = Counter()
+        self.issues = []
+
+    def record(self, file, source_id, code):
+        """Count one omission by reason and sample the affected file with its graph ID."""
+        self.counts[code] += 1
+        if len(self.issues) < 8:
+            shortened = len(file) > 160
+            path = '…' + file[-159:] if shortened else file
+            self.issues.append(dict(file=path, fileTruncated=shortened, sourceNodeId=source_id, code=code,
+                                    message=_IMPORT_REASONS[code]))
+
+    def summary(self):
+        """Return a bounded report of unchecked files. The number of missing edges is unknown."""
+        affected = sum(self.counts.values())
+        coverage = dict(relation='python-import', status='partial' if affected else 'complete',
+                        scope='static imports between unambiguous .py modules in the input inventory',
+                        affectedFileCount=affected, reasonCounts=dict(self.counts),
+                        issues=self.issues, truncated=affected > len(self.issues))
+        if affected:
+            coverage['message'] = ('Импорты Python извлечены частично. '
+                                   'Отсутствие связи не доказывает отсутствие зависимости.')
+        return coverage
 
 
 def diagnostic_summary(graph: dict) -> dict:
@@ -57,6 +103,7 @@ def diagnostic_summary(graph: dict) -> dict:
 def attach_diagnostics(graph: dict, diagnostics: dict) -> None:
     """
     Attach bounded diagnostic file nodes without inventing declarations or code edges.
+    Partial relations affect overall status while file counts remain the worker's own.
 
     Args:
         graph: Newly normalized graph owned by the build; mutated in place.
@@ -71,7 +118,8 @@ def attach_diagnostics(graph: dict, diagnostics: dict) -> None:
     published = deepcopy(diagnostics)
     if relations:
         published['relationCoverage'] = deepcopy(relations)
-        published['analysisStatus'] = 'partial'
+        if relations.get('status') != 'complete':
+            published['analysisStatus'] = 'partial'
     metadata['analysisDiagnostics'] = published
     ids = {node['id'] for node in graph['nodes']}
     for issue in diagnostics.get('issues', []):

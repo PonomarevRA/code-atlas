@@ -300,3 +300,45 @@ for (const id of Object.keys(elements())) assert.ok(html.includes(`id="coverage-
 assert.ok(!html.includes('onsubmit='));
 assert.ok(html.includes('href="/coverage.css"') && html.includes('src="/coverage-page.js"'));
 console.log('Coverage provenance, DOM paging, local filters, safe sources/URLs, auto-load and stale scope guards PASS');
+
+// Remote paging keeps URL state, identifiers and search matches identical to the server.
+const remoteFields = elements(), remoteCalls = [], states = [];
+const link = 'http://localhost/coverage.html?repo=p&snapshot=s&q=начальные&testId=feature';
+const remote = new CoveragePage(remoteFields, {
+  href: link,
+  history: { replaceState() {}, pushState(_, unused, url) { states.push(url); } },
+  fetcher: async (url, options) => {
+    assert.ok(!url.endsWith('/graph'));
+    if (url === '/api/projects') return response({ ...projectList, coverageView: 1 });
+    const body = JSON.parse(options.body);
+    remoteCalls.push(body);
+    const data = dataset({ nodeId: null, count: 0 });
+    const test = { ...data.tests[1], steps: [{ text: 'начальные данные' }] };
+    data.tests = body.view.query === 'начальные' ? [test] : [];
+    data.selection = { pageSize: 50, nodes: [], orderKeys: [], tests: { total: data.tests.length, page: 0 },
+      conditions: { total: 0, page: 0 } };
+    return response({ ...data, analysisId: 'revision' });
+  },
+});
+await remote.start();
+assert.equal(remoteCalls[0].view.testId, 'feature');
+assert.equal(remoteCalls[0].view.query, 'начальные');
+assert.ok(text(remoteFields.tests).includes('начальные данные'));
+assert.equal(remoteFields.tests.children[0].attributes['aria-current'], 'true');
+remoteFields.search.value = 'empty';
+remoteFields.search.listeners.input();
+assert.equal(remoteFields.results.hidden, false, 'input must keep focus while typing');
+await new Promise(resolve => setTimeout(resolve, 275));
+assert.equal(remoteCalls.at(-1).view.testId, null);
+assert.equal(remoteCalls.at(-1).view.testPage, 0);
+assert.equal(remoteCalls.at(-1).view.conditionPage, 0);
+assert.equal(remoteCalls.at(-1).view.analysisId, null);
+assert.ok(text(remoteFields.tests).includes('нет подходящих'));
+await remote.restore(link);
+assert.ok(text(remoteFields.tests).includes('начальные данные'));
+await remote.restore('http://localhost' + states.at(-1));
+assert.ok(text(remoteFields.tests).includes('нет подходящих'));
+
+remote.replaceUrl({ q: 'all', kind: 'all', tests: 'all', runtime: 'all' });
+assert.equal(remote.url.searchParams.get('q'), 'all');
+assert.equal(remote.url.searchParams.has('kind'), false);

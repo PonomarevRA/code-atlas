@@ -195,11 +195,17 @@ def test_utf8_response_budget_omits_whole_cases_with_explicit_truncation():
         name = str(index) + "я" * 480
         path = f"tests/{index}.py"
         cases.append(f'<testcase name="{name}" classname="{"к" * 500}" file="{path}" line="4"><failure>{"ж" * 1800}</failure></testcase>')
-        facts.append(fact(id=str(index) + "н" * 480, file=path))
+        facts.append(fact(id=str(index) + "н" * 480, file=path, name=name))
     value = build_feedback_package(report("".join(cases)), "s", facts, "b")
     assert value["truncated"] and 0 < len(value["items"]) < 20
     assert len(json.dumps(value, ensure_ascii=False).encode()) <= 64000
     assert all(item["sourceRefs"] for item in value["items"])
+
+
+def test_reported_line_alone_cannot_choose_another_test():
+    """An offset line from a producer must not link to the adjacent declaration."""
+    value = build_feedback_package(report(failure()), "s", [fact(name="test_previous")], "b")
+    assert not value["items"][0]["sourceRefs"]
 
 
 @pytest.mark.parametrize("body", [

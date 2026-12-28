@@ -73,6 +73,7 @@ def test_coverage_rejects_extra_inputs():
 @pytest.mark.parametrize('version, index, abi, supported', [
     ('0.1.0', 'CTI014', 1, True), ('0.1.0', 'CTI019', 1, True), ('0.1.0', 'CTI020', 1, True),
     ('0.1.0', 'CTI021', 1, True), ('0.1.1', 'CTI021', 1, True), ('0.1.1', 'CTI022', 1, False),
+    ('0.1.2', 'CTI021', 1, True), ('0.1.2', 'CTI022', 1, False), ('0.1.2', 'CTI021', 2, False),
     ('0.1.1', 'CTI021', 2, False), ('0.1.1', 'CTI021', True, False), ('0.2.0', 'CTI021', 1, False),
 ])
 def test_native_index_contract(tmp_path, monkeypatch, version, index, abi, supported):

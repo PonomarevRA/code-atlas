@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+from .build_progress import publication_rows
 from .snapshot_object_store import MAX_OBJECT_BYTES, canonical_bytes, read_object, write_object, write_encoded_object
 
 VERSION = 'atlas-snapshot-pages-v1'
@@ -46,7 +47,12 @@ def _logical_size(header, manifest):
 
 
 def write_pages(root: Path, header: dict, payload: dict, *, verified=None) -> dict:
-    """Write bounded pages in graph order, leaving publication to the atomic manifest writer."""
+    """
+    Write bounded pages in graph order, leaving publication to the atomic manifest writer.
+
+    Report completed batches only. BuildCancelled exits before returning a
+    manifest, including when a large row batch required multiple objects.
+    """
     encoded = canonical_bytes(header)
     if len(encoded) > MAX_HEADER_BYTES:
         raise ValueError('Snapshot header exceeds page budget')
@@ -59,6 +65,7 @@ def write_pages(root: Path, header: dict, payload: dict, *, verified=None) -> di
         rows = payload[key]
         for offset in range(0, len(rows), PAGE_ROWS):
             manifest[key].extend(_page(root, rows[offset:offset + PAGE_ROWS], verified))
+            publication_rows('paged-' + key, min(offset + PAGE_ROWS, len(rows)), len(rows))
     manifest['logicalBytes'] = _logical_size(header, manifest)
     validate(manifest)
     return manifest

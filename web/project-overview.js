@@ -177,6 +177,34 @@ export function createProjectOverview(root,{request=requestJson,onAction=()=>{},
   }
 
   /**
+   * Показывает пропуски связей отдельно от ошибок разбора файлов текущего снимка.
+   * @param {object} diagnostics Сводка для выбранного снимка с ограниченной выборкой пропусков.
+   */
+  function renderIssues(diagnostics){
+    const failures=Array.isArray(data.diagnostics?.issues)?data.diagnostics.issues:[];
+    const count=diagnostics.errorCount??failures.length;
+    const imports=diagnostics.imports;
+    let title='Проблемы ('+count+')';
+    if(imports){
+      title=count?title+' · '+imports.title:imports.title;
+      issueList.append(el('p',imports.message));
+      for(const sample of imports.samples){
+        issueList.append(analysisIssueCard({path:sample.file,code:sample.code,message:sample.message}));
+      }
+      if(imports.truncated)issueList.append(el('p','Показана часть файлов с пропусками импортов.','small muted'));
+    }
+    issues.hidden=false;
+    issues.querySelector('summary').textContent=title;
+    const visible=failures.slice(0,24);
+    for(const issue of visible){
+      issueList.append(analysisIssueCard(issue,{projectId:data.projectId,onNode:nodeId=>action('issue',{nodeId})}));
+    }
+    if(data.diagnostics?.truncated||failures.length>visible.length){
+      issueList.append(el('p','Список ограничен; показаны '+visible.length+'.','small muted'));
+    }
+  }
+
+  /**
    * Обновляет компактное назначение/действия и раскрываемые доказательства; сохраняет фокус и отдельный статус.
    * Старые данные удерживаются только при чтении того же project/snapshot; чужое содержимое очищается в sync.
    */
@@ -203,14 +231,7 @@ export function createProjectOverview(root,{request=requestJson,onAction=()=>{},
       });
       start.disabled=!data.snapshot.available;start.title=task.description;tasks.append(start);
     }
-    const failures=Array.isArray(data.diagnostics?.issues)?data.diagnostics.issues:[];
-    if(diagnostics.partial){
-      issues.hidden=false;
-      const count=diagnostics.errorCount??failures.length;
-      issues.querySelector('summary').textContent='Проблемы ('+count+')';
-      for(const issue of failures.slice(0,24))issueList.append(analysisIssueCard(issue,{projectId:data.projectId,onNode:nodeId=>action('issue',{nodeId})}));
-      if(data.diagnostics?.truncated||failures.length>24)issueList.append(el('p','Список ограничен; показаны '+Math.min(failures.length,24)+'.','small muted'));
-    }
+    if(diagnostics.partial)renderIssues(diagnostics);
     if(data.suggestedStarts.length||data.readingNotes?.length)renderStarts();
     const purpose=el('section');purpose.append(el('h3','Что делает проект'));
     purpose.append(el('p',data.purpose?.text || 'Назначение не описано в сохранённых источниках. Название папки не считается описанием проекта.'));

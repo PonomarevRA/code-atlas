@@ -12,7 +12,23 @@ function callable(node) {
     || (node.kind === 'symbol' && /\([^)]*\)/.test(String(node.label || '')));
 }
 
-/** Отдельная страница чтения: первоначальный/явный анализ, отмена старых запросов и локальные фильтры. */
+/** Восстанавливает одинаковые фильтры при первом открытии и переходах по истории. */
+function readFilters(url) {
+  return {
+    search: (url.searchParams.get('q') || '').slice(0, 500),
+    kind: ['if', 'switch', 'loop'].includes(url.searchParams.get('kind')) ? url.searchParams.get('kind') : 'all',
+    runtime: ['unknown', 'partial', 'uncovered', 'covered'].includes(url.searchParams.get('runtime')) ? url.searchParams.get('runtime') : 'all',
+    testKind: ['unit', 'gherkin'].includes(url.searchParams.get('tests')) ? url.searchParams.get('tests') : 'all',
+  };
+}
+
+/** Страница из URL является закладкой и может быть устаревшей. */
+function pageNumber(value) {
+  const number = Number(value);
+  return Number.isInteger(number) && number >= 0 && number <= 100000 ? number : 0;
+}
+
+/** Отдельная страница чтения: закладки, фильтры и отмена устаревших запросов. */
 export class CoveragePage {
   constructor(elements, options = {}) {
     this.elements = elements;
@@ -24,19 +40,15 @@ export class CoveragePage {
     this.mapTargets = new Map();
     this.context = { projectId: this.url.searchParams.get('repo'), snapshotId: this.url.searchParams.get('snapshot'), nodeId: this.url.searchParams.get('node') };
     this.revision = 0;
-    this.filters = {
-      search: (this.url.searchParams.get('q') || '').slice(0, 500),
-      kind: ['if', 'switch', 'loop'].includes(this.url.searchParams.get('kind')) ? this.url.searchParams.get('kind') : 'all',
-      runtime: ['unknown', 'partial', 'uncovered', 'covered'].includes(this.url.searchParams.get('runtime')) ? this.url.searchParams.get('runtime') : 'all',
-      testKind: ['unit', 'gherkin'].includes(this.url.searchParams.get('tests')) ? this.url.searchParams.get('tests') : 'all',
-    };
+    this.filters = readFilters(this.url);
     this.view = new CoverageView({
       summary: elements.summary, warnings: elements.warnings, conditions: elements.conditions,
       count: elements.count, pagination: elements.pagination, detail: elements.detail,
       tests: elements.tests, testsCount: elements['tests-count'],
     }, {
       onSelect: id => this.replaceUrl({ condition: id }),
-      onPage: page => this.replaceUrl({ page }),
+      onPage: page => this.paged ? this.navigate({ page, condition: null }) : this.replaceUrl({ page }),
+      onTestPage: testPage => this.navigate({ testPage, testId: null }),
       onRuntimeFilter: status => {
         elements.runtime.value = status;
         this.filter();
@@ -52,7 +64,7 @@ export class CoveragePage {
     elements.analyze.addEventListener('click', () => this.analyze());
     elements.project.addEventListener('change', () => {
       this.context = { projectId: elements.project.value, snapshotId: null, nodeId: null };
-      this.replaceUrl({ repo: this.context.projectId, snapshot: null, node: null, condition: null, page: null });
+      this.replaceUrl({ repo: this.context.projectId, snapshot: null, node: null, condition: null, testId: null, page: null, testPage: null });
       this.loadProject(false);
     });
     elements['clear-scope'].addEventListener('click', () => {
@@ -71,15 +83,48 @@ export class CoveragePage {
     }
     this.view.setFilters(this.filters);
     this.updateScope();
+    globalThis.addEventListener?.('popstate', () => this.restore(globalThis.location.href));
   }
 
-  /** Меняет адрес текущей страницы; фильтры и выбор условия не добавляют записи в историю браузера. */
-  replaceUrl(values) {
+  /** Повторно проверяет проект и версию перед восстановлением закладки. */
+  async restore(href) {
+    this.url = new URL(href);
+    const params = this.url.searchParams;
+    this.context = { projectId: params.get('repo'), snapshotId: params.get('snapshot'), nodeId: params.get('node') };
+    this.filters = readFilters(this.url);
+    for (const field of ['search', 'kind', 'runtime']) this.elements[field].value = this.filters[field];
+    this.elements['test-kind'].value = this.filters.testKind;
+    this.elements.reports.value = params.getAll('report').join('\n');
+    await this.start();
+  }
+
+  /** Передаёт версию только при продолжении уже загруженной выборки. */
+  async navigate(changes, continuing = true) {
+    this.replaceUrl(changes, true);
+    const request = this.requestStart('Загружаем страницу…', true);
+    try {
+      const paths = coverageReportPaths(this.elements.reports.value);
+      await this.analysis(request, paths, continuing ? this.view.data?.analysisId : null);
+    } catch (error) {
+      if (request.revision === this.revision) {
+        this.invalidate();
+        this.elements.analyze.disabled = false;
+        this.elements.status.textContent = error.message + ' Нажмите «Анализировать», чтобы обновить данные.';
+      }
+    } finally {
+      if (request.revision === this.revision) this.elements.analyze.disabled = false;
+    }
+  }
+
+  /** При смене выборки можно вернуться к предыдущим фильтрам через историю браузера. */
+  replaceUrl(values, push = false) {
     for (const [key, value] of Object.entries(values)) {
-      if (value == null || value === '' || value === 'all' || value === 0) this.url.searchParams.delete(key);
+      const isDefault = value === 'all' && ['kind', 'runtime', 'tests'].includes(key);
+      if (value == null || value === '' || isDefault || value === 0) this.url.searchParams.delete(key);
       else this.url.searchParams.set(key, String(value));
     }
-    this.history?.replaceState(this.history.state, '', this.url.pathname + this.url.search + this.url.hash);
+    const method = push && this.history?.pushState ? 'pushState' : 'replaceState';
+    this.history?.[method](this.history.state, '', this.url.pathname + this.url.search + this.url.hash);
   }
 
   /** Проверенные пути сохраняются при перезагрузке; черновой ввод не меняет применённые пути в URL. */
@@ -90,17 +135,19 @@ export class CoveragePage {
   }
 
   /** Отбрасывает старые ответы, даже если транспорт не обработал AbortSignal. */
-  invalidate() {
+  invalidate(keepFilters = false) {
+    clearTimeout(this.searchTimer);
     this.revision += 1;
     this.controller?.abort();
-    this.elements.results.hidden = true;
+    this.elements.results.hidden = !keepFilters;
+    this.elements.results.setAttribute('aria-busy', String(keepFilters));
     this.view.sourceRevision += 1;
     return this.revision;
   }
 
   /** Один controller отменяет карту и анализ вместе, сохраняя согласованность снимка. */
-  requestStart(message) {
-    const revision = this.invalidate();
+  requestStart(message, keepFilters = false) {
+    const revision = this.invalidate(keepFilters);
     this.controller = new AbortController();
     this.elements.analyze.disabled = true;
     this.elements.status.textContent = message;
@@ -124,6 +171,7 @@ export class CoveragePage {
     try {
       const data = await this.json('/api/projects', { signal: request.signal });
       if (request.revision !== this.revision) return;
+      this.paged = data.coverageView === 1;
       this.projects = (data.projects || []).filter(project => project.snapshotId);
       this.elements.project.replaceChildren();
       const placeholder = el('option', 'Выберите проект');
@@ -152,8 +200,27 @@ export class CoveragePage {
     }
   }
 
-  /** Читает существующий graph API; устаревший снимок требует явного обновления анализа. */
-  async graph(request, expectedSnapshot = null) {
+  /** На старом сервере локаторы доступны только через полный граф. */
+  async graph(request, expectedSnapshot = null, refresh = false) {
+    if (this.paged) {
+      if (refresh) {
+        const data = await this.json('/api/projects', { signal: request.signal });
+        if (request.revision !== this.revision) return null;
+        this.projects = data.projects || [];
+      }
+      const current = this.projects.find(item => item.id === this.context.projectId);
+      if (!current?.snapshotId) throw new Error('У проекта нет опубликованной карты.');
+      if (expectedSnapshot && current.snapshotId !== expectedSnapshot) {
+        throw new Error('Снимок из ссылки устарел. Нажмите «Анализировать», чтобы обновить карту.');
+      }
+      this.nodes.clear();
+      this.mapTargets.clear();
+      this.view.data = null;
+      this.context.snapshotId = current.snapshotId;
+      this.replaceUrl({ repo: current.id, snapshot: current.snapshotId, node: this.context.nodeId });
+      this.updateScope();
+      return current;
+    }
     const graph = await this.json(`/api/projects/${encodeURIComponent(this.context.projectId)}/graph`, { signal: request.signal });
     if (request.revision !== this.revision) return null;
     const snapshot = graph.metadata?.snapshotId;
@@ -193,7 +260,7 @@ export class CoveragePage {
     }
     const request = this.requestStart('Анализируем текущий снимок…');
     try {
-      if (!await this.graph(request)) return;
+      if (!await this.graph(request, null, true)) return;
       await this.analysis(request, paths);
     } catch (error) {
       if (request.revision === this.revision) this.elements.status.textContent = error.message;
@@ -203,37 +270,71 @@ export class CoveragePage {
   }
 
   /** Область привязана к raw методу; результат отчёта не выводится из статических кандидатов тестов. */
-  async analysis(request, reportPaths) {
+  async analysis(request, reportPaths, analysisId = null) {
     const context = { ...this.context };
-    if (context.nodeId && !callable(this.nodes.get(context.nodeId))) {
+    if (!this.paged && context.nodeId && !callable(this.nodes.get(context.nodeId))) {
       throw new Error('Цепочка доступна для метода текущей карты. Нажмите «Весь репозиторий», чтобы изменить область.');
     }
     this.replaceReports(reportPaths);
     this.elements.status.textContent = 'Читаем условия, тесты и локальные отчёты…';
     const body = { snapshotId: context.snapshotId, reportPaths };
     if (context.nodeId) body.nodeId = context.nodeId;
+    const params = this.url.searchParams;
+    if (this.paged) {
+      body.view = {
+        query: this.filters.search, kind: this.filters.kind, runtimeStatus: this.filters.runtime,
+        testKind: this.filters.testKind, conditionId: params.get('condition'), testId: params.get('testId'),
+        conditionPage: pageNumber(params.get('page')), testPage: pageNumber(params.get('testPage')), analysisId,
+      };
+    }
     const data = await this.json(`/api/projects/${encodeURIComponent(context.projectId)}/test-coverage`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: request.signal,
     });
     if (request.revision !== this.revision) return;
     if (data.snapshotId !== context.snapshotId || (data.projectId && data.projectId !== context.projectId)
         || (data.scope?.nodeId || null) !== (context.nodeId || null)) throw new Error('Ответ относится к другой области или снимку. Повторите анализ.');
+    if (this.paged) {
+      if (!data.selection || !data.analysisId) throw new Error('Сервер не вернул версию страницы. Обновите Atlas.');
+      if (data.selection.filtersCleared) {
+        this.replaceUrl({ q: null, kind: null, runtime: null, tests: null });
+        this.filters = readFilters(this.url);
+        this.elements.search.value = '';
+        this.elements.kind.value = this.elements.runtime.value = this.elements['test-kind'].value = 'all';
+      }
+      const { nodes, orderKeys, orderOmitted } = data.selection;
+      this.nodes = new Map(nodes.map(node => [node.id, node]));
+      this.mapTargets = orderOmitted ? new Map() : coverageMapTargets([...nodes, ...orderKeys]);
+      if (context.nodeId && !callable(this.nodes.get(context.nodeId))) {
+        throw new Error('Для просмотра цепочки выберите метод текущей карты.');
+      }
+      this.updateScope();
+    }
     this.view.setData(data, context, new Set(this.nodes.keys()), {
-      conditionId: this.url.searchParams.get('condition'), page: this.url.searchParams.get('page'),
+      conditionId: params.get('condition'), testId: params.get('testId'), page: params.get('page'),
       mapTargets: this.mapTargets,
     });
     this.view.setFilters(this.filters, { resetPage: false });
-    this.replaceUrl({ condition: this.view.selectedId, page: this.view.page });
+    this.replaceUrl({ condition: this.view.selectedId, page: this.view.page, testPage: this.view.testPage });
+    this.elements.results.setAttribute('aria-busy', 'false');
     this.elements.results.hidden = false;
+    if (params.get('testId')) this.elements.tests.querySelector?.('[aria-current]')?.scrollIntoView({ block: 'nearest' });
     this.elements.status.textContent = data.status === 'ready' ? 'Анализ завершён.' : 'Анализ завершён с ограничениями. Проверьте предупреждения.';
+    if (data.selection?.filtersCleared) this.elements.status.textContent += ' Для точного перехода сняты несовместимые фильтры.';
     this.elements.provenance.textContent = `Снимок: ${data.snapshotId} · ${data.analyzerVersion} · источник: ${data.sourceKind}. Анализ не запускает тесты.`;
     this.elements.analyze.textContent = 'Повторить анализ';
   }
 
-  /** Фильтры перерисовывают готовый ответ и заменяют query-параметры без повторного анализа. */
+  /** Сбрасывает обе страницы и отбрасывает запоздалые ответы при быстром вводе. */
   filter() {
     this.filters = { search: this.elements.search.value.slice(0, 500), kind: this.elements.kind.value,
       runtime: this.elements.runtime.value, testKind: this.elements['test-kind'].value };
+    if (this.paged && this.context.snapshotId && this.view.data) {
+      this.invalidate(true);
+      const changes = { q: this.filters.search, kind: this.filters.kind, runtime: this.filters.runtime,
+        tests: this.filters.testKind, page: null, testPage: null, condition: null, testId: null };
+      this.searchTimer = setTimeout(() => this.navigate(changes, false), 200);
+      return;
+    }
     this.view.setFilters(this.filters);
     this.replaceUrl({ q: this.filters.search, kind: this.filters.kind, runtime: this.filters.runtime, tests: this.filters.testKind, page: null });
   }

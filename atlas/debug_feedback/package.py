@@ -17,13 +17,17 @@ def _source_candidates(case, facts, snapshot_id):
     for fact in facts:
         if not isinstance(fact, dict) or fact.get("snapshotId") != snapshot_id:
             continue
+        if fact.get("caseIndex", case.index) != case.index:
+            continue
         file, path_status = safe_path(fact.get("file", "")) if isinstance(fact.get("file", ""), str) else (None, "invalid")
         if path_status != "relative":
             continue
         if case.file is not None:
             line_matches = (type(fact.get("line")) is int and fact["line"] == case.line)
-            matches = file == case.file and (line_matches if case.line is not None
-                                             else fact.get("name") == case.name)
+            # Some runners use a zero-based line. Never bind a different declaration
+            # just because its one-based line happens to equal that value.
+            matches = (file == case.file and fact.get("name") == case.name
+                       and (case.line is None or line_matches))
         else:
             matches = bool(case.class_name) and fact.get("className") == case.class_name and fact.get("name") == case.name
         if matches:
@@ -32,7 +36,7 @@ def _source_candidates(case, facts, snapshot_id):
 
 
 def build_feedback_package(report: JUnitReport, snapshot_id: str, source_facts: list[dict],
-                           build_id: str | None = None) -> dict:
+                           build_id: str | None = None, *, offset=0, limit=MAX_PACKAGE_CASES) -> dict:
     """
     Build read-only evidence from an immutable report and trusted captured graph facts.
 
@@ -58,7 +62,7 @@ def build_feedback_package(report: JUnitReport, snapshot_id: str, source_facts: 
         reasons.append("report-build-stale")
     failures = [case for case in report.cases if case.status in {"failure", "error", "unknown"}]
     items = []
-    for case in failures[:MAX_PACKAGE_CASES]:
+    for case in failures[offset:offset + min(limit, MAX_PACKAGE_CASES)]:
         item = case.to_dict()
         item["sourceRefs"] = []
         item["sourceLinkStatus"] = "unknown"
@@ -91,13 +95,14 @@ def build_feedback_package(report: JUnitReport, snapshot_id: str, source_facts: 
               "reportHash": report.report_hash, "snapshotId": snapshot_id, "buildId": build_id,
               "reportedSnapshotId": report.snapshot_id, "reportedBuildId": report.build_id,
               "identityProvenance": "caller-supplied-report-binding; static snapshot supplied by host",
-              "executionVerified": False, "sourceKind": "imported-junit-xml",
+              "executionVerified": False, "sourceKind": f"imported-{report.report_format}-xml",
               "resultsPresent": bool(report.cases), "sourceFactsCount": len(source_facts),
               "sourceCoverage": "provided captured scope; not a completeness proof",
               "summary": report.summary(), "items": items,
-              "truncated": len(items) < len(failures) or any(item["detailsTruncated"] for item in items),
+              "truncated": offset + len(items) < len(failures) or any(item["detailsTruncated"] for item in items),
               "unknownReasons": reasons, "interpretation": "Reported outcomes and static candidates, not runtime binding proof.",
               "diagnosticsPolicy": "Common credentials masked; system-out omitted. Review before sharing; no complete secret-detection guarantee."}
+    result["pagination"] = {"offset": offset, "total": len(failures)}
     while len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > MAX_PACKAGE_BYTES and items:
         items.pop()
         result["truncated"] = True

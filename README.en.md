@@ -1,6 +1,6 @@
 # Code Atlas
 
-[Atlas 0.1.18](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.18) · [Analyzer reports and Git co-changes](docs/report-layers.md) · [Full Map routes](docs/full-map-journeys.md)
+[Atlas 0.1.19](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.19) · [Analyzer reports and Git co-changes](docs/report-layers.md) · [Full Map routes](docs/full-map-journeys.md)
 
 [Русский](README.md) · **English**
 

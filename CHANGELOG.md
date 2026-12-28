@@ -4,6 +4,24 @@ For each stable version, record one to five short user-facing changes in Russian
 
 Для каждой стабильной версии добавляйте от одного до пяти коротких пунктов на русском и английском. Опишите, что пользователь сможет сделать или что стало работать лучше. Инструкции по установке и внутренние изменения ведите отдельно.
 
+## [0.1.19]
+
+### Русский
+
+- Из отчётов JUnit и TRX можно перейти к строке сбоя на карте проекта или временной карте. Для TRX Atlas сначала проверяет стек вызовов.
+- Страницы тестового покрытия привязаны к одному анализу. Если карта обновилась, Atlas предложит повторить запрос.
+- Для Python карта сохраняет больше связей между импортами. Сводка показывает, какие файлы анализатор пропустил и почему.
+- При сборке карты виднее прогресс. Длинные ответы MCP можно получать по частям.
+- При чтении архива Code Tree 0.1.2 проверяет согласованность страниц и отклоняет повреждённые данные.
+
+### English
+
+- Follow JUnit and TRX failures to source lines on project and temporary checkout maps. Atlas checks the TRX stack trace first.
+- Coverage pages stay tied to one analysis. If the map changes, Atlas asks you to restart the query.
+- Python maps retain more import relationships. The input summary explains which files the analyzer skipped and why.
+- Track map builds more closely and page through long MCP responses.
+- Code Tree 0.1.2 checks archive page consistency and rejects corrupt data.
+
 ## [0.1.18]
 
 ### Русский

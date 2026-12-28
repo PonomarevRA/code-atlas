@@ -94,8 +94,10 @@ def test_sized_pages_never_skip_tail_and_duplicate_ascii_envelope_fits():
         row['condition']='Русское условие'*100
         row['methodLabel']='метод'*200
     offset=0;seen=[];pages=0
+    version=None
     while True:
-        page=project_test_coverage(raw,{'section':'conditions','offset':offset,'limit':40},BASE)
+        page=project_test_coverage(raw,{'section':'conditions','offset':offset,'limit':40,'analysisId':version},BASE)
+        version=page['analysisId']
         rendered,envelope=_rendered_size(page)
         assert rendered<=30000 and envelope<=64000
         ids=[row['id'] for row in page['records']]
@@ -225,3 +227,11 @@ def test_oversized_identity_fields_and_lists_are_unavailable_not_sliced():
     assert {'nodeId','steps[0].bindings.nodeId','staticTargetIds[1]'}<=set(detail['fieldsOmitted'])
     # No result contains the syntactically valid-looking 1024-character prefix of the oversized identity.
     assert identifier[:1024] not in json.dumps(condition) and identifier[:1024] not in json.dumps(detail)
+
+
+def test_literal_all_query_is_not_a_default_enum_in_bookmarks():
+    """Free text remains searchable even when it spells a filter default."""
+    from urllib.parse import parse_qs, urlsplit
+    page = project_test_coverage(inventory(), {'section': 'tests', 'query': 'all'}, BASE)
+    params = parse_qs(urlsplit(page['coverageUrl']).query)
+    assert params['q'] == ['all'] and 'kind' not in params and 'tests' not in params

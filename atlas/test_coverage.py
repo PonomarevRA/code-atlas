@@ -221,7 +221,7 @@ def bound_response(result: dict, limit: int) -> None:
         result["returned"][largest] = len(result[largest])
 
 
-def build_test_coverage(root: Path, graph: dict, snapshot_id: str, node_id: str | None = None, report_paths: list[str] | None = None) -> dict:
+def analyze_test_coverage(root: Path, graph: dict, snapshot_id: str, node_id: str | None = None, report_paths: list[str] | None = None) -> dict:
     """Builds bounded current-source inventory against one immutable graph; invalid inputs raise TestCoverageError."""
     if not isinstance(snapshot_id, str) or not snapshot_id or len(snapshot_id) > 200:
         raise TestCoverageError("snapshotId обязателен.")
@@ -295,5 +295,12 @@ def build_test_coverage(root: Path, graph: dict, snapshot_id: str, node_id: str 
         "sourceFacts": [{"file": file, **fact} for file, fact in sorted(source["fileFacts"].items())],
         "stats": {"sourceFiles": len(budget.files), "sourceBytes": budget.bytes,
             "reportBytes": report_data["bytes"], "graphWalkSteps": work["steps"], "scopeNodes": len(scope_paths)}}
-    bound_response(result, limits["maxResponseBytes"])
+    return result
+
+
+def build_test_coverage(root: Path, graph: dict, snapshot_id: str, node_id: str | None = None,
+                        report_paths: list[str] | None = None) -> dict:
+    """Keep the original HTTP inventory bounded independently of filtered pages."""
+    result = analyze_test_coverage(root, graph, snapshot_id, node_id, report_paths)
+    bound_response(result, result["limits"]["maxResponseBytes"])
     return result

@@ -149,6 +149,11 @@ description: "Найти реализацию, связи, тесты и вли�
 
 ## Специальные запросы
 
+Если упали тесты и есть JUnit XML или .NET TRX, начни с `prepare_checkout_test_feedback`
+для временной карты или `prepare_test_feedback` для проекта. Передай путь `reportPath`
+от корня карты, `reportId`, `snapshotId` и `contextLines=1`. Проверь `navigation.focus`
+и `navigation.nextCall`. [Привязка запуска и ограничения](references/navigation.md#ошибки-тестов).
+
 - Для обзора через `get_checkout_brief`, неполного анализа, полей, крупных файлов,
   зависимостей по позиции и поиска тестов см. [навигацию](references/navigation.md).
   Описания тестов и покрытие условий проверяй отдельно от запуска тестов.

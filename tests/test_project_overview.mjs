@@ -103,6 +103,33 @@ console.log('Project overview literal evidence, source task actions, snapshot gu
 }
 assert.throws(()=>validateOverview(dto(),{projectId:'a',snapshotId:null}),'a formerly unbuilt registration cannot silently borrow a new snapshot');
 
+/** Missing static imports are not file failures. A corrected snapshot clears the warning. */
+{
+  const h=harness(),value=dto();
+  const reason='Файл больше 1 МиБ.';
+  const sample={file:'<sample>.py',code:'FILE_SIZE_LIMIT',message:reason};
+  value.diagnostics={version:1,analysisStatus:'partial',errorCount:0,failedFileCount:0,issues:[],
+    relationCoverage:{relation:'python-import',status:'partial',affectedFileCount:12,
+      message:'Отсутствие связи не доказывает отсутствие зависимости.',issues:Array(12).fill(sample),truncated:true}};
+  h.controller.sync({project:{id:'a'},snapshotId:value.snapshotId});
+  h.requests[0].resolve(value);await flush();
+  assert.equal(h.issues.hidden,false);
+  assert.match(h.issueSummary.textContent,/Импорты Python.*12/);
+  assert.doesNotMatch(h.issueSummary.textContent,/Проблемы \(0\)/);
+  const cards=h.issueList.children.filter(node=>node.tagName==='ARTICLE');
+  assert.equal(cards.length,8);
+  assert(cards[0].children.some(node=>node.textContent==='<sample>.py'));
+  assert(cards[0].children.some(node=>node.textContent===reason));
+  assert(h.issueList.children.some(node=>node.textContent?.includes('часть файлов')));
+  const fixed=dto('a','new');
+  fixed.diagnostics={version:1,analysisStatus:'complete',relationCoverage:{relation:'python-import',status:'complete'}};
+  h.controller.sync({project:{id:'a'},snapshotId:fixed.snapshotId});
+  h.requests[1].resolve(fixed);await flush();
+  assert.equal(h.issues.hidden,true);
+  assert.equal(h.issueList.children.length,0);
+  h.controller.dispose();
+}
+
 {
   const h=harness();
   h.controller.sync({project:{id:'a'},snapshotId:'a-snapshot'});
