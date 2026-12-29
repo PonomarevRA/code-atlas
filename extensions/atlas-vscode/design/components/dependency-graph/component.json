@@ -1,0 +1,53 @@
+{
+  "id": "dependency-graph",
+  "title": "Зависимости символа",
+  "purpose": "Показать входящие и исходящие связи выбранного метода или переменной и перейти к исходной строке.",
+  "states": [
+    "empty",
+    "loading",
+    "method",
+    "value",
+    "references",
+    "partial",
+    "error"
+  ],
+  "locations": [
+    "src/webview.js",
+    "media/graph.js",
+    "media/graph.css",
+    "src/extension.js"
+  ],
+  "tags": [
+    "vscode",
+    "graph",
+    "navigation"
+  ],
+  "baseComponentIds": [],
+  "notes": "Встроенная панель VS Code с цветами активной темы и локальными SVG. Проверены тёмная и светлая темы, клавиатура, принудительные цвета и увеличение текста в Chromium. Проверено выполнение команд в VS Code.",
+  "codeFacts": [
+    {
+      "path": "src/webview.js",
+      "symbol": "render",
+      "revision": "8bea9616785164f591957a7f90cdace28849020ac21ffc4a49c5c93b9ce587ee",
+      "evidence": "Раздельные группы направлений, скрытие выбора глубины у ссылок и одношаговых выражений."
+    },
+    {
+      "path": "media/graph.js",
+      "symbol": "draw",
+      "revision": "83bbc99bb8322ad6cd5e93de1b4f660f0abd74778f88afac5cc8892a47986621",
+      "evidence": "Ветви проходят через центры узлов при переносе текста и смене ширины."
+    },
+    {
+      "path": "media/graph.css",
+      "symbol": ":root",
+      "revision": "70320b34bcbd5c13567ad4e3aa1e540b226c3e0ea4d50e0a45cea66cad886a0c",
+      "evidence": "Ширина панели 320 и 480 пикселей, шрифт 13 и 26 пикселей."
+    },
+    {
+      "path": "src/extension.js",
+      "symbol": "DependencyView",
+      "revision": "de5bf269b943602278e0a4cfa383ecc50f42ea47e16c09afb97f32a996206b94",
+      "evidence": "Выбранная позиция и её граф обновляются после правки и сохранения. Скрытая панель откладывает повторный поиск."
+    }
+  ]
+}

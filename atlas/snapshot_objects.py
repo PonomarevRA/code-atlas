@@ -78,9 +78,12 @@ def _pack_edges(edges: list[dict]) -> dict:
     return {'endpoints': names, 'rows': rows}
 
 
-def _unpack_edges(payload: object) -> list[dict]:
+def _unpack_edges(payload: object) -> list[tuple[dict, int]]:
     """
-    Validate the local endpoint table and restore original edge attributes and duplicates.
+    Restore each ordered edge with its exact compact JSON size, excluding separators.
+
+    The chunk expansion check already measures every field. Carry the byte count
+    with the row so the graph-wide check need not serialize the restored edge again.
     """
     if not isinstance(payload, dict) or set(payload) != {'endpoints', 'rows'}:
         raise ValueError('Invalid snapshot edge chunk')
@@ -103,7 +106,8 @@ def _unpack_edges(payload: object) -> list[dict]:
         expanded += row_size + (1 if result else 0)
         if expanded > MAX_EXPANDED_BYTES:
             raise ValueError('Snapshot edge expansion exceeds budget')
-        result.append({'source': names[row[0]], 'target': names[row[1]], **row[2]})
+        edge = {'source': names[row[0]], 'target': names[row[1]], **row[2]}
+        result.append((edge, row_size))
     return result
 
 
@@ -311,7 +315,7 @@ def _references(manifest: dict):
 
 def _read_collection(root: Path, collection: dict, *, edges: bool):
     """
-    Load one collection and reject duplicate, missing or out-of-range order coordinates.
+    Yield raw node rows or (edge, byte count) pairs in validated manifest order.
     """
     references = collection['chunks']
     remaining = [reference['count'] for reference in references]
@@ -421,8 +425,8 @@ def read_snapshot(path: Path, *, projection=None, project_page=None) -> dict:
             projection.reduce_node(node)
         nodes.append(node)
     edges, edge_bytes = [], 0
-    for edge in _read_collection(root, manifest['edges'], edges=True):
-        edge_bytes += _json_size(edge) + (1 if edges else 0)
+    for edge, row_size in _read_collection(root, manifest['edges'], edges=True):
+        edge_bytes += row_size + (1 if edges else 0)
         if logical_base + node_bytes + edge_bytes > logical_limit:
             raise ValueError('Snapshot edge expansion exceeds budget')
         edges.append(edge)

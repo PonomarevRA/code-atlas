@@ -5,8 +5,6 @@ mountLoadingStatus(document);
 import { colorSchemePicker } from './color-scheme.js';
 import { menuViewportPlacement } from './menu-placement.js';
 let menuRevision = 0;
-const referencePages = new Set(['/documents.html', '/language-docs.html', '/library-docs.html',
-  '/wiki.html', '/artifacts.html', '/engine-setup.html', '/technical.html']);
 const mapRouteKey = 'atlas-reference-map-return';
 
 /** Remembers this tab's last map route. A direct visit falls back to the map home. */
@@ -26,11 +24,10 @@ function mapReturnHref() {
   return '/';
 }
 
-/** Moves the existing page menu out of the header and provides a visible map shortcut. */
+/** Reuse the map's rail on every Atlas page. Standalone snapshots keep their own header. */
 function mountReferenceRail() {
-  if (!referencePages.has(location.pathname)) return;
   const target = document.querySelector('[data-atlas-menu]');
-  if (!target) return;
+  if (!target || target.classList.contains('workspace-pages') || document.body.classList.contains('saved-view-page')) return;
   const rail = document.createElement('aside');
   rail.className = 'atlas-reference-rail';
   const back = document.createElement('a');
@@ -79,6 +76,7 @@ async function renderMenu(locale) {
     const summary = document.createElement('summary');
     if (target.dataset.atlasMenu === 'settings') {
       menu.classList.add('atlas-menu-icon');
+      menu.name = 'atlas-rail-menu';
       summary.setAttribute('aria-label', labels.menu); summary.title = labels.menu;
       const icon = document.createElement('span'); icon.textContent = '⚙\uFE0E'; icon.setAttribute('aria-hidden', 'true');
       summary.append(icon);
@@ -102,6 +100,7 @@ async function renderMenu(locale) {
       nav.append(link);
     }
     const appearance = document.createElement('a'); appearance.href = '/appearance.html'; appearance.textContent = locale === 'ru' ? 'Оформление' : 'Appearance';
+    if (location.pathname === '/appearance.html') appearance.setAttribute('aria-current', 'page');
     const modules = document.createElement('a'); modules.href = '/module-analysis.html';
     const selectedRepo = new URLSearchParams(location.search).get('repo');
     if (selectedRepo) modules.href += '?repo=' + encodeURIComponent(selectedRepo);
@@ -110,7 +109,8 @@ async function renderMenu(locale) {
     nav.append(modules);
     nav.append(appearance);
     menu.append(summary, nav);
-    menu.addEventListener('toggle', () => fitMenu(menu));
+    menu.addEventListener('keydown', closeOnEscape);
+    if (!menu.classList.contains('atlas-menu-icon')) menu.addEventListener('toggle', () => fitMenu(menu));
     const wiki = wikiShortcut(locale); target.replaceChildren(wiki, menu);
     await colorSchemePicker(nav);
   }
@@ -130,7 +130,7 @@ function fitMenu(menu) {
 
 /** Resize сохраняет открытые пункты доступными без изменения состояния меню и фокуса. */
 window.addEventListener('resize', () => {
-  for (const menu of document.querySelectorAll('.atlas-menu[open]')) fitMenu(menu);
+  for (const menu of document.querySelectorAll('.atlas-menu[open]:not(.atlas-menu-icon)')) fitMenu(menu);
 });
 
 /** Постоянная звёздочка открывает руководство без зависимости от выбранной карты или индекса. */
@@ -142,18 +142,23 @@ function wikiShortcut(locale) {
   return link;
 }
 
-/** Клик вне меню закрывает список, не меняя выбранный узел и состояние панелей. */
-document.addEventListener('click', event => {
+/** Dismiss on Tab and pointer use, including clicks on labels that do not take focus. */
+function dismissOutside(event) {
   for (const menu of document.querySelectorAll('.atlas-menu[open]')) {
     if (!menu.contains(event.target)) menu.open = false;
   }
-});
-/** Escape возвращает фокус к кнопке меню; native summary поддерживает Enter/Space. */
-document.addEventListener('keydown', event => {
+}
+document.addEventListener('focusin', dismissOutside);
+document.addEventListener('click', dismissOutside);
+
+/** Handle Escape before the workspace can close a drawer behind the menu. */
+function closeOnEscape(event) {
   if (event.key !== 'Escape' || event.defaultPrevented) return;
-  const menu = event.target.closest?.('.atlas-menu[open]');
-  if (!menu) return;
-  menu.open = false; menu.querySelector('summary').focus(); event.preventDefault();
-});
+  const menu = event.currentTarget;
+  if (!menu.open) return;
+  event.preventDefault();
+  menu.open = false;
+  menu.querySelector('summary').focus({ preventScroll: true });
+}
 document.addEventListener('atlas-locale-change', event => renderMenu(event.detail));
 await renderMenu(document.documentElement.lang === 'en' ? 'en' : 'ru');

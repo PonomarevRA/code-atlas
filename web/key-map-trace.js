@@ -2,6 +2,9 @@ import {el} from './dom.js';
 import {createButton} from './vendor/ag-design/index.js';
 import {journeySaveForm, MAX_VIEW_NODES} from './key-map-journey.js';
 import {journeyLabels} from './key-map-journey-labels.js';
+import {appendAnalysis, routeInspector} from './key-map-route.js';
+import {routeLabels} from './key-map-route-labels.js';
+import {routeSteps} from './key-map-route-model.js';
 
 /**
  * Capture traversal settings independently of a mutable viewport or inspector.
@@ -51,8 +54,9 @@ function pathSteps(nodes, visitStep) {
  * @param {object} options Current node and trail, immutable focus, traversal and persistence callbacks.
  * @returns {object} Inspector controls, selection mode, viewport feedback and pending path cancellation.
  */
-export function tracePanel({node, initial, trail, change, readPath, saveView, visitStep}) {
+export function tracePanel({node, initial, trail, change, readPath, saveView, visitStep, evidence}) {
   const labels = journeyLabels();
+  const messages = routeLabels();
   const element = el('section', undefined, 'key-map-trace');
   const buttons = el('div', undefined, 'key-map-directions');
   buttons.setAttribute('role', 'group');
@@ -70,7 +74,19 @@ export function tracePanel({node, initial, trail, change, readPath, saveView, vi
   const togglePath = createButton({label: labels.path, onClick: togglePicker});
   const route = el('div', undefined, 'key-map-path');
   route.setAttribute('aria-live', 'polite');
+  const option = el('label', undefined, 'key-route-option');
+  const enabled = el('input');
+  enabled.type = 'checkbox';
+  enabled.checked = evidence.preference.enabled;
+  option.append(enabled, el('span', messages.toggle));
+  enabled.addEventListener('change', () => {
+    evidence.preference.enabled = enabled.checked;
+    evidence.highlight(null);
+    refresh();
+  });
   const controls = new Map();
+  let inspection;
+  let restore = evidence.restore;
   let focus = initial;
   let picking = false;
   let failed = false;
@@ -89,7 +105,7 @@ export function tracePanel({node, initial, trail, change, readPath, saveView, vi
     select({...focus, depth: limit}, picking);
   });
   actions.append(togglePath, clear);
-  element.append(el('h3', labels.heading), buttons, depthLabel, status, actions, route, form.element);
+  element.append(el('h3', labels.heading), buttons, depthLabel, status, actions, option, route, form.element);
 
   /**
    * Re-anchor a normal traversal on the visited peer, but keep both endpoints while adjusting a path.
@@ -119,6 +135,8 @@ export function tracePanel({node, initial, trail, change, readPath, saveView, vi
    */
   function select(next, chooseTarget = false) {
     const previous = focus;
+    restore = null;
+    evidence.highlight(null);
     focus = next;
     picking = chooseTarget;
     failed = false;
@@ -137,6 +155,7 @@ export function tracePanel({node, initial, trail, change, readPath, saveView, vi
       button.setAttribute('aria-pressed', String(active));
     }
     clear.hidden = !focus;
+    option.hidden = !picking && !focus?.target;
     depth.disabled = !focus;
     depth.value = focus?.depth ?? '';
     depth.options[0].text = focus?.target || picking ? labels.limit : labels.all;
@@ -165,16 +184,36 @@ export function tracePanel({node, initial, trail, change, readPath, saveView, vi
     const controller = request = new AbortController();
     route.textContent = labels.searching;
     try {
-      const result = await readPath(pair, controller.signal);
+      const result = await readPath(pair, controller.signal, enabled.checked);
       if (controller.signal.aborted) return;
+      // Only advance focus from the freshly selected endpoint. A slow response must not steal it.
+      const opening = enabled.checked && document.activeElement === evidence.title;
+      if (opening && restore == null) {
+        enabled.focus({preventScroll: true});
+        togglePath.scrollIntoView({block: 'start'});
+      }
       if (!result.found) {
         const atLimit = pair.depth == null || pair.depth === MAX_VIEW_NODES - 1;
-        route.textContent = atLimit && result.status === 'depth-exhausted'
-          ? labels.depthLimit : labels[result.status] || labels['no-path'];
+        const none = enabled.checked ? messages.none : labels['no-path'];
+        let message = none;
+        if (result.status === 'depth-exhausted') message = atLimit ? labels.depthLimit : labels[result.status];
+        if (result.status === 'budget-exhausted') message = labels[result.status];
+        route.replaceChildren(el('p', message));
+        if (enabled.checked) appendAnalysis(route, result);
         return;
       }
-      route.replaceChildren(el('p', labels.path + ' · ' + labels.steps + ' ' + result.distance),
-        pathSteps(result.nodes, visitStep));
+      route.replaceChildren(el('p', labels.path + ' · ' + labels.steps + ' ' + result.distance));
+      const pairs = enabled.checked && routeSteps(result, pair);
+      if (enabled.checked) appendAnalysis(route, result);
+      if (pairs?.length) {
+        inspection = routeInspector(pairs, {...evidence, visitStep, restore});
+        route.append(inspection.element);
+        if (opening && restore != null) inspection.focus();
+      } else {
+        if (enabled.checked) route.append(el('p', pairs ? messages.same : messages.legacy));
+        route.append(pathSteps(result.nodes, visitStep));
+      }
+      restore = null;
       form.setCount(result.nodes.length);
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -208,7 +247,10 @@ export function tracePanel({node, initial, trail, change, readPath, saveView, vi
   function dispose() {
     request?.abort();
     request = null;
+    inspection?.dispose();
+    inspection = null;
   }
   refresh();
-  return {element, report, dispose, get picking() { return picking; }};
+  return {element, report, dispose, get picking() { return picking; },
+    escape: () => inspection?.escape(), visibility: reason => inspection?.report(reason)};
 }

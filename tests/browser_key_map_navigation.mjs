@@ -1,6 +1,7 @@
 /** Exercise the full map controller and its real SVG, with a frozen, network-free graph. */
 import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
+import {reviewRoute} from './browser_key_map_route.mjs';
 const {chromium} = await import(process.env.ATLAS_PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({headless: true, executablePath: process.env.ATLAS_TEST_CHROMIUM});
 const page = await browser.newPage({viewport: {width: 1200, height: 760}, reducedMotion: 'reduce'});
@@ -13,7 +14,7 @@ async function serve(route) {
   const url = new URL(route.request().url());
   if (url.origin !== 'http://map.test') return route.abort();
   if (url.pathname === '/') {
-    const links = ['styles', 'vendor/ag-design/tokens', 'vendor/ag-design/styles', 'design-adapter']
+    const links = ['styles', 'vendor/ag-design/tokens', 'vendor/ag-design/styles', 'design-adapter', 'key-map-route']
       .map(name => '<link rel="stylesheet" href="/' + name + '.css">').join('');
     return route.fulfill({contentType: 'text/html', body: '<!doctype html><meta charset="utf-8">' + links +
       '<div style="display:flex"><svg width="800" height="720"><g></g></svg>' +
@@ -77,6 +78,10 @@ async function mount(excelFormula = '') {
     const {pathname, searchParams} = new URL(path, location.href);
     const params = Object.fromEntries(searchParams);
     calls.push({pathname, ...params, body});
+    if (window.routeFixture) {
+      const response = window.routeFixture({pathname, params, body, nodes, snapshotId});
+      if (response) return response;
+    }
     if (pathname.endsWith('view')) return {view: {id: 'demo/selection'}};
     if (pathname.endsWith('path')) {
       const source = Number(params.dependencyRoot), target = Number(params.dependencyTarget);
@@ -184,6 +189,20 @@ async function reviewWidth(regions = targets, prefix = '') {
       await document.fonts.ready;
       const checks = [];
       const auditModule = audit ? await import('/audit.js') : null;
+      const option = document.querySelector('.key-route-option:not([hidden])');
+      if (option && document.querySelector('.key-route-detail')) {
+        // The checkbox has one text track with an 8px gap. Relations and endpoints share an 8px inset.
+        const box = node => node.getBoundingClientRect();
+        const input = box(option.querySelector('input'));
+        const label = box(option.querySelector('span'));
+        const rows = document.querySelectorAll('.key-route-endpoint, .key-route-relation');
+        const rail = box(document.querySelector('.key-route-detail')).left + 2;
+        const anchors = [Math.abs(label.left - input.right - 8), Math.abs(input.left - box(option).left)];
+        for (const row of rows) {
+          anchors.push(Math.abs(box(row).left - rail), Math.abs(box(row.firstElementChild).left - rail - 8));
+        }
+        if (Math.max(...anchors) > 1) throw new Error('Inspector tracks or insets have drifted');
+      }
       for (const selector of targets) {
         const target = document.querySelector(selector);
         target.dataset.agWidth = 'content';
@@ -667,6 +686,7 @@ try {
   assert.equal(await expression.textContent(), formula);
   await reviewWidth(['.excel-details', '.excel-details code'], 'excel-');
   await page.evaluate(() => window.map.stop());
+  await reviewRoute(page, mount, reviewWidth);
   await reviewSavedJourneys();
   assert.deepEqual(errors, []);
 } finally {

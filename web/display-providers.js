@@ -9,5 +9,5 @@ export function displayProvider(id) { return DISPLAY_PROVIDERS.find(provider => 
 /** Code has one reading surface; legacy topology addresses remain valid for systems and expert groups. */
 export function workspaceDisplayProvider(viewMode, id) {
   if (viewMode === 'architecture') return displayProvider('flow');
-  return displayProvider(viewMode === 'centers' || id === 'patterns' ? 'topology' : id);
+  return displayProvider(viewMode === 'centers' || viewMode === 'asgit' || id === 'patterns' ? 'topology' : id);
 }

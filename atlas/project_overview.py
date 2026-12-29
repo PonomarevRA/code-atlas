@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 from pathlib import Path
 import re
 
+from .overview_guides import ReadingGuide, attach_guide
 from .overview_reading import capture_reading
 
 
@@ -75,8 +76,8 @@ def _list_resource(discovery):
     return best[-1][5:] if best else None
 
 
-def _add_start(choices, node, filename, sid, resource_hint):
-    """Keep the highest-ranked mapped handler per protocol, falling back to an explicit main."""
+def _add_start(choices, node, filename, sid, resource_hint, ordinal):
+    """Keep the highest-ranked unambiguous mapped handler per protocol."""
     node_id, line = node.get('id'), node.get('line')
     if not isinstance(node_id, str) or not node_id or len(node_id) > 1024 or type(line) is not int or line < 1:
         return
@@ -101,23 +102,12 @@ def _add_start(choices, node, filename, sid, resource_hint):
         evidence = {'kind': 'snapshot-handler', 'path': filename, 'line': line, 'endLine': line,
                     'snapshotId': sid, 'registrationLine': entry.get('line')}
         start = {'id': entry['id'], 'entryId': entry['id'], 'action': 'graph', 'nodeId': node_id,
-                 'file': filename, 'line': line, 'title': f'{method} {label}',
+                 'file': filename, 'line': line, 'ordinal': ordinal, 'title': f'{method} {label}',
                  'reason': 'Открыть объявленный обработчик', 'provenance': [evidence]}
         digest = entry.get('sourceHash')
         if isinstance(digest, str) and re.fullmatch('[a-f0-9]{64}', digest):
             start['sourceHash'] = evidence['sourceHash'] = digest
         choices[kind] = rank, start
-
-    if node.get('label') not in ('main()', 'Main()', 'create_app()'):
-        return
-    rank = (filename.count('/'), filename, line)
-    if 'main' not in choices or choices['main'][0] > rank:
-        choices['main'] = rank, {
-            'id': 'main', 'action': 'graph', 'nodeId': node_id, 'file': filename, 'line': line,
-            'title': node['label'], 'reason': 'Возможная точка запуска по имени объявления',
-            'provenance': [{'kind': 'snapshot-name-match', 'path': filename, 'line': line,
-                            'endLine': line, 'snapshotId': sid}],
-        }
 
 
 def _area(role, directory, group, sid, capacity):
@@ -141,8 +131,9 @@ def _orientation(graph, snapshot_id):
     groups = defaultdict(lambda: {'files': 0, 'ids': [], 'count': 0})
     file_groups = {}
     choices = {}
+    guide = ReadingGuide(snapshot_id)
     resource_hint = _list_resource(graph.get('metadata', {}).get('entrypointDiscovery') or {})
-    for node in graph.get('nodes', []):
+    for ordinal, node in enumerate(graph.get('nodes', [])):
         filename = node.get('file') or node.get('source_file')
         if not isinstance(filename, str) or not filename or len(filename) > 2000:
             continue
@@ -160,15 +151,18 @@ def _orientation(graph, snapshot_id):
         identifier = node.get('id')
         if isinstance(identifier, str) and len(identifier) <= 4096 and len(group['ids']) < 16:
             group['ids'].append(identifier)
-        if role == 'source' and (node.get('entrypointFacts') or node.get('label') in ('main()', 'Main()', 'create_app()')):
-            _add_start(choices, node, filename, snapshot_id, resource_hint)
+        if role == 'source':
+            guide.consider(node, filename, ordinal)
+            if node.get('entrypointFacts'):
+                _add_start(choices, node, filename, snapshot_id, resource_hint, ordinal)
     ordered = sorted(groups, key=lambda key: (key[0] != 'source', -groups[key]['count'], key))
     areas = []
     for key in ordered[:_AREA_LIMIT]:
         capacity = 16 if len(areas) < 24 else 1
         areas.append(_area(*key, groups[key], snapshot_id, capacity))
-    starts = [choices[kind][1] for kind in ('http', 'mcp', 'main') if kind in choices]
-    return areas, len(ordered), starts
+    starts = {'suggestedStarts': [choices[kind][1] for kind in ('http', 'mcp') if kind in choices]}
+    attach_guide(starts, guide, choices)
+    return areas, len(ordered), starts['suggestedStarts'], starts['readingGuide']
 
 
 def _pinned(item, sid):
@@ -192,7 +186,7 @@ def snapshot_overview(graph: dict, snapshot_id: str) -> dict:
     shadow = metadata.get('integrationShadow')
     if not isinstance(shadow, dict) or not isinstance(shadow.get('candidates'), list):
         shadow = {'status': 'not-captured', 'candidates': []}
-    areas, count, starts = _orientation(graph, snapshot_id)
+    areas, count, starts, landmarks = _orientation(graph, snapshot_id)
     overview = metadata.get('projectOverview', {})
     captured = overview.get('purpose')
     purpose = captured if isinstance(captured, dict) else {'text': None, 'status': 'unknown', 'provenance': []}
@@ -211,7 +205,8 @@ def snapshot_overview(graph: dict, snapshot_id: str) -> dict:
                                   'hypothesisCount': len(shadow['candidates'])},
             'entrypointDiscovery': {'status': discovery.get('status', 'unknown'),
                                     'coverage': discovery.get('coverage', {})},
-            'suggestedStarts': starts[:3], 'readingNotes': notes, 'diagnostics': diagnostics,
+            'suggestedStarts': starts[:3], 'readingGuide': landmarks,
+            'readingNotes': notes, 'diagnostics': diagnostics,
             'coverage': {'areasTruncated': count > 24, 'areaCount': count, 'areaDirectoryTruncated': count > len(areas),
                          'purposeCaptured': purpose.get('status') == 'captured',
                          'worktreeFreshnessKnown': False},

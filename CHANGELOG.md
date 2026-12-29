@@ -4,6 +4,24 @@ For each stable version, record one to five short user-facing changes in Russian
 
 Для каждой стабильной версии добавляйте от одного до пяти коротких пунктов на русском и английском. Опишите, что пользователь сможет сделать или что стало работать лучше. Инструкции по установке и внутренние изменения ведите отдельно.
 
+## [0.1.22]
+
+### Русский
+
+- Расширение Code Atlas для VS Code показывает вызовы метода и зависимости переменной рядом с кодом. При редактировании граф обновляется автоматически.
+- В режиме As Git можно раскрыть ветку вызовов, перейти к методу и вернуться к прежнему месту.
+- В обзоре проекта появились ориентиры «С чего начать?». На кратчайшем пути Atlas показывает строку вызова, когда её удалось сверить с исходником.
+- После отмены перехода запоздалый ответ больше не меняет карту. Кнопка «Назад» возвращает к предыдущему представлению за один шаг.
+- На macOS сборка карты, запущенная пользователем, остаётся активной в фоне до сохранения снимка.
+
+### English
+
+- The Code Atlas extension for VS Code shows callers, callees and variable dependencies next to your code. The graph refreshes as you edit.
+- In As Git, expand a call branch, open a method and return to your previous position.
+- Project guides suggest entry points. Shortest paths show the call site when Atlas can verify it against the source.
+- Late responses no longer change the view after you cancel navigation. Back returns to the previous view in one step.
+- On macOS, map builds you start stay active in the background until the snapshot is saved.
+
 ## [0.1.21]
 
 ### Русский

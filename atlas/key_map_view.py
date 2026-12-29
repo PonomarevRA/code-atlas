@@ -9,6 +9,7 @@ from threading import Lock
 from uuid import uuid4
 
 from .key_map_dependencies import DependencyDirection, read_dependencies
+from .key_map_evidence import path_evidence
 from .key_map_layout import CELL, attach_preview, build_layout
 from .key_map_overview import read_pattern_focus, read_pattern_overview
 from .key_map_window_links import BOUNDARY_LIMIT, block_boundary_links, symbol_boundary_links
@@ -299,13 +300,22 @@ def _neighbors(db, ordinal):
             'truncated': bool(truncated_directions), 'truncatedDirections': truncated_directions}
 
 
-def _path_nodes(db, focus):
-    """Hydrate only the ordered shortest route, using the same cards as neighbor navigation."""
+def _path_nodes(db, focus, include_steps):
+    """Return cards in the exact order of the cached focus, with no second traversal.
+
+    Include file block IDs only for the step inspector. Older consumers receive
+    the original node format even on a graph that supports evidence.
+    """
     rows = db.execute(f"""
-        SELECT {_NODE_COLUMNS} FROM {_NODE_TABLES}
+        SELECT {_NODE_COLUMNS},p.file FROM {_NODE_TABLES}
         WHERE p.ord IN (SELECT value FROM json_each(?))
     """, (json.dumps(focus.ordinals),))
-    by_ord = {row[0]: _node(row) for row in rows}
+    by_ord = {}
+    for row in rows:
+        node = _node(row[:-1])
+        if include_steps:
+            node['fileBlock'] = row[-1]
+        by_ord[row[0]] = node
     nodes = [by_ord[ordinal] for ordinal in focus.ordinals]
     return {'found': bool(nodes), 'status': focus.status, 'nodes': nodes,
             'distance': len(nodes) - 1 if nodes else None}
@@ -322,30 +332,32 @@ class KeyMapView:
 
     def read(self, project, snapshot, *, level=None, window=None, cards=False, ordinal=None,
              root=None, pattern=False, direction: DependencyDirection = 'outgoing',
-             depth=None, target=None, capture=None):
+             depth=None, target=None, capture=None, include_steps=False, calls=None):
         """
         Read a projection of project after verifying its canonical snapshot.
 
         Use level and window for a bounded region, cards for overlapping symbols,
         ordinal for direct neighbors or pattern for the file scene. With a root,
         direction and depth control reachability in both the window and file scene.
-        A target selects a single path. Capture reads a bounded graph for a saved view.
+        A target selects a single path. include_steps requests static evidence for its pairs.
+        Capture reads a bounded graph for a saved view. Calls uses the same reverse index for static calls.
         With no projection return layout metadata. A stale snapshot raises StoreError.
         """
         if root is None and (target is not None or depth is not None):
             raise StoreError('Выберите начальный узел.', 400)
         return self.service.read_index(project, snapshot, lambda db, metadata, identity:
                                        self._view(db, metadata, identity, level, window, cards, ordinal,
-                                                  root, pattern, direction, depth, target, capture))
+                                                  root, pattern, direction, depth, target, capture,
+                                                  project, include_steps, calls))
 
     def _view(self, preview_db, metadata, identity, level, window, cards, ordinal, root, pattern,
-              direction, depth, target, capture):
+              direction, depth, target, capture, project, include_steps, calls):
         """
         Reuse or atomically stage the layout for preview_db, metadata and source identity.
 
         Return layout bounds, neighbors of ordinal, a pattern scene or a level and
-        window projection with optional cards. Only the focus for root depends on
-        direction. Raise ValueError if the published layout cannot be verified.
+        window projection with optional cards. Use project only for opt-in evidence
+        on the directed route. Raise ValueError for an unverifiable published layout.
         """
         preview = Path(preview_db.execute('PRAGMA database_list').fetchone()[2])
         identity = f'{identity}:patterns-4'
@@ -365,7 +377,7 @@ class KeyMapView:
                     layout = _layout_metadata(path, identity)
         if layout is None:
             raise ValueError('Key map layout unavailable')
-        if level is None and ordinal is None and not pattern and target is None and capture is None:
+        if level is None and ordinal is None and not pattern and target is None and capture is None and calls is None:
             return layout
         with _read_connection(path) as db:
             focus = None
@@ -378,8 +390,13 @@ class KeyMapView:
                 result = read_pattern_overview(db) if focus is None else read_pattern_focus(db, focus, root)
                 return {'snapshotId': metadata['snapshotId'], **result}
             attach_preview(db, preview)
-            if level is None and target is not None:
-                result = _path_nodes(db, focus)
+            if calls is not None:
+                result = calls.read(db, metadata)
+            elif level is None and target is not None:
+                result = _path_nodes(db, focus, include_steps)
+                if include_steps:
+                    result.update(path_evidence(preview_db, metadata, self.service, project,
+                                                result['nodes'], direction))
             elif ordinal is not None:
                 result = _neighbors(db, ordinal)
             else:

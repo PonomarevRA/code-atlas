@@ -5,13 +5,14 @@ from threading import Barrier, Event
 
 import pytest
 
-from atlas import store
+from atlas import interactive_snapshot, store
 from atlas.interactive_snapshot import InteractiveSnapshot
-from atlas.position_context import PositionContextInput
+from atlas.position_context import PositionContextError, PositionContextInput
 from atlas.position_context import cache
 from atlas.position_context_api import read_position_context
 from atlas.search_pages import SearchPages
-from atlas.snapshot_objects import write_snapshot
+from atlas.snapshot_object_store import checked_object_path
+from atlas.snapshot_objects import object_root, write_snapshot
 from test_grouping_cache import legacy_store
 from test_position_context import fixture, query
 
@@ -123,3 +124,83 @@ def test_follower_verifies_after_its_own_read():
         assert cache.verified_revision('project', follower_share, lambda: 'new') == 'new'
         assert first.result(timeout=5) == 'original'
     assert not pages.pending
+
+
+@pytest.mark.parametrize('mode', ['full', 'compact'])
+def test_oversized_position_projection_preserves_order_hashes_and_limits(tmp_path, mode):
+    """Require equivalent complete responses even with conflicting captured evidence."""
+    graph = _sample(tmp_path)
+    anchor = graph['nodes'][1]
+    anchor['attributeFacts'] = {**anchor.pop('complexity'), 'attributes': ['a' * 10000]}
+    graph['edges'][0]['evidence'] = {'signature': 'mid(x)'}
+    for conflicting in (False, True):
+        if conflicting:
+            anchor['commentSource'] = {'sourceHash': 'a' * 64, 'sourceKind': 'snapshot-captured-source'}
+        projected = cache.position_projection(graph, 4096)
+        assert projected is not None
+        assert 'attributes' not in projected.graph['nodes'][1]['attributeFacts']
+        indexed = cache.indexed_graph(tmp_path, projected.graph, projected, SearchPages().share)
+        for direction in ('both', 'incoming', 'outgoing'):
+            options = dict(view=mode, direction=direction, maxNodes=2)
+            expected = query(tmp_path, graph, 5, **options)
+            actual = query(tmp_path, indexed, 5, **options)
+            assert _facts(actual) == _facts(expected)
+            if conflicting:
+                assert actual['sourceProvenance']['reason'] == 'captured-hash-conflict'
+    assert cache.position_projection(graph, 100) is None
+    assert anchor['attributeFacts']['attributes'] == ['a' * 10000]
+
+
+def test_oversized_positions_reuse_only_verified_rows(tmp_path, monkeypatch):
+    """Switch depths, sources, readers and snapshot revisions on one retained manifest."""
+    state, project, path, _ = legacy_store(tmp_path)
+    graph = _sample(tmp_path)
+    graph['snapshotId'] = graph['metadata']['snapshotId'] = 'first'
+    graph['nodes'][0]['description'] = 'display only' * 1024
+    monkeypatch.setattr(store, 'MAX_PUBLISHED_SOURCE_BYTES', 0)
+    monkeypatch.setattr(store, 'MAX_RETAINED_SOURCE_BYTES', 4096)
+    monkeypatch.setattr(interactive_snapshot, 'MAX_RETAINED_SOURCE_BYTES', 4096)
+    original = state._read_graph
+    reads = []
+
+    def counted(snapshot, **kwargs):
+        """Record full decodes while leaving object integrity checks enabled."""
+        reads.append(snapshot)
+        return original(snapshot, **kwargs)
+
+    def read(depth=1, **options):
+        """Read the real endpoint service with explicit, distinct query budgets."""
+        body = PositionContextInput(snapshotId='first', file='code.py', line=5, depth=depth, **options)
+        return read_position_context(state, project, body)
+
+    monkeypatch.setattr(state, '_read_graph', counted)
+    try:
+        write_snapshot(path, graph)
+        assert read()['incoming']['nodes'] == ['top']
+        assert read(2)['outgoing']['nodes'] == ['end']
+        assert reads == [path]
+        # A different endpoint must still receive all of the display metadata.
+        described = state._read_snapshot_analysis(
+            project, 'first', lambda root, data: data['nodes'][0], description=('checkout', 'top'))
+        assert described['description'] == graph['nodes'][0]['description']
+        assert reads == [path, path]
+        source = tmp_path / 'code.py'
+        text = source.read_text()
+        source.write_text(text.replace('end()', 'alt()'))
+        assert read(view='compact')['sourceProvenance']['status'] == 'changed'
+        with pytest.raises(PositionContextError) as changed:
+            read(expectedSourceHash=graph['nodes'][1]['complexity']['sourceHash'])
+        assert changed.value.status == 409
+        assert reads == [path, path]
+        source.write_text(text)
+        graph['edges'] = []
+        manifest = write_snapshot(path, graph)
+        assert read()['incoming']['nodes'] == []
+        assert reads == [path, path, path]
+        ref = manifest['nodes']['chunks'][0]
+        checked_object_path(object_root(path), ref['hash']).unlink()
+        with pytest.raises(store.StoreError) as corrupt:
+            read()
+        assert corrupt.value.status == 409
+    finally:
+        state.close()

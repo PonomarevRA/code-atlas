@@ -119,7 +119,10 @@ function symbolBounds(node) {
 }
 
 /** Route edges touching the viewport, retaining the real geometry of their unseen endpoint. */
-function paintConnections(content, links, endpoints, visible, {bounds, area, scale, color, tracing, aggregate = true}) {
+function paintConnections(content, links, endpoints, visible, {bounds, area, scale, color, tracing, aggregate = true, step}) {
+  // File links are unordered aggregates. Raw symbol arrows must match the actual direction.
+  const source = aggregate ? step?.source.fileBlock : step?.source.id;
+  const target = aggregate ? step?.target.fileBlock : step?.target.id;
   for (const edge of links) {
     const fromVisible = visible.has(edge.source), toVisible = visible.has(edge.target);
     if (!fromVisible && !toVisible) continue;
@@ -128,7 +131,10 @@ function paintConnections(content, links, endpoints, visible, {bounds, area, sca
     const continuation = fromVisible === toVisible ? null : {area, fromVisible, toVisible};
     const path = edgeShape(bounds(from), bounds(to), scale, edge, aggregate,
       color(fromVisible ? from : to), tracing, continuation);
-    if (path) content.append(path);
+    if (!path) continue;
+    if (step && edge.focused && ((edge.source === source && edge.target === target)
+        || (aggregate && edge.source === target && edge.target === source))) path.classList.add('key-route-edge');
+    content.append(path);
   }
 }
 
@@ -238,8 +244,22 @@ function resizeDots(scene, area) {
   }
 }
 
-/** Replace a single bounded scene; offscreen DOM and raw edges never accumulate. */
-export function paintKeyMap(layer, data, area, scale, labels, selected, onBlock, onNode, selectRepresentative, tracing = false) {
+/**
+ * Replace one bounded scene, keeping the optional active pair separate from the full traced path.
+ * @param {SVGGElement} layer World-space scene.
+ * @param {object} data Buffered window of graph objects.
+ * @param {object} area Visible world-space bounds.
+ * @param {number} scale Screen pixels per world unit.
+ * @param {boolean} labels Draw names at the current zoom.
+ * @param {number|null} selected Inspected symbol ordinal.
+ * @param {Function} onBlock Open a group.
+ * @param {Function} onNode Select a raw symbol.
+ * @param {Function} selectRepresentative Select a group representative.
+ * @param {boolean} tracing Whether the current window carries focus data.
+ * @param {object|null} step Expanded directed pair, absent for normal navigation.
+ * @returns {number} Visible symbols and blocks.
+ */
+export function paintKeyMap(layer, data, area, scale, labels, selected, onBlock, onNode, selectRepresentative, tracing = false, step = null) {
   const radius = 11 / scale;
   const visibleNodes = data.nodes.filter(node => intersectsWindow(
     {x: node.x - radius, y: node.y - radius, width: radius * 2, height: radius * 2}, area));
@@ -253,7 +273,7 @@ export function paintKeyMap(layer, data, area, scale, labels, selected, onBlock,
   const previous = painted.get(layer);
   const mode = mapColorMode();
   if (previous?.data === data && previous.scale === scale && previous.labels === labels && previous.selected === selected
-      && previous.tracing === tracing && previous.mode === mode
+      && previous.tracing === tracing && previous.mode === mode && previous.step === step
       && previous.visible.length === visible.length && visible.every((item, index) => previous.visible[index] === item)
       && layer.firstChild) {
     paintFileLandmarks(previous, data.fileLandmarks, area, scale);
@@ -261,7 +281,7 @@ export function paintKeyMap(layer, data, area, scale, labels, selected, onBlock,
     resizeDots(previous, area);
     return visibleNodes.length + visibleBlocks.length;
   }
-  const scene = {data, scale, labels, selected, selectRepresentative, visible, tracing, mode, dots: [], fileDots: [], rootDots: [],
+  const scene = {data, scale, labels, selected, selectRepresentative, visible, tracing, mode, step, dots: [], fileDots: [], rootDots: [],
     captions: [], landmarks: [], landmarkLayer: null, unlabelled: [], roots: [], rootLayer: null};
   painted.set(layer, scene);
 
@@ -279,7 +299,7 @@ export function paintKeyMap(layer, data, area, scale, labels, selected, onBlock,
   const blocks = new Map([...data.blocks, ...(data.blockEdgeAnchors || [])].map(block => [block.id, block]));
   paintConnections(content, data.blockLinks, blocks, new Set(visibleBlocks.map(block => block.id)),
     {bounds: block => blockPort(block, area),
-      area, scale, color: blockColor, tracing});
+      area, scale, color: blockColor, tracing, step});
   if (data.landmarkLinks?.length && landmarks.length) {
     const connections = svgElement('g', {class: 'key-map-landmark-links'});
     const files = new Map([...data.fileLandmarks, ...(data.landmarkEdgeAnchors || [])].map(file => [file.id, file]));
@@ -303,7 +323,11 @@ export function paintKeyMap(layer, data, area, scale, labels, selected, onBlock,
       scene.captions.push({x: caption.x, y: caption.y, width: caption.width / scale, height: caption.height / scale});
     } else if (block.root) scene.unlabelled.push(block);
     const color = blockColor(block);
-    content.append(blockShape(block, scale, color, pigment(color), onBlock, caption, tracing));
+    const shape = blockShape(block, scale, color, pigment(color), onBlock, caption, tracing);
+    if (step && block.level === 2 && (block.id === step.source.fileBlock || block.id === step.target.fileBlock)) {
+      shape.classList.add('key-route-node');
+    }
+    content.append(shape);
     if (caption && block.root) {
       const {x, y} = landmarkBounds(block);
       content.append(landmarkShape({block, x, y}, scene, color, scene.dots));
@@ -312,9 +336,11 @@ export function paintKeyMap(layer, data, area, scale, labels, selected, onBlock,
   const nodes = new Map([...data.nodes, ...(data.symbolEdgeAnchors || [])].map(node => [node.id, node]));
   paintConnections(content, [...data.edges, ...(data.boundaryEdges || [])], nodes,
     new Set(visibleNodes.map(node => node.id)),
-    {bounds: symbolBounds, area, scale, color: nodeColor, tracing, aggregate: false});
+    {bounds: symbolBounds, area, scale, color: nodeColor, tracing, aggregate: false, step});
   for (const node of visibleNodes) {
-    content.append(symbolShape(node, labels, scale, selected, onNode, nodeColor(node), tracing, scene.dots));
+    const shape = symbolShape(node, labels, scale, selected, onNode, nodeColor(node), tracing, scene.dots);
+    if (step && (step.source.id === node.id || step.target.id === node.id)) shape.classList.add('key-route-node');
+    content.append(shape);
   }
   if (data.fileLandmarks?.length) {
     scene.landmarkLayer = svgElement('g', {class: 'key-map-file-landmarks'});

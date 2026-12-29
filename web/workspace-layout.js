@@ -136,6 +136,7 @@ export function mountWorkspaceLayout(document) {
   workspace.append(rightRail);
 
   const menu = create(document, 'details', 'workspace-menu'); menu.id = 'workspace-menu';
+  menu.name = 'atlas-rail-menu';
   const summary = create(document, 'summary', '', '•••'); summary.title = 'Меню рабочего пространства'; summary.setAttribute('aria-label', summary.title);
   const content = create(document, 'div', 'workspace-menu-content');
   for (const id of ['map-controls-toggle','map-focus-toggle','open-browser-map']) content.append(find(id));

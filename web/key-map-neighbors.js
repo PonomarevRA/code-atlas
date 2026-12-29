@@ -3,20 +3,48 @@ import {createButton, createField} from './vendor/ag-design/index.js';
 
 const GROUPS = [['incoming', 'Входящие'], ['outgoing', 'Исходящие']];
 
-/** Disambiguate symbols with equal names through the snapshot's file and line. */
-function peerRow({node, relation}, focusNode) {
+/**
+ * Merge identical directed neighbors in the loaded slice only, preserving first-seen order.
+ * @param {Array} edges Bounded server rows, including parallel edges.
+ * @returns {Array} Visible peer groups and their edge counts, independent of call-site availability.
+ */
+export function groupNeighbors(edges) {
+  const groups = new Map();
+  for (const edge of edges) {
+    const key = JSON.stringify([edge.direction, edge.node.id, edge.relation]);
+    const previous = groups.get(key);
+    if (previous) previous.count++;
+    else groups.set(key, {...edge, count: 1});
+  }
+  return Array.from(groups.values());
+}
+
+/**
+ * Disambiguate symbols with equal names through the snapshot's file and line.
+ * @param {object} group One directed relation to a specific peer.
+ * @param {Function} focusNode Select this peer without changing its raw identity.
+ * @returns {object} Rendered row and its filter text.
+ */
+function peerRow({node, relation, count}, focusNode) {
   const item = el('li');
   const button = createButton({label: node.label || node.id, variant: 'quiet', onClick: () => focusNode(node)});
   button.classList.add('key-peer');
   const location = node.file && node.line ? node.file + ':' + node.line : node.file;
   const label = relation === 'formula_reference' ? 'Ссылка из формулы' : relation;
-  const caption = [label, location].filter(Boolean).join(' · ');
+  const repeated = count > 1 ? 'Рёбер в выборке · ' + count : '';
+  const caption = [label, location, repeated].filter(Boolean).join(' · ');
   if (caption) button.append(el('span', caption, 'key-peer-location'));
   item.append(button);
   return {item, text: [node.label || node.id, caption].join(' ').toLowerCase()};
 }
 
-/** Filter the bounded response locally. Counts never imply that every edge was returned. */
+/**
+ * Filter the bounded response locally. Heading counts describe visible peer rows.
+ * @param {HTMLElement} container Inspector section.
+ * @param {object} result Neighbor slice and per-direction truncation flags.
+ * @param {Function} focusNode Visit a peer by its raw identity.
+ * @param {string} query Previously applied search phrase.
+ */
 export function renderKeyNeighbors(container, result, focusNode, query = '') {
   container.className = 'key-neighbors';
   container.replaceChildren();
@@ -32,8 +60,9 @@ export function renderKeyNeighbors(container, result, focusNode, query = '') {
   status.setAttribute('role', 'status');
   container.append(field, status);
   const groups = [];
+  const neighbors = groupNeighbors(result.neighbors);
   for (const [direction, label] of GROUPS) {
-    const peers = result.neighbors.filter(peer => peer.direction === direction);
+    const peers = neighbors.filter(peer => peer.direction === direction);
     const more = result.truncatedDirections?.includes(direction);
     if (!peers.length && !more) continue;
     const section = el('details');

@@ -1,0 +1,161 @@
+:root {
+  --ink: var(--vscode-sideBar-foreground, var(--vscode-foreground, #333));
+  --paper: var(--vscode-sideBar-background, var(--vscode-editor-background, #fff));
+  --muted: var(--vscode-descriptionForeground, var(--ink));
+  --line: var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, #8885));
+  --focus: var(--vscode-focusBorder, #007acc);
+  --link: var(--vscode-textLink-foreground, #006ab1);
+  --hover: var(--vscode-list-hoverBackground, #8882);
+  --inset: 12px;
+}
+
+* { box-sizing: border-box; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+body {
+  margin: 0;
+  padding: 0 0 12px;
+  font: var(--vscode-font-size, 13px)/1.4 var(--vscode-font-family, system-ui);
+  background: var(--paper);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+button, summary {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 0;
+  min-height: 26px;
+  font: inherit;
+  background: transparent;
+  color: inherit;
+  border: none;
+  padding: 3px 6px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+button:disabled { opacity: .5; cursor: default; }
+button:enabled:hover, summary:hover { background: var(--hover); }
+:is(button, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+header {
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.actions, .choices, .steps {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+.actions { justify-content: space-between; gap: 6px; }
+.actions > button { flex: none; }
+.choices { flex: 1; min-width: 0; flex-wrap: wrap; }
+.choices button { flex: 1 1 auto; padding-inline: 5px; }
+.steps { margin-top: 5px; flex-wrap: wrap; }
+.steps span { margin-inline-end: 6px; }
+.steps button { min-width: 26px; font-variant-numeric: tabular-nums; }
+button[aria-pressed="true"], .retry {
+  background: var(--vscode-button-background, #006ab1);
+  color: var(--vscode-button-foreground, white);
+  font-weight: 600;
+  outline: 1px solid var(--vscode-contrastActiveBorder, transparent);
+}
+button[aria-pressed="true"]:enabled:hover, .retry:enabled:hover {
+  background: var(--vscode-button-hoverBackground, #005890);
+}
+button[aria-pressed="true"]:focus-visible, .retry:focus-visible { outline-color: currentColor; }
+
+/* Уровень обозначен смещением дорожки, а направление подписано в заголовке. */
+.incoming { --track: var(--vscode-charts-blue, var(--link)); }
+.outgoing { --track: var(--vscode-charts-orange, #b05c00); }
+.refs { --track: var(--vscode-charts-purple, var(--link)); }
+details { position: relative; border-top: 1px solid var(--line); }
+summary {
+  justify-content: start;
+  gap: 8px;
+  padding: 6px var(--inset);
+  border-radius: 0;
+  font-weight: 600;
+  list-style: none;
+}
+summary::-webkit-details-marker { display: none; }
+.direction { display: flex; color: var(--track); }
+.count {
+  padding-inline: 5px;
+  border-radius: 1em;
+  font-weight: 500;
+  font-size: .92em;
+  color: var(--vscode-badge-foreground, var(--ink));
+  background: var(--vscode-badge-background, #8882);
+}
+summary > .icon { margin-left: auto; }
+details[open] summary > .icon { transform: rotate(90deg); }
+.lanes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  stroke: var(--track);
+  stroke-width: 1.7;
+  fill: none;
+  pointer-events: none;
+}
+.refs .lanes { stroke-dasharray: 3 3; }
+ol { margin: 0 0 6px; padding: 0; list-style: none; }
+.node { display: flex; align-items: center; padding-inline-end: 6px; }
+.node:hover, .node:focus-within { background: var(--hover); }
+.node .open:enabled:hover { background: transparent; }
+.level-0 { --track: var(--link); --offset: 0px; margin-top: 6px; }
+.level-1 { --offset: 16px; }
+.level-2 { --offset: 32px; }
+.level-3 { --offset: 48px; }
+.open {
+  flex: 1;
+  gap: 10px;
+  padding: 5px 4px 5px calc(var(--inset) + 3px + var(--offset));
+  border-radius: 0;
+  text-align: start;
+  justify-content: start;
+}
+.dot {
+  position: relative;
+  background: var(--paper);
+  border: 2px solid var(--track);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+.level-1 .dot, .level-0 .dot { background: var(--track); }
+.level-0 .dot { outline: 1px solid var(--track); outline-offset: 2px; }
+.info { display: grid; flex: 1; min-width: 0; gap: 1px; }
+.name {
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-weight: 500;
+  white-space: pre-wrap;
+}
+.level-0 .name { font-weight: 700; font-size: 1.08em; }
+.location, .source, .relation { color: var(--muted); font-size: .92em; }
+.location strong { font-weight: 600; color: var(--ink); white-space: nowrap; }
+.source { margin: 0 var(--inset) 9px calc(var(--inset) + 23px); }
+.explore { color: var(--ink); flex: none; }
+p { margin: 10px var(--inset); }
+.warning { border-left: 2px solid var(--vscode-editorWarning-foreground, #b05c00); padding-left: 8px; }
+.retry { margin-inline: var(--inset); padding-inline: 12px; }
+
+@media (forced-colors: active) {
+  .dot, .lanes { forced-color-adjust: none; --track: CanvasText; --paper: Canvas; }
+  button[aria-pressed="true"] { outline-color: Highlight; }
+}

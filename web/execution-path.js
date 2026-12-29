@@ -91,8 +91,11 @@ export class ExecutionPathViewer {
     this.opened = false;
     this.root.hidden = true;
   }
-  /** Запрашивает ограниченный серверный анализ; не изменяет карту и её фильтры. */
-  async open() {
+  /**
+   * Request a static path without changing the map filters.
+   * @param {object} options A first look from the project guide caps this request only.
+   */
+  async open({ firstLook = false } = {}) {
     const context = this.getContext();
     if (!context.projectId || !context.snapshotId || !context.nodeId) return;
     this.controller?.abort();
@@ -108,16 +111,18 @@ export class ExecutionPathViewer {
     if (chain) chain.replaceChildren();
     this.find('retry').hidden = true;
     this.find('build').disabled = true;
-    const maxDepth = Math.max(1, Math.min(30, Math.trunc(Number(this.find('depth').value)) || 30));
-    const maxNodes = Math.max(1, Math.min(PATH_NODE_LIMIT, Math.trunc(Number(this.find('nodes').value)) || PATH_NODE_LIMIT));
-    this.find('depth').value = maxDepth;
-    this.find('nodes').value = maxNodes;
+    const maxDepth = Math.max(1, Math.min(firstLook ? 2 : 30, Math.trunc(Number(this.find('depth').value)) || 30));
+    const maxNodes = Math.max(1, Math.min(firstLook ? 80 : PATH_NODE_LIMIT, Math.trunc(Number(this.find('nodes').value)) || PATH_NODE_LIMIT));
+    if (!firstLook) {
+      this.find('depth').value = maxDepth;
+      this.find('nodes').value = maxNodes;
+    }
     try {
       const data = await requestJson(`/api/projects/${encodeURIComponent(context.projectId)}/execution-path`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nodeId: context.nodeId, snapshotId: context.snapshotId, maxDepth, maxNodes }), signal: this.controller.signal }, { fetcher: (...args) => this.fetcher(...args) });
       if (revision !== this.revision || !this.opened || this.key !== this.contextKey()) return;
       if (data.snapshotId !== context.snapshotId || data.rootNodeId !== context.nodeId) throw new Error('Ответ относится к другому символу или снимку. Повторите анализ после обновления карты.');
       this.render(data);
-      this.onResult?.(data);
+      this.onResult?.(firstLook ? {...data, firstLook: true} : data);
     } catch (error) {
       if (error.name === 'AbortError' || revision !== this.revision || !this.opened || this.key !== this.contextKey()) return;
       this.find('status').textContent = error.message;

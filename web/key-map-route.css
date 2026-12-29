@@ -1,0 +1,101 @@
+/* Only an expanded step changes the existing strokes. Edges keep their paths and continuation marks. */
+.key-map-world .key-map-edge.key-route-edge {
+  stroke: var(--ag-accent);
+  stroke-width: 4;
+  stroke-opacity: 1;
+  opacity: 1;
+}
+.key-map-world .key-route-node.key-map-pattern-dot,
+.key-map-world .key-map-symbol.key-route-node .key-map-hit,
+.key-map-world .key-map-block.key-route-node .key-map-field {
+  stroke: var(--ag-accent);
+  stroke-width: 3;
+  stroke-opacity: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.key-map-trace .key-route-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block: 10px;
+  min-height: var(--ag-control-height);
+  cursor: pointer;
+  font-size: .875rem;
+  line-height: 1.45;
+}
+.key-route-option input {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--ag-accent);
+}
+.key-map-trace .key-map-path p { font-size: inherit; line-height: 1.45; }
+.key-route { margin: 10px 0; padding: 0; list-style: none; }
+.key-route li { border-top: 1px solid var(--ag-border); padding-block: 5px; }
+.key-route :is(.ag-button, .ag-nav__label), .key-route-option span {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: start;
+}
+.key-route .key-route-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  width: 100%;
+  gap: 3px;
+  padding: 8px;
+  font-weight: 650;
+  color: var(--ag-accent);
+  scroll-margin-block: 5px;
+}
+.key-route .key-route-step[aria-current] {
+  background: var(--ag-surface-alt);
+  box-shadow: inset 3px 0 var(--ag-accent);
+}
+.key-route-summary, .key-route-address { font-weight: 400; color: var(--ag-text); }
+.key-route-step[aria-expanded=true] .key-route-summary { display: none; }
+.key-route :is(.key-route-endpoint, .key-route-relation) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 8px;
+}
+.key-route-detail { border-inline-start: 2px solid var(--ag-accent); }
+.key-route .key-route-visibility:not(:empty) { padding: 6px 8px; }
+.key-route .key-route-visibility:empty { display: none; }
+.key-route-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.key-route-endpoint { border-top: 1px solid var(--ag-border); }
+.key-route-excerpt code {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  font-size: .875rem;
+  background: var(--ag-surface-alt);
+  color: var(--ag-text);
+}
+.key-route-excerpt code > * { display: block; padding-inline: 6px; }
+.key-route-excerpt mark {
+  background: var(--ag-accent);
+  color: var(--ag-on-accent);
+  font-weight: 650;
+}
+.key-route .ag-button:focus-visible, .key-route-option input:focus-visible {
+  outline: 2px solid var(--ag-accent);
+  outline-offset: 1px;
+}
+
+/* The agent launcher normally floats over Details. Dock only its closed controls on the 48px rail. */
+@media (min-height: 320px) {
+  .activity-shell:has(#workspace-right:not([hidden]) #activity-block-details:not([hidden]) .key-map-trace)
+  .agent-activity:not(.has-open-panel) .agent-activity-launcher {
+    position: fixed;
+    right: 8px;
+    bottom: 32px;
+    flex-direction: column;
+  }
+}

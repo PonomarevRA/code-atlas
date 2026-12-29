@@ -1,7 +1,7 @@
 /** Раздел интерфейса отделён от масштаба систем: значения фильтров не теряются. */
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {VIEW_MODES,normalizeViewMode,isSystemMode,systemScale,presentViewMode} from '../web/view-modes.js';
+import {VIEW_MODES,isSnapshotView,normalizeViewMode,isSystemMode,systemScale,presentViewMode} from '../web/view-modes.js';
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
 const selector = html.match(/<select id="view-mode">([\s\S]*?)<\/select>/)[1];
 assert.deepEqual([...selector.matchAll(/<option value="(\w+)"/g)].map(match => match[1]), VIEW_MODES.map(item => item.id));
@@ -13,6 +13,10 @@ assert.equal(isSystemMode('solution'),true);assert.equal(isSystemMode('groups'),
 assert.equal(systemScale('system',''),'repositories');assert.equal(systemScale('solution','projects'),'repositories');assert.equal(systemScale('system','projects'),'projects');
 const controls={code:[{value:'search remains',hidden:false}],groups:[{value:'louvain',hidden:false}],architecture:[{value:'all',hidden:false}]};
 const root={querySelectorAll:selector=>controls[selector.match(/data-(.*)-tools/)[1]]};
+assert.equal(normalizeViewMode('asgit'), 'asgit');
+assert.equal(isSnapshotView('asgit'), true);
+presentViewMode('asgit',root);
+assert.ok(Object.values(controls).flat().every(item=>item.hidden));
 presentViewMode('system',root);assert.ok(Object.values(controls).flat().every(item=>item.hidden));
 presentViewMode('architecture',root);assert.equal(controls.code[0].hidden,false);assert.equal(controls.architecture[0].hidden,false);assert.equal(controls.groups[0].hidden,true);
 presentViewMode('groups',root);assert.equal(controls.groups[0].hidden,false);assert.equal(controls.architecture[0].hidden,true);

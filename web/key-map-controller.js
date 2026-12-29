@@ -4,6 +4,7 @@ import { dependencyFocus, tracePanel, traceParameters } from './key-map-trace.js
 import { createKeyMapHistory } from './key-map-history.js';
 import { extendTrail } from './key-map-journey.js';
 import { journeyLabels } from './key-map-journey-labels.js';
+import { routeCamera, routePreference, stepVisibility } from './key-map-route-model.js';
 import { renderKeyNeighbors } from './key-map-neighbors.js';
 import { paintKeyMap, svgElement } from './key-map-scene.js';
 import { closestPatternFile, fileEdgeKey, paintPatternOverview } from './key-map-pattern-scene.js';
@@ -55,7 +56,7 @@ function contains(outer, inner) {
  */
 export function createFullKeyMap({ view, request, level, status, caption, inspector, openSource, revealDetails, onViewSaved }) {
   let context, layout, scene, layer, page, preparation, viewportRequest, detailRequest, timer, frame, selected;
-  let root, trace, current, pointer;
+  let root, trace, current, pointer, preference;
   const history = createKeyMapHistory(captureSelection, restoreSelection);
   let pattern, patternPending, patternVisible, patternCamera, patternBands, patternFocus;
   let indexedBands;
@@ -66,6 +67,10 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
   /** Keyboard selection moves focus into the inspector, so listen on both map surfaces. */
   function onEscape(event) {
     if (event.key !== 'Escape' || event.defaultPrevented || event.target.closest('input, textarea, select')) return;
+    if (trace?.escape()) {
+      event.preventDefault();
+      return;
+    }
     if (current?.cardOpen && view.viewport.querySelector('.key-map-card')) card.close();
     else clearSelection();
   }
@@ -128,6 +133,7 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
   async function start(next) {
     stop();
     context = next;
+    preference = routePreference(next?.repository);
     caption.textContent = '';
     view.render([], [], null, [], null, null, new Map());
     showHint();
@@ -337,12 +343,13 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
    * @param {object} node Symbol in the current snapshot, with indexed world coordinates.
    * @param {boolean} direct Only direct neighbor visits extend the manual chain.
    */
-  function focusNode(node, direct = true) {
-    if (trace?.picking) {
+  function focusNode(node, direct = true, landmark = false) {
+    if (!landmark && trace?.picking) {
       selectNode(node);
       return;
     }
     history.visit();
+    if (landmark) setRoot(null);
     wheelZoom.reset();
     if (patternVisible) enterIndexedMap();
     const {labelThreshold} = keyMapDetail(view.camera.scale, overviewScale);
@@ -409,7 +416,8 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
   /** Record view state without retaining the inspector or a spatial page. */
   function captureSelection() {
     if (!current) return null;
-    return {...current, root, level: level.value, patternVisible, camera: {...view.camera},
+    const {step, ...selection} = current;
+    return {...selection, stepIndex: step?.index, root, level: level.value, patternVisible, camera: {...view.camera},
       // While neighbors load the input is absent. A cleared input is a real edit.
       query: inspector.querySelector('#key-neighbor-search')?.value ?? current.query};
   }
@@ -428,7 +436,7 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
     view.camera = entry.camera;
     view.transform();
     if (entry.root !== root) setRoot(entry.root);
-    void inspectNode(entry.node, entry.block, entry.query, entry.trail, entry.cardOpen);
+    void inspectNode(entry.node, entry.block, entry.query, entry.trail, entry.cardOpen, entry);
   }
 
   /**
@@ -453,13 +461,53 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
    * Read a shortest path separately from the cropped viewport, including offscreen steps.
    * @param {object} focus Pinned endpoints and traversal settings.
    * @param {AbortSignal} signal Cancelled whenever the selection changes.
+   * @param {boolean} includeSteps Request optional evidence only when enabled for this project.
    * @returns {Promise<object>} Ordered path or a bounded search outcome.
    * @throws {Error} When the server cannot read this snapshot or sends another revision.
    */
-  async function readPath(focus, signal) {
-    const data = await request(endpoint('path', traceParameters(focus)), undefined, {signal});
+  async function readPath(focus, signal, includeSteps) {
+    const parameters = traceParameters(focus);
+    if (includeSteps) parameters.includeSteps = true;
+    const data = await request(endpoint('path', parameters), undefined, {signal});
     if (data.snapshotId !== context?.snapshotId) throw new Error(journeyLabels().stale);
     return data;
+  }
+
+  /**
+   * Keep project files out of the request. The server checks the edge against its own snapshot.
+   * @param {object} site Captured call in the current path.
+   * @param {AbortSignal} signal Cancelled on collapse or inspector replacement.
+   * @returns {Promise<object>} Bounded excerpt and its exact anchors.
+   * @throws {Error} When the snapshot or source cannot be checked.
+   */
+  function readCall({edgeOrdinal, nodeId, line, sourceHash}, signal) {
+    const url = '/projects/' + encodeURIComponent(context.repository) + '/map-key-source';
+    return request(url, {snapshotId: context.snapshotId, edgeOrdinal, nodeId, line, sourceHash}, {signal});
+  }
+
+  /**
+   * Move only when necessary on the symbol layer. Never apply symbol coordinates to the file pattern.
+   * @param {object|null} pair Current directed step, or null when leaving the disclosure.
+   * @param {boolean} restore A history navigation already set the exact camera.
+   */
+  function highlight(pair, restore = false) {
+    if (!current || (!pair && !current.step)) return;
+    current.step = pair;
+    const detail = keyMapDetail(view.camera.scale, overviewScale, level.value);
+    const symbols = !patternVisible && detail.level === 'symbols';
+    let camera = view.camera;
+    if (!pair) {
+      if (symbols && current.beforeStep && current.beforeStep.scale === camera.scale) camera = current.beforeStep;
+      current.beforeStep = null;
+    } else if (symbols && !restore) {
+      camera = routeCamera(view.camera, view.svg, pair);
+      if (camera !== view.camera) current.beforeStep ??= {...view.camera};
+    }
+    if (camera !== view.camera) {
+      view.camera = camera;
+      view.transform();
+    }
+    viewportChanged();
   }
 
   /**
@@ -499,9 +547,10 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
    * @param {string} query Filter restored from the local navigation history.
    * @param {Array} trail Compact sequence of direct visits ending at this selection.
    * @param {boolean} cardOpen Restore preview visibility along with the camera on history navigation.
+   * @param {object|null} entry History destination for a previously expanded step.
    */
-  async function inspectNode(node, block = null, query = '', trail = extendTrail(node), cardOpen = true) {
-    current = {node, block, query, trail, cardOpen};
+  async function inspectNode(node, block = null, query = '', trail = extendTrail(node), cardOpen = true, entry = null) {
+    current = {node, block, query, trail, cardOpen, beforeStep: entry?.beforeStep};
     selected = node.ord;
     trace?.dispose();
     detailRequest?.abort();
@@ -528,7 +577,8 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       selected = focus ? node.ord : null;
       if (!focus) current.cardOpen = false;
       setRoot(focus);
-    }, readPath, saveView,
+    }, readPath, saveView, evidence: {snapshotId: context.snapshotId, preference, readCall, highlight, title,
+      restore: entry?.stepIndex, openDeclaration: declaration => openSource(declaration, context)},
       visitStep: step => focusNode(step, false)});
     content.push(trace.element);
     const links = el('div', 'Загружаем связи…');
@@ -597,15 +647,18 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       const area = cameraWindow(camera, svg.clientWidth, svg.clientHeight, 0);
       if (!area || !layer) return;
       // A preview must not obscure a potential path endpoint while the user is picking it.
-      const preview = current?.cardOpen && !trace?.picking ? current.representative || current.node : null;
+      const step = current?.step;
+      const anchor = step ? null : selected;
+      const preview = current?.cardOpen && !trace?.picking && !step ? current.representative || current.node : null;
       if (patternVisible) {
         const index = zoomBand();
         if (root && patternFocus?.focus !== root) void readPatternFocus(root);
         trace?.report(patternFocus?.dependencyCount, patternFocus?.error);
-        const focus = patternFocus?.files ? patternFocus : null;
+        const focus = patternFocus?.files ? {...patternFocus, step} : null;
         const fileLabels = index === 1;
         const {shown, total} = paintPatternOverview(layer, pattern.data, pattern.frame, area, camera.scale,
-          selectRepresentative, focus, fileLabels, selected, camera.scale / patternBands[0][0]);
+          selectRepresentative, focus, fileLabels, anchor, camera.scale / patternBands[0][0]);
+        if (step) trace.visibility(stepVisibility(step, layer, 'files', area));
         card.paint(layer, preview, area, camera.scale, current?.block?.id);
         const sampled = pattern.data.truncated ? ' · обзор по выбранным файлам' : '';
         const stage = fileLabels ? 'Узоры Тьюринга · имена файлов' : 'Узоры Тьюринга';
@@ -623,8 +676,9 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
       const matchingTrace = sameLevel && page.focus === focus;
       trace?.report(matchingTrace ? page.data.dependencyCount : undefined);
       if (page) {
-        const count = paintKeyMap(layer, page.data, area, camera.scale, detail.labels, selected, openBlock, selectNode, selectRepresentative,
-          page.focus === focus && focus != null && page.data.dependencyCount !== undefined);
+        const count = paintKeyMap(layer, page.data, area, camera.scale, detail.labels, anchor, openBlock, selectNode, selectRepresentative,
+          page.focus === focus && focus != null && page.data.dependencyCount !== undefined, matchingTrace ? step : null);
+        if (step) trace.visibility(stepVisibility(step, layer, detail.level, area));
         card.paint(layer, preview, area, camera.scale, current?.block?.id);
         let hint = '';
         if (!sameLevel) hint = ' · Загружаем слой';
@@ -655,5 +709,24 @@ export function createFullKeyMap({ view, request, level, status, caption, inspec
   }
 
   level.addEventListener('change', chooseLevel);
-  return {start, stop, fit, viewportChanged};
+  /** Jump only after checking the indexed coordinates against the selected snapshot and raw symbol. */
+  async function focusLandmark(item, isCurrent, closeOverview) {
+    const owner = context;
+    if (!owner || item.snapshotId !== owner.snapshotId || !Number.isSafeInteger(item.ordinal)) return false;
+    const data = await request(endpoint('neighbors', {ordinal: item.ordinal}));
+    if (owner !== context || !isCurrent()) return false;
+    const node = data.node;
+    if (data.snapshotId !== owner.snapshotId || node?.id !== item.nodeId ||
+        node.file !== item.file || node.line !== item.line) {
+      throw new Error('Ориентир не совпал с узлом карты. Обновите обзор проекта.');
+    }
+    if (!layout || !layer || patternPending) {
+      throw new Error('Полная карта ещё готовится. Повторите переход после её загрузки.');
+    }
+    closeOverview();
+    focusNode(node, false, true);
+    return true;
+  }
+
+  return {start, stop, fit, viewportChanged, focusLandmark};
 }

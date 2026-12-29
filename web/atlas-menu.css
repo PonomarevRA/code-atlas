@@ -1,49 +1,149 @@
-.atlas-menu{position:relative;margin:0;padding:0;border:0;font-size:13px}.atlas-menu summary{padding:10px 14px;border:1px solid var(--atlas-border, #c8d8ce);border-radius:7px;list-style:revert;cursor:pointer}.atlas-menu nav{position:absolute;right:0;top:100%;z-index:1000;display:flex;flex-direction:column;gap:0;min-width:260px;padding:8px;background:var(--atlas-surface, #fff);border:1px solid var(--atlas-border, #c8d8ce);border-radius:8px;box-shadow:0 8px 24px #233a3418}.atlas-menu nav a{padding:10px;text-decoration:none}.atlas-menu nav a:hover,.atlas-menu nav a[aria-current]{background:var(--atlas-surfaceAlt, #edf4ee);border-radius:5px}.atlas-menu summary:focus-visible,.atlas-menu a:focus-visible{outline:2px solid var(--atlas-accent, #286754);outline-offset:3px}
-.workspace-pages{margin-left:auto;flex-shrink:0}
-.atlas-menu-icon summary{display:flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;color:var(--atlas-accent, #31574a);background:var(--atlas-surface, #fff);list-style:none}
-.atlas-menu-icon summary::-webkit-details-marker{display:none}
-.atlas-menu-icon summary span{font-size:24px;line-height:1}
-.atlas-menu-icon[open] summary,.atlas-menu-icon summary:hover{background:var(--atlas-surfaceAlt, #e5f0e9);border-color:var(--atlas-cardBorder, #a5c4b4)}
-.atlas-menu-icon nav{margin-top:6px;color:var(--atlas-text, #173c2e);min-width:0;width:280px;max-width:calc(100vw - 24px);text-align:left}
-.atlas-menu nav{box-sizing:border-box;translate:var(--atlas-menu-shift,0px) 0;overflow:auto;overscroll-behavior:contain}
-[data-atlas-menu]{display:flex;align-items:center;gap:8px}.atlas-wiki-shortcut{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:36px;height:36px;border:1px solid var(--atlas-border,#c8d8ce);border-radius:7px;text-decoration:none;color:var(--atlas-accent,#19725b);background:var(--atlas-surface,#fff);font-size:22px;flex-shrink:0}.atlas-wiki-shortcut:hover,.atlas-wiki-shortcut[aria-current]{background:var(--atlas-surfaceAlt,#edf3ef)}.atlas-wiki-shortcut:focus-visible{outline:2px solid var(--atlas-accent,#19725b);outline-offset:3px}
+/* Both rails end above the map's status line, including on pages without one. */
+:root {
+  --atlas-status-height: 22px;
+  /* Allow up to eight actions between the toolbar and the status line. */
+  --atlas-rail-action-height: clamp(28px, calc((100dvh - 80px) / 8), 48px);
+}
 
-/* Reference pages retain the map's leading navigation without reserving a drawer. */
 .has-atlas-reference-rail { padding-inline-start: 48px; }
+.has-atlas-reference-rail > main { overflow-wrap: anywhere; }
 .atlas-reference-rail {
   position: fixed;
   z-index: 32;
   inset-block: 0;
   inset-inline-start: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
   inline-size: 48px;
   padding: 4px 0 0;
   background: var(--atlas-surfaceAlt, #eaf0ed);
   border: 0;
   border-inline-end: 1px solid var(--atlas-border, #cad7cf);
 }
-.atlas-reference-rail [data-atlas-menu] { display: grid; gap: 0; }
-.atlas-reference-rail .atlas-menu-icon summary,
-.atlas-reference-rail .atlas-wiki-shortcut,
+
+[data-atlas-menu] { display: flex; align-items: center; gap: 8px; }
+.atlas-reference-rail [data-atlas-menu], .activity-rail-actions {
+  position: fixed;
+  inset-inline-start: 0;
+  inset-block-end: var(--atlas-status-height);
+  inline-size: 47px;
+}
+[data-atlas-menu="settings"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.atlas-menu { position: relative; margin: 0; padding: 0; border: 0; font-size: 13px; }
+.atlas-menu summary {
+  padding: 10px 14px;
+  border: 1px solid var(--atlas-border, #c8d8ce);
+  border-radius: 7px;
+  list-style: revert;
+  cursor: pointer;
+}
+.atlas-wiki-shortcut {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--atlas-border, #c8d8ce);
+  border-radius: 7px;
+  text-decoration: none;
+  font-size: 22px;
+}
+.atlas-menu-icon summary, .atlas-wiki-shortcut, .atlas-reference-back {
+  color: var(--atlas-accent, #19725b);
+  background: var(--atlas-surface, #fff);
+}
+.atlas-menu-icon summary,
+[data-atlas-menu="settings"] .atlas-wiki-shortcut,
 .atlas-reference-back {
   display: grid;
   place-items: center;
   box-sizing: border-box;
   inline-size: 100%;
-  min-block-size: 48px;
+  min-block-size: 0;
+  block-size: var(--atlas-rail-action-height);
+  line-height: 1;
   border: 0;
   border-radius: 0;
-  padding: 2px;
+  padding: 0;
   background: transparent;
+  list-style: none;
 }
-.atlas-reference-back { text-align: center; font-size: .8rem; line-height: 1.15; font-weight: 650; }
-.atlas-reference-back:hover { background: var(--atlas-surface, #fff); }
-.atlas-reference-rail :is(a, summary):focus-visible {
+.atlas-menu-icon summary::-webkit-details-marker { display: none; }
+.atlas-menu-icon summary span { font-size: 24px; line-height: 1; }
+.atlas-reference-back {
+  min-block-size: min-content;
+  text-align: center;
+  font-size: .8rem;
+  line-height: 1.15;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.atlas-menu-icon[open] summary, .atlas-menu-icon summary:hover,
+.atlas-reference-rail .atlas-reference-back:hover,
+[data-atlas-menu] .atlas-wiki-shortcut:is(:hover, [aria-current]) {
+  background: var(--atlas-surface, #fff);
+  box-shadow: inset 3px 0 var(--atlas-accent, #19725b);
+}
+[data-atlas-menu] :is(a, summary, select):focus-visible, .atlas-reference-back:focus-visible {
   outline: 2px solid var(--atlas-accent, #19725b);
   outline-offset: -2px;
 }
-.atlas-reference-rail .atlas-menu-icon nav {
-  inset-inline: calc(100% + 8px) auto;
-  inset-block-start: 0;
-  margin: 0;
-  max-width: calc(100vw - 64px);
+
+/* Snapshot headers use the measured dropdown. Rail popups have a fixed viewport anchor. */
+.atlas-menu nav {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 100%;
+  z-index: 1000;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  width: min(280px, calc(100vw - 24px));
+  padding: 8px;
+  color: var(--atlas-text, #173c2e);
+  background: var(--atlas-surface, #fff);
+  border: 1px solid var(--atlas-border, #c8d8ce);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px #233a3418;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  text-align: start;
 }
+.atlas-menu:not(.atlas-menu-icon) nav { translate: var(--atlas-menu-shift, 0px) 0; }
+.atlas-menu-icon nav, .activity-rail-actions .workspace-menu-content {
+  position: fixed;
+  inset-inline: 56px 12px;
+  inset-block: auto var(--atlas-status-height);
+  width: auto;
+  max-width: 300px;
+  /* Leave the window commands and status bar unobscured, even in a short window. */
+  max-height: calc(100dvh - var(--atlas-status-height) - 60px);
+}
+.atlas-menu nav a {
+  padding: 9px 10px;
+  line-height: 1.35;
+  text-decoration: none;
+  border-radius: 5px;
+}
+.atlas-menu nav a:hover, .atlas-menu nav a[aria-current] {
+  background: var(--atlas-surfaceAlt, #edf4ee);
+}
+.atlas-menu nav a[aria-current] {
+  font-weight: 600;
+  box-shadow: inset 3px 0 var(--atlas-accent, #19725b);
+}
+.atlas-menu .color-scheme-picker {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  padding: 10px 8px 0;
+  border-top: 1px solid var(--atlas-border, #c8d8ce);
+}
+.atlas-menu .color-scheme-picker select { min-width: 0; max-width: 100%; box-sizing: border-box; }

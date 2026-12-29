@@ -1,6 +1,6 @@
 # Code Atlas
 
-[Atlas 0.1.21](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.21) · [Отчёты анализаторов и история совместных изменений](docs/report-layers.md) · [Маршруты на карте](docs/full-map-journeys.md)
+[Atlas 0.1.22](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.22) · [Отчёты анализаторов и история совместных изменений](docs/report-layers.md) · [Маршруты на карте](docs/full-map-journeys.md)
 
 **Русский** · [English](README.en.md)
 
@@ -16,7 +16,9 @@ Atlas помогает понять незнакомый проект: найт�
 [Установка](docs/install.ru.md) · [Установка агентом](INSTALL_AGENT.md#русский) ·
 [Быстрый старт](#быстрый-старт) · [Языки и примеры](#поддержка-языков-и-примеры) · [Как пользоваться](#как-пользоваться) ·
 [Устройство](#как-устроен-atlas) · [Библиотеки](#сторонние-библиотеки) ·
-[Документация](#документация)
+[Документация](#документация) · [Расширение VS Code](extensions/atlas-vscode/README.md)
+
+**VS Code 1.91+** · [Скачать расширение 0.1.2 (.vsix)](https://github.com/PonomarevRA/code-atlas/releases/download/v0.1.22/code-atlas-dependencies-0.1.2.vsix). В палитре команд выберите **Extensions: Install from VSIX…**, укажите файл и откройте проект. Для просмотра вызовов в самом Atlas выберите представление **As Git**.
 
 Для незнакомого кода доступен [отдельный запуск в песочнице](docs/analysis-sandbox.md).
 На macOS можно обойтись без Docker. Обычная карта приложения работает с правами пользователя.

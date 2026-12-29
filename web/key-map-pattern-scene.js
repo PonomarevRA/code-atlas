@@ -193,8 +193,12 @@ function paintConnections(content, data, points, visible, scale, focus) {
     if (!focus && connections.length === 360) break;
   }
   if (focus) connections.sort((a, b) => Number(b.reached) - Number(a.reached));
+  const step = focus?.step;
+  const active = step && fileEdgeKey(step.source.fileBlock, step.target.fileBlock);
   for (const {from, to, weight, reached, continuation} of connections.slice(0, 360)) {
-    drawConnection(content, from, to, weight, scale, 'key-map-pattern-edge' + traceClass(focus, reached) + continuation);
+    const selected = active && reached && active === fileEdgeKey(from.file.block.id, to.file.block.id);
+    const style = 'key-map-pattern-edge' + traceClass(focus, reached) + continuation;
+    drawConnection(content, from, to, weight, scale, selected ? style + ' key-route-edge' : style);
   }
 }
 
@@ -209,6 +213,10 @@ function paintDots(content, visible, scale, focus, selectFile) {
       r: point.radius / scale, fill: particleColor(point.file),
       'data-key-pattern-file': block.id});
     if (point.anchor) dot.classList.add('key-map-center');
+    const step = focus?.step;
+    if (step && (step.source.fileBlock === block.id || step.target.fileBlock === block.id)) {
+      dot.classList.add('key-route-node');
+    }
     if (point.chosen) {
       dot.setAttribute('data-key-card-anchor', '');
       dot.classList.remove('key-map-muted');

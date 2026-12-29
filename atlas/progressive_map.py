@@ -208,8 +208,8 @@ def _valid_orientation(value):
     """Treat a malformed optional directory as a cache miss, including legacy extra pages."""
     if not isinstance(value, dict) or not isinstance(value.get('purpose'), dict):
         return False
-    for key in ('areas', 'moreAreas', 'suggestedStarts', 'readingNotes'):
-        rows = value.get(key, [] if key in ('moreAreas', 'readingNotes') else None)
+    for key in ('areas', 'moreAreas', 'suggestedStarts', 'readingNotes', 'readingGuide'):
+        rows = value.get(key, [] if key in ('moreAreas', 'readingNotes', 'readingGuide') else None)
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             return False
     return isinstance(value.get('integrationShadow', {}), dict)
@@ -228,6 +228,9 @@ def read_orientation(root, snapshot, stamp):
             if row:
                 value = _bounded_json(row[0])
                 if _valid_orientation(value):
+                    if 'readingGuide' not in value:
+                        from .overview_guides import upgrade_legacy_overview
+                        upgrade_legacy_overview(db, snapshot.parent.name, value)
                     return value
     except (sqlite3.Error, OSError, TypeError, ValueError, RecursionError):
         return None

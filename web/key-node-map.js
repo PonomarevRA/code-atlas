@@ -39,6 +39,7 @@ export function createKeyNodeMap({ panel, settingsToggle, inspector, caption, vi
   const level = panel.querySelector('[data-centers="level"]');
   const status = panel.querySelector('[data-centers="status"]');
   const complete = createFullKeyMap({view, request, level, status, caption, inspector, openSource, revealDetails, onViewSaved});
+  let preparation;
   const exportButton = document.getElementById('export-map-image');
   const exportTitle = exportButton?.title;
   let context = null;
@@ -199,7 +200,7 @@ export function createKeyNodeMap({ panel, settingsToggle, inspector, caption, vi
       ? 'Скачать видимую область полной карты' : exportTitle;
     if (full.checked) {
       level.value = 'auto';
-      void complete.start(context);
+      preparation = complete.start(context);
     } else {
       complete.stop();
       void load();
@@ -221,5 +222,13 @@ export function createKeyNodeMap({ panel, settingsToggle, inspector, caption, vi
     else if (scene) paint(false);
   }
 
-  return { show, hide, reset, fitFullMap, select, refreshPalette, viewportChanged: complete.viewportChanged };
+  /** Wait for the first fit, which would otherwise overwrite the user's chosen symbol. */
+  async function focusLandmark(item, isCurrent, closeOverview) {
+    const pending = preparation;
+    await pending;
+    if (!isCurrent() || pending !== preparation || panel.hidden || !full.checked) return false;
+    return complete.focusLandmark(item, isCurrent, closeOverview);
+  }
+
+  return { show, hide, reset, fitFullMap, select, refreshPalette, focusLandmark, viewportChanged: complete.viewportChanged };
 }

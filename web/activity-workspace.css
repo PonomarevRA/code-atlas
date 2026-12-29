@@ -16,13 +16,13 @@ html.native-window-commands .activity-shell { --workspace-chrome-height: 22px; }
 .activity-shell .sidebar, .activity-shell .inspector { padding: 0; max-height: calc(100dvh - var(--workspace-chrome-height)); height: calc(100dvh - var(--workspace-chrome-height)); min-height: 0; overflow: auto; }
 .activity-rail { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; height: calc(100dvh - var(--workspace-chrome-height)); background: var(--atlas-surfaceAlt, #eaf0ed); border-right: 1px solid var(--atlas-border, #cad7cf); padding-top: 4px; z-index: 32; }
 .activity-rail-right { grid-column: 5; border-right: 0; border-left: 1px solid var(--atlas-border, #cad7cf); }
-.activity-rail button { position: relative; width: 100%; height: 48px; border: 0; border-radius: 0; padding: 12px; color: var(--atlas-muted, #61736b); background: transparent; flex-shrink: 0; }
+.activity-rail button { position: relative; width: 100%; height: var(--atlas-rail-action-height); border: 0; border-radius: 0; padding: 0 12px; color: var(--atlas-muted, #61736b); background: transparent; flex-shrink: 0; }
 .activity-rail button svg, .map-find-open svg { width: 23px; height: 23px; display: block; }
 .activity-rail button.activity-active { color: var(--atlas-accent, #145e49); background: var(--atlas-surfaceAlt, #dce9e1); box-shadow: inset 3px 0 var(--atlas-accent, #176b53); }
 .activity-rail-right button.activity-active { box-shadow: inset -3px 0 var(--atlas-accent, #176b53); }
 .activity-rail button:hover { color: var(--atlas-text, #174e3e); background: var(--atlas-surfaceAlt, #e0eae4); }
 /* The legacy focus toolbar used text glyphs; the rail always keeps one SVG icon. */
-.activity-shell.map-focus #panel-left-toggle, .activity-shell.map-focus #panel-right-toggle { padding: 12px; }
+.activity-shell.map-focus #panel-left-toggle, .activity-shell.map-focus #panel-right-toggle { padding: 0 12px; }
 .activity-shell.map-focus #panel-left-toggle::before { content: none; }
 .activity-shell.map-focus #panel-right-toggle::before { content: none; }
 .activity-shell :focus-visible { outline: 2px solid var(--atlas-accent, #247b65); outline-offset: -2px; }
@@ -55,17 +55,19 @@ html.native-window-commands .activity-shell { --workspace-chrome-height: 22px; }
 .activity-shell #coverage-open { padding: 5px 8px; font-size: 10px; }
 .activity-shell .view-navigation, .activity-shell .architecture-navigation { padding: 5px 14px; margin: 0; font-size: 11px; }
 .workspace-menu { position: relative; margin: 0; padding: 0; border: 0; flex-shrink: 0; }
-.activity-rail-actions { display: flex; flex-direction: column; flex-shrink: 0; }
-.activity-rail-actions .workspace-pages { margin: 0; flex-direction: column; gap: 0; }
-.activity-rail-actions .atlas-menu nav { inset-inline: calc(100% + 8px) auto; top: 0; margin-top: 0; }
-.activity-rail-actions .atlas-wiki-shortcut,
-.activity-rail-actions .atlas-menu-icon summary,
-.workspace-menu > summary { display: grid; place-items: center; box-sizing: border-box; width: 47px; height: 48px; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.activity-rail:not(.activity-rail-right) {
+  padding-block-end: calc(3 * var(--atlas-rail-action-height));
+  overflow-y: auto;
+}
+.activity-rail-actions { display: flex; flex-direction: column; background: var(--atlas-surfaceAlt, #eaf0ed); }
+/* Keep the menu above panel dividers, extension content and the floating agent chat. */
+.activity-rail:has(.activity-rail-actions details[open]) { z-index: 81; }
+.workspace-menu > summary { display: grid; place-items: center; box-sizing: border-box; width: 100%; height: var(--atlas-rail-action-height); padding: 0; border: 0; border-radius: 0; background: transparent; }
 .workspace-menu > summary { list-style: none; cursor: pointer; font-size: 16px; letter-spacing: 2px; }
 .workspace-menu > summary:hover,
 .workspace-menu[open] > summary { color: var(--atlas-accent, #145e49); background: var(--atlas-surface, #f6f9f6); }
 .workspace-menu > summary::-webkit-details-marker { display: none; }
-.workspace-menu-content { position: absolute; inset-inline-start: calc(100% + 8px); top: 0; z-index: 60; display: grid; width: min(300px,calc(100vw - 64px)); max-height: max(48px, calc(100dvh - var(--workspace-chrome-height) - 156px)); overflow: auto; padding: 12px; gap: 8px; border: 1px solid var(--line); background: var(--atlas-surface, #fff); box-shadow: 0 8px 30px #16332a25; border-radius: 8px; }
+.workspace-menu-content { z-index: 60; display: grid; grid-template-columns: minmax(0, 1fr); overflow: auto; overflow-wrap: anywhere; padding: 12px; gap: 8px; border: 1px solid var(--line); background: var(--atlas-surface, #fff); box-shadow: 0 8px 30px #16332a25; border-radius: 8px; }
 .workspace-menu:not([open]) > .workspace-menu-content { display: none; }
 .workspace-menu .environment { font-size: 10px; white-space: normal; }
 .workspace-statusbar { position: fixed; height: 22px; bottom: 0; left: 0; right: 0; border-top: 1px solid var(--line); padding: 2px 12px; background: var(--atlas-surfaceAlt, #eef4ef); z-index: 34; }
@@ -94,7 +96,9 @@ html.native-window-commands .activity-shell { --workspace-chrome-height: 22px; }
 
 /* Hide the browser command row only while the native window confirms its commands. */
 .workspace-controls.ag-window-shell-host{display:flex}.workspace-controls.ag-window-shell-host>.workspace-history,.workspace-controls.ag-window-shell-host>#map-compact-context{display:none}
-.workspace-controls.ag-window-shell-host>.ag-window-toolbar{flex:1;border:0;padding:0;background:transparent}
+/* The single search action fits alongside the title even at 320px. */
+.workspace-controls.ag-window-shell-host > .ag-window-toolbar { flex: 1; border: 0; padding: 0; background: transparent; flex-wrap: nowrap; }
+.workspace-controls.ag-window-shell-host .ag-window-toolbar__actions { width: auto; }
 html.native-window-commands .workspace-controls.ag-window-shell-host{display:none}
 #workspace-left[hidden],#workspace-right[hidden]{width:0!important}.workspace .ag-panel-resizer{z-index:33}
 

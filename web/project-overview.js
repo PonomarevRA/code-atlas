@@ -40,7 +40,7 @@ export function validateOverview(data, scope) {
  */
 export function projectScopeLabel({project,snapshotId,mode,file,projectLabel,nodeLabel} = {}) {
   if (!project) return 'Проект не выбран';
-  const modeLabels = { system: 'Архитектура', groups: 'Группы', centers: 'Ключевые узлы' };
+  const modeLabels = { system: 'Архитектура', groups: 'Группы', centers: 'Ключевые узлы', asgit: 'As Git' };
   const parts=[project.name || project.id, modeLabels[mode] || 'Код'];
   if (projectLabel) parts.push(projectLabel);
   if (file) parts.push(file);
@@ -71,6 +71,8 @@ export function createProjectOverview(root,{request=requestJson,onAction=()=>{},
   const details=root.querySelector('[data-overview-details]'),summary=details.querySelector('summary');
   const body=root.querySelector('[data-overview-body]'),notice=root.querySelector('[data-overview-status]');
   const tasks=root.querySelector('[data-overview-tasks]'),compactPurpose=root.querySelector('[data-overview-purpose]');
+  const guide=root.querySelector('[data-overview-guide]');
+  let chosenId=null,guideAction=null;
   const issues=root.querySelector('[data-overview-issues]'),issueList=root.querySelector('[data-overview-issue-list]');
   let scope=null,key='',data=null,error='',loading=false,controller=null,generation=0,disposed=false,signature='',stale=false;
   let panelOpen=false;
@@ -81,6 +83,56 @@ export function createProjectOverview(root,{request=requestJson,onAction=()=>{},
 
   /** Создаёт обычную кнопку с видимой подписью и точным обработчиком, сохраняя фокус при обновлении. */
   function button(text,id,callback){const node=el('button',text);node.type='button';node.dataset.overviewAction=id;node.addEventListener('click',callback);return node;}
+
+  /** Keep one task and its evidence visible without placing labels or overlays on the map. */
+  function renderGuide(){
+    guideAction?.abort();
+    guide.replaceChildren();
+    guide.hidden=true;
+    if(!data?.snapshot.available || stale || !Array.isArray(data.readingGuide))return;
+    const choices=data.readingGuide.slice(0,6).filter(item=>item?.snapshotId===data.snapshotId &&
+      item.nodeId && item.title && item.file && Number.isSafeInteger(item.line) && item.line>0);
+    if(!choices.length)return;
+    const picker=el('select');
+    const label=el('label','Что хотите изучить?');
+    for(const item of choices){
+      const option=el('option',item.title);
+      option.value=item.nodeId;
+      picker.append(option);
+    }
+    const index=choices.findIndex(item=>item.nodeId===chosenId);
+    picker.selectedIndex=Math.max(index,0);
+    label.append(picker);
+    const info=el('div',undefined,'overview-guide-info');
+    const controls=el('div',undefined,'overview-guide-actions');
+    const note=el('p',undefined,'small muted');
+    info.setAttribute('aria-live','polite');
+    /** Each change updates just the description and actions, keeping keyboard focus in the picker. */
+    function select(){
+      guideAction?.abort();
+      const item=choices[picker.selectedIndex];
+      chosenId=item.nodeId;
+      /** Closing, switching goals or rerendering cancels the old navigation intent. */
+      function open(id){
+        if(!panelOpen || chosenId!==item.nodeId || item.snapshotId!==scope?.snapshotId)return;
+        guideAction?.abort();
+        guideAction=new AbortController();
+        action(id,{...item,signal:guideAction.signal});
+      }
+      info.replaceChildren(el('strong',item.label),el('code',item.file+':'+item.line));
+      note.textContent=item.reason + (data.analysisStatus==='partial'?' Снимок неполный.':'');
+      controls.replaceChildren(
+        button('На карте','guide-map',()=>open('guide-map')),
+        button('Путь от функции','guide-path',()=>open('guide-path')),
+        button('Исходник','guide-source',()=>open('guide-source'))
+      );
+      onLayout();
+    }
+    picker.addEventListener('change',select);
+    guide.append(label,info,controls,note);
+    guide.hidden=false;
+    select();
+  }
 
   /** Показывает ограниченный список путей доказательств; Markdown/HTML и внешние ссылки не выполняются. */
   function evidence(items){
@@ -220,7 +272,11 @@ export function createProjectOverview(root,{request=requestJson,onAction=()=>{},
     notice.classList.toggle('error-text',Boolean(error));
     body.setAttribute('aria-busy',String(loading));body.replaceChildren();tasks.replaceChildren();issueList.replaceChildren();
     issues.hidden=true;
-    compactPurpose.textContent=data?.purpose?.text|| (loading&&!data?'Читаем назначение проекта…':'Назначение не было сохранено. Области и источники доступны по запросу.');
+    renderGuide();
+    const purposeText=data?.purpose?.text;
+    compactPurpose.textContent=typeof purposeText==='string' && purposeText
+      ? purposeText.replace(/\s+={4,}$/, '')
+      : loading&&!data?'Читаем назначение проекта…':'Назначение не было сохранено. Области и источники доступны по запросу.';
     if(error)tasks.append(stale?button('Перечитать выбранную карту','reload',()=>onAction('reload',null,{projectId:scope.projectId,snapshotId:scope.snapshotId})):button('Повторить чтение обзора','retry',()=>refresh()));
     if(!data){onLayout();return;}
     for(const task of TASKS){
@@ -277,24 +333,33 @@ export function createProjectOverview(root,{request=requestJson,onAction=()=>{},
      * @returns {void} Запускает отменяемое чтение без ожидания и без изменения карты.
      */
     sync({project,snapshotId,lazy=false}){
-      const next=project?JSON.stringify([project.id,snapshotId||null,project.status,project.error,lazy]):'';
-      if(next===signature)return;signature=next;
+      // Loading the full graph clears progressiveMap. That changes the fetch policy,
+      // not the selected snapshot, so it must not cancel the click that requested it.
+      const next=project?JSON.stringify([project.id,snapshotId||null,project.status,project.error]):'';
+      if(next===signature){
+        if(scope && !lazy && !loading && !data && !error)void refresh();
+        return;
+      }
+      signature=next;
       const nextKey=project?JSON.stringify([project.id,snapshotId||null]):'';
       controller?.abort();generation++;loading=false;
-      if(nextKey!==key){data=null;error='';stale=false;setOpen(false);details.open=false;issues.open=false;}
+      if(nextKey!==key){data=null;chosenId=null;error='';stale=false;setOpen(false);details.open=false;issues.open=false;}
       key=nextKey;scope=project?{projectId:project.id,snapshotId:snapshotId||null,name:project.name||project.id}:null;
       if(scope&&(!lazy||panelOpen))void refresh();else render();
     },
     refresh,
     isOpen:()=>panelOpen,
+    // A change of view can keep the overview open while invalidating its pending destination.
+    cancelGuide(){guideAction?.abort();},
     setOpen,
-    dispose(){disposed=true;generation++;controller?.abort();details.removeEventListener('toggle',onLayout);issues.removeEventListener('toggle',onLayout);},
+    dispose(){disposed=true;generation++;controller?.abort();guideAction?.abort();details.removeEventListener('toggle',onLayout);issues.removeEventListener('toggle',onLayout);},
   };
 
   /** Переключает обзор независимо от вложенных секций, не меняя карту или камеру. */
   function setOpen(open){
     if(panelOpen===open)return;
     panelOpen=open;
+    if(!open)guideAction?.abort();
     root.hidden=!scope||!open;
     onLayout();
     if(open&&scope&&!data&&!loading)void refresh();

@@ -1,0 +1,118 @@
+/* The workspace owns the viewport. Only the two lists scroll on wide maps. */
+.call-map-active :is(#graph,.map-controls,.canvas-caption,.map-export-status) { display:none; }
+#call-map:not([hidden]) {
+  position:relative; width:100%; height:100%; container:callmap / inline-size;
+  display:grid; grid-template-columns:clamp(13rem,24%,18rem) minmax(0,1fr);
+  background:var(--ag-surface); color:var(--ag-text);
+  font: .875rem/1.42 var(--ag-font);
+  --cm-lane-0:#407fca; --cm-lane-1:#9662d4; --cm-lane-2:#29887c;
+  --cm-lane-3:#bc751a; --cm-lane-4:#c55089; --cm-lane-5:#3687ab;
+  --cm-rule: 1px solid var(--ag-border);
+}
+#call-map * { min-width:0; overflow-wrap:anywhere; }
+#call-map .cm-finder { padding:1em; overflow:auto; border-right:var(--cm-rule); }
+#call-map .cm-body { min-height:0; display:flex; flex-direction:column; }
+#call-map .cm-scroll { overflow:auto; flex:1; overscroll-behavior:contain; }
+#call-map :is(.cm-bar,.cm-filters,.cm-history,.cm-group,.cm-pager) {
+  display:flex; align-items:center; gap:.4em; flex-wrap:wrap;
+}
+#call-map .cm-bar { justify-content:space-between; padding:.65em 1em; border-bottom:var(--cm-rule); }
+#call-map .cm-history { flex:1 0 min(100%,14em); flex-wrap:nowrap; }
+#call-map .cm-history strong { margin-inline-start:.35em; font-size:1.08em; width:auto; }
+#call-map button {
+  white-space:normal; margin:0; max-width:100%; height:auto; min-height:2.35em;
+  min-width:min(2.35em,100%); padding:.3em .6em; border:1px solid transparent;
+  font:inherit; color:inherit; background:transparent; border-radius:var(--ag-radius-control);
+}
+#call-map button span { white-space:normal; overflow-wrap:anywhere; }
+#call-map button:disabled { opacity:.5; }
+#call-map button:is(:hover,:focus-visible):enabled { background:var(--ag-surface-alt); border-color:var(--ag-border); }
+#call-map button[aria-pressed=true], #call-map button[aria-expanded=true] {
+  color:var(--ag-accent); background:color-mix(in srgb,var(--ag-accent) 12%,var(--ag-surface));
+  border-color:color-mix(in srgb,var(--ag-accent) 40%,transparent); font-weight:600;
+}
+#call-map :focus-visible { outline:2px solid var(--ag-accent); outline-offset:-2px; }
+#call-map .ag-field { margin:0; gap:.4em; font:inherit; }
+#call-map .ag-field__label, #call-map summary, #call-map .cm-recent strong { font:600 .95em/1.5 var(--ag-font); color:var(--ag-text); }
+#call-map .ag-field input { width:100%; font:inherit; height:auto; margin:0; padding:.52em .65em; }
+#call-map summary { padding-block:.8em; cursor:pointer; }
+#call-map .cm-recent strong { display:block; padding:.9em 0 .5em; }
+#call-map :is(.cm-link,.cm-jump,.cm-current) {
+  display:flex; flex-direction:column; align-items:stretch; gap:.2em; width:100%;
+  text-align:left; padding:.5em .6em; font-family:var(--ag-mono); font-weight:600;
+}
+#call-map .cm-link { border-bottom:var(--cm-rule); border-radius:0; padding-inline:.25em; }
+#call-map .cm-file { font:400 .88em/1.35 var(--ag-font); color:var(--ag-muted); word-break:normal; }
+#call-map .cm-tree { position:relative; --cm-rail:clamp(3.5rem,16cqi,7rem); }
+#call-map .cm-lines { position:absolute; inset:0 auto 0 0; width:var(--cm-rail); height:100%; pointer-events:none; }
+#call-map .cm-row {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.3em;
+  padding:.18em .85em .18em var(--cm-rail); border-bottom:var(--cm-rule);
+}
+#call-map .cm-group { padding:.75em 1em .75em var(--cm-rail); }
+#call-map .cm-group span { font-variant-numeric:tabular-nums; color:var(--ag-muted); }
+#call-map .cm-center {
+  background:color-mix(in srgb,var(--ag-accent) 9%,transparent);
+  border-block:1px solid color-mix(in srgb,var(--ag-accent) 45%,transparent);
+}
+#call-map .cm-row button:not(.cm-jump) { border-color:var(--ag-border); color:var(--ag-accent); font-weight:600; }
+#call-map .cm-row small { font:500 .86em var(--ag-font); color:var(--ag-accent); margin-left:.5em; }
+#call-map .cm-current small { margin:0; }
+#call-map .cm-current .cm-file { color:var(--ag-text); }
+#call-map .cm-child .cm-file, #call-map button:hover .cm-file {
+  color:color-mix(in srgb,var(--ag-muted) 70%,var(--ag-text));
+}
+#call-map .cm-child { background:color-mix(in srgb,var(--ag-surface-alt) 65%,transparent); }
+#call-map .cm-pager { justify-content:flex-end; padding:.35em .8em; font-size:.95em; }
+#call-map :where(.cm-note,.cm-none,.cm-found:not(:empty),.cm-status:not(:empty)) {
+  padding:.6em 1em; color:var(--ag-muted); font-size:.9em;
+}
+#call-map .cm-note { border-top:var(--cm-rule); padding-right:max(8rem,120px); }
+#call-map .cm-none { padding-left:var(--cm-rail); }
+#call-map .cm-status { max-height:35%; overflow:auto; }
+#call-map .cm-found:not(:empty) { padding-inline:0; }
+#call-map .cm-file span { display:inline-block; max-width:100%; vertical-align:top; }
+#call-map .cm-jump { gap:.06em; padding-block:.18em; }
+#call-map .cm-group { padding-block:.55em; }
+/* Respond to the actual panel width, including when both workspace sidebars are open. */
+.canvas-wrap.call-map-active { container:callframe / inline-size; }
+@container callframe (max-width: 50rem) {
+  #call-map:not([hidden]) { display:block; overflow:auto; overscroll-behavior:contain; }
+  #call-map .cm-finder { overflow:visible; padding:.6em .9em; border-right:0; border-bottom:var(--cm-rule); }
+  #call-map summary { padding-block:.25em; }
+  #call-map .cm-bar { padding:.4em .6em; }
+  #call-map .cm-scroll { overflow:visible; flex:auto; }
+  #call-map .cm-status { max-height:none; }
+  #call-map .cm-note { padding-bottom:3.5em; padding-right:1em; }
+  #call-map .cm-tree { --cm-rail:clamp(3.5rem,15cqi,5.5rem); }
+}
+@container callframe (max-width: 25rem) {
+  #call-map .cm-row { grid-template-columns:minmax(0,1fr); padding-right:.4em; gap:0; }
+  #call-map .cm-row button:not(.cm-jump) { justify-self:start; margin:0 0 .4em .5em; }
+  #call-map .cm-pager { padding-left:var(--cm-rail); }
+  #call-map .cm-history strong { margin:0; }
+  #call-map .cm-filters { gap:0; }
+  #call-map .cm-filters button { padding-inline:.36em; }
+}
+:root[data-color-mode=dark] #call-map:not([hidden]) {
+  --cm-lane-0:#79aaff; --cm-lane-1:#c397ff; --cm-lane-2:#69dfbf;
+  --cm-lane-3:#f6bc73; --cm-lane-4:#f293bc; --cm-lane-5:#92d4ed;
+}
+/* The canvas launcher normally reserves the zoom controls with an inline offset.
+   When those controls are hidden, dock the collapsed launcher beside the map note. */
+body:has(.call-map-active) .agent-activity:not(.has-open-panel) { bottom:26px !important; }
+@container callframe (max-width: 20rem) {
+  #call-map .cm-history { flex-basis:100%; }
+  #call-map .cm-tree { --cm-rail:50px; }
+  #call-map .cm-bar .cm-history strong { display:none; }
+}
+#call-map .ag-field input { border:1px solid var(--ag-muted); }
+@media (prefers-contrast:more) {
+  #call-map:not([hidden]) { --ag-muted:var(--ag-text); --ag-border:var(--ag-text); }
+  #call-map button[aria-pressed=true] { border-color:currentColor; text-decoration:underline; }
+}
+
+@media (pointer:coarse) {
+  #call-map button { min-height:44px; min-width:min(44px,100%); }
+  #call-map summary { min-height:44px; }
+}

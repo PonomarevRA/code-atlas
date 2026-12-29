@@ -60,6 +60,30 @@ def test_roundtrip_preserves_order_parallel_edges_metadata_and_input(tmp_path):
     assert 'nodes' not in document(path)
 
 
+def test_ordered_edge_sizes_include_escaping_and_empty_attributes(tmp_path, monkeypatch):
+    """Check both comma counts and UTF-8 byte lengths without encoding edges twice."""
+    from atlas import snapshot_objects
+
+    original = graph()
+    original['edges'] += [
+        {'source': 'слово\n"', 'target': 'β'},
+        {'source': 'β', 'target': 'слово\n"', 'evidence': {'kind': 'a\\b', 'value': 1e-9}},
+    ]
+    path = path_for(tmp_path)
+    manifest = write_snapshot(path, original)
+    assert manifest['logicalBytes'] == len(canonical_bytes(original))
+    measure = snapshot_objects._json_size
+
+    def count_once(row):
+        """A restored edge already has an exact size from the expansion check."""
+        if isinstance(row, dict):
+            assert 'source' not in row or 'target' not in row
+        return measure(row)
+
+    monkeypatch.setattr(snapshot_objects, '_json_size', count_once)
+    assert read_snapshot(path) == original
+
+
 def test_repeated_project_facts_share_strings_but_own_nested_containers(tmp_path):
     """Repeated facts reuse immutable data while peer edits and order remain isolated."""
     path = path_for(tmp_path)

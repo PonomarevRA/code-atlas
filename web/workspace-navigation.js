@@ -165,7 +165,7 @@ export function createWorkspaceNavigation({ state, view, viewers, search, action
       draw(false);
       if (route.node && systemView.projection?.nodes.some(node => node.id === route.node)) systemView.select(route.node);
       else if (route.node) notices.push('Системный объект из адреса не найден. Открыт обзор систем.');
-    } else if (route.view === 'centers') {
+    } else if (route.view === 'centers' || route.view === 'asgit') {
       draw(true);
     } else if (state.progressiveMap && restoreProgressive) {
       await restoreProgressive(snapshot, {signal, isCurrent});

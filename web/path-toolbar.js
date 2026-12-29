@@ -80,6 +80,9 @@ export class PathToolbar {
     this.find('current').textContent = info.label || 'Путь выполнения';
     const noun = data?.rootKind === 'class' || data?.steps?.some(step => step.kind === 'field') ? 'блоков' : 'методов';
     this.find('count').textContent = `${info.visible} из ${info.total} ${noun} · раскрыто ${info.expanded ?? 1}`;
+    if (data?.firstLook && data.limits) {
+      this.find('count').textContent += ` · обзор до ${data.limits.maxDepth} ур. и ${data.limits.maxNodes} узлов`;
+    }
     const expand = this.find('expand');
     if (expand) expand.disabled = typeof this.expand !== 'function' || !info.canExpandAll;
     const limits = [];

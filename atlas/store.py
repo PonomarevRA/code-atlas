@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import Lock, RLock
 from uuid import uuid4
 
+from .desktop_activity import user_initiated_activity
 from .code_tree_adapter import build_graph, has_code_inputs
 from .code_tree_compact import CompactContext
 from .enrichment_chunks import EnrichmentTrees
@@ -233,6 +234,20 @@ class ProjectStore:
         return self.get_job(job_id)
 
     def _build(self, job_id: str):
+        """Защищает сборку от App Nap до публикации, затем запускает фоновые индексы."""
+        with user_initiated_activity('Code Atlas map build'):
+            job = self._build_snapshot(job_id)
+        if job["status"] == "completed" and self.on_snapshot_published:
+            try:
+                self.on_snapshot_published(job["projectId"], job_id)
+            except Exception:
+                # Производный поиск не должен отменять успешную публикацию карты.
+                pass
+            finally:
+                with self.lock:
+                    job['followupsPending'] = False
+
+    def _build_snapshot(self, job_id: str) -> dict:
         """
         Собирает ревизию и одной записью реестра меняет текущий снимок и историю.
 
@@ -242,7 +257,7 @@ class ProjectStore:
         Args:
             job_id: ID уже зарегистрированной задачи текущего worker.
         Returns:
-            None. Завершённая частичная карта публикуется с analysisStatus=partial;
+            Итоговое задание. Частичная карта публикуется с analysisStatus=partial;
             исключение сохраняет прежнюю карту и переводит задачу в failed.
         """
         with self.lock:
@@ -321,6 +336,8 @@ class ProjectStore:
             del payload
             self._progress.publication('preview')
             publish_progressive_map(self.data_dir, graph_path, graph)
+            from .position_context.storage import publish_position_index
+            publish_position_index(graph_path, project_path, graph, manifest)
             with self.lock:
                 # Отмена и выбор новой ревизии упорядочены одной блокировкой.
                 self._progress.publication('registry')
@@ -370,15 +387,7 @@ class ProjectStore:
                 # История текущей сессии ограничена; снимки на диске сохраняются.
                 while len(self.jobs) > 100:
                     self.jobs.pop(next(iter(self.jobs)))
-        if job["status"] == "completed" and self.on_snapshot_published:
-            try:
-                self.on_snapshot_published(project["id"], job_id)
-            except Exception:
-                # Производный поиск не должен отменять успешную публикацию карты.
-                pass
-            finally:
-                with self.lock:
-                    job['followupsPending'] = False
+        return job
 
     def cancel_retired_build(self):
         """
@@ -826,8 +835,8 @@ class ProjectStore:
             metadata = {**graph.get("metadata", {}), "graphUpdatedAt": self._project(project_id).get("updatedAt")}
             return project_path, {**graph, "metadata": metadata}
 
-    def _interactive_view(self, identity, *, catalog_only=False):
-        """Read one immutable projection outside the registry lock; callers verify stamps on exit."""
+    def _interactive_view(self, identity, *, catalog_only=False, position_only=False):
+        """Pin one immutable view. Narrow position rows must never feed description readers."""
         _, path, stamp = identity
 
         def load():
@@ -856,7 +865,8 @@ class ProjectStore:
             return view
 
         pages = self._search_pages
-        return pages.share(('topology', identity, catalog_only), lambda: pages.interactive.get(identity, load))
+        return pages.share(('topology', identity, catalog_only, position_only),
+                           lambda: pages.interactive.get(identity, load, position_only=position_only))
 
     def semantic_input_snapshot(self, project_id, path):
         """Pin original ownership, hashes and calls for read-only engine discovery.
@@ -879,17 +889,37 @@ class ProjectStore:
 
     def _interactive_analysis(self, project_id, path, root, updated, reader, node_id, position_index=False, catalog=None):
         """Use reduced graphs for audited position, description, block and entry catalogue readers."""
-        view = None
+        result = None
         if position_index:
-            from .position_context.cache import indexed_graph, verified_revision
+            from .position_context.cache import verified_revision
+            from .position_context.storage import try_position_index
             key = ('position-revision', project_id, path)
             stamp = self._search_pages.share(key, lambda: self._search_stamp(path))
+            result = try_position_index(path, root, stamp, updated, reader)
         else:
             stamp = self._search_stamp(path)
+        if result is None:
+            envelope = self._analysis_projection((project_id, path, stamp), root, updated,
+                                                 node_id, position_index, catalog)
+            result = reader(root, envelope)
+        if position_index:
+            current = verified_revision(key, self._search_pages.share, lambda: self._search_stamp(path))
+        else:
+            current = self._search_stamp(path)
+        if current != stamp:
+            raise StoreError('Карта изменилась во время анализа. Повторите запрос.', 409)
+        return result
+
+    def _analysis_projection(self, identity, root, updated, node_id, position_index, catalog):
+        """Load the verified fallback for missing indexes and non-position analyses."""
+        project_id, path, stamp = identity
+        view = None
         if stamp[1] + stamp[3] > MAX_PUBLISHED_SOURCE_BYTES:
             # Never mix a reduced paged catalogue with node or dependency readers.
             catalog_only = catalog is not None and stamp[1] > MAX_RETAINED_SOURCE_BYTES
-            view = self._interactive_view((project_id, path, stamp), catalog_only=catalog_only)
+            position_only = position_index and stamp[1] + stamp[3] > MAX_RETAINED_SOURCE_BYTES
+            view = self._interactive_view(identity, catalog_only=catalog_only,
+                                          position_only=position_only)
             try:
                 graph = view.graph if node_id is None else view.for_description(node_id)
             except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
@@ -900,15 +930,9 @@ class ProjectStore:
         metadata = {**graph['metadata'], 'graphUpdatedAt': updated}
         envelope = {**graph, 'metadata': metadata}
         if position_index and view is not None:
+            from .position_context.cache import indexed_graph
             envelope = indexed_graph(root, envelope, view, self._search_pages.share)
-        result = reader(root, envelope)
-        if position_index:
-            current = verified_revision(key, self._search_pages.share, lambda: self._search_stamp(path))
-        else:
-            current = self._search_stamp(path)
-        if current != stamp:
-            raise StoreError('Карта изменилась во время анализа. Повторите запрос.', 409)
-        return result
+        return envelope
 
     @map_operation
     def _read_snapshot_analysis(self, project_id: str, snapshot_id: str, reader, *,

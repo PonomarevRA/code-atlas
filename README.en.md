@@ -1,6 +1,6 @@
 # Code Atlas
 
-[Atlas 0.1.21](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.21) · [Analyzer reports and Git co-changes](docs/report-layers.md) · [Full Map routes](docs/full-map-journeys.md)
+[Atlas 0.1.22](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.22) · [Analyzer reports and Git co-changes](docs/report-layers.md) · [Full Map routes](docs/full-map-journeys.md)
 
 [Русский](README.md) · **English**
 
@@ -11,6 +11,10 @@ Atlas helps you understand an unfamiliar project: locate an operation's entrypoi
 ![Code Atlas symbol graph for a sample project](readme-overview.en.png)
 
 [Install](docs/install.en.md) · [Install with an agent](INSTALL_AGENT.md#english) · [Language support and examples](#language-support-and-examples) · [Use the map](#using-atlas) · [Architecture](#how-it-works) · [Documentation](#documentation)
+
+The [VS Code extension](extensions/atlas-vscode/README.md#english) shows callers, callees and variable dependencies next to the editor.
+
+**VS Code 1.91+** · [Download extension 0.1.2 (.vsix)](https://github.com/PonomarevRA/code-atlas/releases/download/v0.1.22/code-atlas-dependencies-0.1.2.vsix). Run **Extensions: Install from VSIX…** in the Command Palette, select the file and open your project. To explore calls in Atlas itself, choose **As Git**.
 
 For unfamiliar code, use the [isolated launcher](docs/analysis-sandbox.md#english).
 macOS can run it without Docker. Regular application maps run with your user permissions.

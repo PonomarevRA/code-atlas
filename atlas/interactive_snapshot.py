@@ -140,8 +140,15 @@ class InteractiveCache:
         stamp = identity[2]
         return stamp[1] + stamp[3]
 
-    def get(self, identity, load):
-        """Hits skip cold admission. The store coalesces misses by exact revision before entry."""
+    def get(self, identity, load, *, position_only=False):
+        """Return the cached revision or load a view scoped to the requested reader.
+
+        Charge its original source size when pairing entries, so a large position
+        projection occupies the single active slot even if its retained rows fit.
+        """
+        if position_only:
+            # A description may need layout or full facts omitted by the position reader.
+            identity = (*identity, 'position')
         with self._lock:
             if self._secondary is not None and self._secondary[0] == identity:
                 self.entry, self._secondary = self._secondary, self.entry
@@ -150,9 +157,16 @@ class InteractiveCache:
         with self._cold_slots:
             view = load()
         size = self._size(identity)
-        # Legacy, paged and oversized graphs live only as long as their simultaneous readers.
-        if view.paged or view.collection is None or size > MAX_RETAINED_SOURCE_BYTES:
+        if view.paged or view.collection is None:
             return view
+        if size > MAX_RETAINED_SOURCE_BYTES:
+            if not position_only:
+                return view
+            from .position_context.cache import position_projection
+            projection = position_projection(view.graph, MAX_RETAINED_SOURCE_BYTES)
+            if projection is None:
+                return view
+            view = projection
         with self._lock:
             previous = self._owner() if self._owner else None
             if previous is not None and previous is not self:

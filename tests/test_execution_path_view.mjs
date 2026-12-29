@@ -84,4 +84,14 @@ assert.ok(boardText.includes('истина'));
 assert.ok(boardText.includes('иначе'));
 assert.ok(boardText.includes('switch'));
 assert.ok(boardText.includes('case Total'));
+// A guided preview cannot silently overwrite the depth and node limits of ordinary paths.
+elements.get('depth').value=12;
+elements.get('nodes').value=300;
+const preview=viewer.open({firstLook:true});
+const previewRequest=pending.at(-1);
+assert.deepEqual(JSON.parse(previewRequest.options.body),{nodeId:context.nodeId,snapshotId:'s',maxDepth:2,maxNodes:80});
+previewRequest.resolve({ok:true,json:async()=>selectedData});
+await preview;
+assert.equal(elements.get('depth').value,12);
+assert.equal(elements.get('nodes').value,300);
 console.log('Execution tree cycles, source IDs, escaping, limits and stale viewer PASS');

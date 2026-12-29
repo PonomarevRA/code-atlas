@@ -43,6 +43,26 @@ def size(value):
         raise PositionContextError('Graph facts must be finite JSON') from error
 
 
+MAX_SCAN_NODES = 100_000
+MAX_SCAN_EDGES = 500_000
+
+
+def check_scan_budget(nodes, edges):
+    """Limit full scans independently of bounded lookups in a verified index."""
+    if nodes > MAX_SCAN_NODES or edges > MAX_SCAN_EDGES:
+        raise PositionContextError('Position graph scan budget exceeded', 413, 'position_graph_budget')
+
+
+def checked_id(node):
+    """Keep validation identical for in-memory and paged index builders."""
+    if not isinstance(node, dict) or not isinstance(node.get('id'), str) or not node['id']:
+        raise PositionContextError('Graph raw IDs must be unique nonempty strings')
+    for key in ('memberFacts', 'callableFacts', 'declarationFacts'):
+        if node.get(key) is not None and not isinstance(node[key], dict):
+            raise PositionContextError('Malformed captured declaration facts')
+    return node['id']
+
+
 def index(graph):
     """Reject malformed/ambiguous raw identity before any file access or traversal."""
     if isinstance(graph, PositionGraph):
@@ -51,16 +71,13 @@ def index(graph):
         raise PositionContextError('Graph requires node and edge arrays')
     if graph.get('metadata') is not None and not isinstance(graph['metadata'], dict):
         raise PositionContextError('Graph metadata must be an object')
-    if len(graph['nodes']) > 100000 or len(graph['edges']) > 500000:
-        raise PositionContextError('Position graph scan budget exceeded', 413, 'position_graph_budget')
+    check_scan_budget(len(graph['nodes']), len(graph['edges']))
     nodes = {}
     for node in graph['nodes']:
-        if not isinstance(node, dict) or not isinstance(node.get('id'), str) or not node['id'] or node['id'] in nodes:
+        raw_id = checked_id(node)
+        if raw_id in nodes:
             raise PositionContextError('Graph raw IDs must be unique nonempty strings')
-        nodes[node['id']] = node
-        for key in ('memberFacts', 'callableFacts', 'declarationFacts'):
-            if node.get(key) is not None and not isinstance(node[key], dict):
-                raise PositionContextError('Malformed captured declaration facts')
+        nodes[raw_id] = node
     return nodes
 
 

@@ -3,9 +3,11 @@ from typing import Literal
 
 from fastapi import Query
 
+from .call_map import CallMap
 from .grouping_providers import DEFAULT_ALGORITHM
 from .key_map_dependencies import DependencyDirection
 from .key_map_capture import JourneyInput, save_journey
+from .key_map_source import CallSourceInput, call_source
 from .key_map_walk import MAX_DEPTH
 from .key_map_view import KeyMapView
 from .key_node_map import read_key_node_map
@@ -65,10 +67,24 @@ def register_progressive_map_routes(app, store):
         dependencyTarget: int = Query(ge=0, le=2**53-1),
         dependencyDirection: DependencyDirection = 'outgoing',
         dependencyDepth: int | None = Query(default=None, ge=0, le=MAX_DEPTH),
+        includeSteps: bool = False,
     ):
-        """Find a shortest directed chain within the view limit, including offscreen nodes."""
+        """Find a shortest chain between two ordinals in the selected snapshot.
+
+        Set includeSteps to add directed relations and verified static call sites.
+        A depth or traversal budget stop remains distinct from a disconnected graph.
+        """
         return key_map.read(project_id, snapshotId, root=dependencyRoot, direction=dependencyDirection,
-                            depth=dependencyDepth, target=dependencyTarget)
+                            depth=dependencyDepth, target=dependencyTarget, include_steps=includeSteps)
+
+    @app.post('/api/projects/{project_id}/map-key-source')
+    def map_key_source(project_id: str, body: CallSourceInput):
+        """Read a small excerpt for a previously returned static call location.
+
+        Supply the snapshot, edge ordinal, caller ID, line and file hash. The API
+        rejects stale coordinates and never takes a client-supplied file path.
+        """
+        return call_source(service, project_id, body)
 
     @app.post('/api/projects/{project_id}/map-key-view')
     def map_key_view(project_id: str, body: JourneyInput):
@@ -126,3 +142,21 @@ def register_progressive_map_routes(app, store):
         truncatedDirections names the sides with more rows. A stale snapshot returns 409.
         """
         return key_map.read(project_id, snapshotId, ordinal=ordinal)
+
+    @app.get('/api/projects/{project_id}/map-calls')
+    def map_calls(
+        project_id: str, snapshotId: str = Query(min_length=1, max_length=128),
+        ordinal: int | None = Query(default=None, ge=0, le=2**53-1),
+        query: str = Query(default='', max_length=160),
+        offset: int = Query(default=0, ge=0, le=2**31-1),
+        incoming: int = Query(default=0, ge=0, le=2**31-1),
+        outgoing: int = Query(default=0, ge=0, le=2**31-1),
+        direction: Literal['both', 'incoming', 'outgoing'] = 'both',
+    ):
+        """Read static callers and callees, or search call endpoints by literal name or path.
+
+        Omit ordinal for entry points. Offsets count distinct symbols, starting at zero.
+        Each result is pinned to snapshotId. A changed snapshot returns 409.
+        """
+        return key_map.read(project_id, snapshotId,
+                            calls=CallMap(ordinal, query, offset, incoming, outgoing, direction))

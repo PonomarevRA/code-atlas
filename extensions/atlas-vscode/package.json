@@ -1,0 +1,150 @@
+{
+  "name": "code-atlas-dependencies",
+  "displayName": "Code Atlas · Зависимости",
+  "description": "Граф вызовов и потока значений для текущего символа с переходами к строкам кода.",
+  "publisher": "code-atlas",
+  "version": "0.1.2",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PonomarevRA/code-atlas.git",
+    "directory": "extensions/atlas-vscode"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./src/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "package": "node scripts/package.js"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "codeAtlas.method",
+        "title": "Кто вызывает метод и что он вызывает",
+        "category": "Code Atlas",
+        "icon": "$(call-hierarchy)"
+      },
+      {
+        "command": "codeAtlas.variable",
+        "title": "Зависимости переменной",
+        "category": "Code Atlas",
+        "icon": "$(symbol-variable)"
+      },
+      {
+        "command": "codeAtlas.refresh",
+        "title": "Обновить граф",
+        "category": "Code Atlas",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "codeAtlas.back",
+        "title": "Вернуться к предыдущему графу",
+        "category": "Code Atlas",
+        "icon": "$(arrow-left)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "codeAtlas",
+          "title": "Code Atlas",
+          "icon": "media/atlas.svg"
+        }
+      ]
+    },
+    "views": {
+      "codeAtlas": [
+        {
+          "type": "webview",
+          "id": "codeAtlas.dependencies",
+          "name": "Зависимости",
+          "contextualTitle": "Code Atlas"
+        }
+      ]
+    },
+    "menus": {
+      "editor/context": [
+        {
+          "command": "codeAtlas.method",
+          "when": "editorTextFocus && resourceScheme == file && isWorkspaceTrusted",
+          "group": "navigation@9"
+        },
+        {
+          "command": "codeAtlas.variable",
+          "when": "editorTextFocus && resourceScheme == file && isWorkspaceTrusted",
+          "group": "navigation@10"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "codeAtlas.back",
+          "when": "codeAtlas.canBack"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Code Atlas",
+      "properties": {
+        "codeAtlas.autoRefresh": {
+          "type": "boolean",
+          "default": true,
+          "description": "Обновлять открытый граф после паузы в наборе или сохранения связанного файла."
+        },
+        "codeAtlas.useLocalAtlas": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "Сначала запрашивать существующую карту локального Atlas. При отключении используются только языковые сервисы VS Code."
+        },
+        "codeAtlas.port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 8765,
+          "scope": "machine",
+          "description": "Порт локального Atlas на 127.0.0.1 в среде расширения."
+        },
+        "codeAtlas.depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3,
+          "default": 1,
+          "description": "Начальная глубина графа (от 1 до 3 переходов)."
+        }
+      }
+    }
+  },
+  "files": [
+    "media/atlas.svg",
+    "media/graph.css",
+    "media/graph.js",
+    "src/atlas-graph.js",
+    "src/atlas.js",
+    "src/calls.js",
+    "src/expressions.js",
+    "src/extension.js",
+    "src/location.js",
+    "src/method-cache.js",
+    "src/query.js",
+    "src/references.js",
+    "src/session.js",
+    "src/webview.js"
+  ]
+}

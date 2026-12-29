@@ -49,6 +49,45 @@
 .overview-heading {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;}
 .overview-heading h3,.overview-heading button {margin:0;}
 
+.project-overview {max-height:min(54vh,40rem);overflow:auto;overscroll-behavior:contain;container-type:inline-size;}
+.overview-guide {
+  display:grid;
+  grid-template-columns:minmax(12rem,1fr) minmax(12rem,1.3fr) auto;
+  align-items:center;
+  gap:6px 14px;
+  padding:10px 0;
+  margin-bottom:10px;
+  border-block:1px solid var(--atlas-border, #d7ded9);
+  font-size:13px;
+}
+.overview-guide label {display:block;margin:0;font-weight:600;}
+.overview-guide select {display:block;margin:4px 0 0;width:100%;min-width:0;min-height:34px;}
+.overview-guide code {display:block;color:var(--muted);margin-top:4px;font-size:12px;}
+.overview-guide>* {min-width:0;overflow-wrap:anywhere;}
+.overview-guide-actions {display:flex;flex-wrap:wrap;gap:6px;}
+.overview-guide-actions button {margin:0;max-width:100%;min-height:34px;white-space:normal;overflow-wrap:anywhere;}
+.overview-guide-actions button:first-child {color:var(--accent);border-color:currentColor;}
+.overview-guide p {grid-column:1/-1;margin:0;line-height:1.45;}
+@container (width < 790px) {
+  .overview-guide {grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);}
+  .overview-guide-actions {grid-column:1/-1;}
+}
+@container (width < 440px) {
+  .overview-guide {grid-template-columns:minmax(0,1fr);}
+  .overview-guide-actions button {flex:1 1 auto;}
+}
+/* Leave room for the selected task at laptop heights and keep the original map controls reachable. */
+@media (max-width:650px), (max-height:520px) {
+  .project-overview {max-height:calc(100dvh - 86px);scroll-margin-block-start:4px;}
+  .key-node-map-controls label {flex-wrap:wrap;max-width:100%;}
+  .key-node-map-controls select {max-width:100%;}
+}
+@media (min-height:320px) {
+  .activity-shell:has(#project-overview:not([hidden])) .agent-activity:not(.has-open-panel) .agent-activity-launcher {
+    position:fixed;right:8px;bottom:32px;flex-direction:column;
+  }
+}
+
 @media(min-width:901px){
   .map-heading > :first-child {display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;}
 }
