@@ -11,7 +11,7 @@ import tempfile
 import threading
 
 from .analysis_diagnostics import attach_diagnostics
-from .code_tree_diagnostics import MAX_ISSUES, merge_native_errors
+from .code_tree_diagnostics import MAX_ISSUES, input_issue, merge_native_errors
 from .code_tree_csharp import enrich_csharp_generics
 from .code_tree_formats import accepts_content, is_source, needs_probe, project_frame, source_encoding
 from .code_tree_go import enrich_go_factories, may_have_go_factories
@@ -26,6 +26,7 @@ from .prepared_sources import SourceCapture, capture_session
 from .project_file_inventory import project_file_inventory
 from .semantic_process import analyzer_environment, discover_executable, outside_checkout
 from .source_viewer import SourceError
+from .sql_encodings import decode_legacy_sql
 
 # Source checkouts can use older providers. Bundles and migrations need the current writer.
 CURRENT_INDEX = 'CTI021'
@@ -38,6 +39,7 @@ _CLI_INDEXES = {
     '0.1.3': ('CTI021',),
     '0.1.4': ('CTI021',),
     '0.1.5': ('CTI021',),
+    '0.1.6': ('CTI021',),
 }
 _MAX_FILE = 16 * 1024 * 1024
 _TIMEOUT = 600
@@ -45,6 +47,10 @@ _TIMEOUT = 600
 
 class CodeTreeError(RuntimeError):
     """Extraction failed before a complete Atlas snapshot could be published."""
+
+
+class _ReplayRequired(CodeTreeError):
+    """An incremental worker needs inputs not retained in its source-free base."""
 
 
 def executable(root: Path) -> str:
@@ -67,17 +73,30 @@ class _ExcludedInput(ValueError):
 
 
 def _read_input(root: Path, path: Path) -> tuple[bytes, SourceRecord]:
-    """Check the same raw bytes that will be hashed and sent to CTSTREAM1."""
+    """Hash checkout bytes before preparing the native text frame."""
     data, identity = read_fenced_source(root, path, _MAX_FILE)
     if not accepts_content(path, data):
         raise _ExcludedInput('Not a Code Tree source')
-    if path.suffix != '.blend':
-        encoding = source_encoding(data)
-        text = data.decode(encoding)
-        if '\0' in text or (encoding != 'utf-8' and len(text.encode('utf-8')) > _MAX_FILE):
-            raise ValueError('non-text or oversized input')
     return data, SourceRecord(hashlib.sha256(data).hexdigest(), identity,
                               path.suffix == '.go' and may_have_go_factories(data))
+
+
+def _source_frame(path: Path, raw: bytes) -> tuple[bytes, str | None]:
+    """Keep native BOM handling. Only transcode a verified legacy SQL fallback."""
+    if path.suffix == '.blend':
+        return raw, None
+    encoding = source_encoding(raw)
+    try:
+        text = raw.decode(encoding)
+    except UnicodeDecodeError:
+        legacy = decode_legacy_sql(path, raw) if encoding == 'utf-8' else None
+        if legacy is None:
+            raise
+        text, codec = legacy
+        return text.encode('utf-8'), codec
+    if '\0' in text or (encoding != 'utf-8' and len(text.encode('utf-8')) > _MAX_FILE):
+        raise ValueError('non-text or oversized input')
+    return raw, None
 
 
 def has_code_inputs(inventory: dict, root: Path) -> bool:
@@ -124,6 +143,7 @@ def _write_files(stream, root: Path, inventory: dict, previous, capture: SourceC
     prior_configs = {name for name in previous if project_frame(name)}
     settings_changed = bool(prior_configs - configs)
     sources, issues, go_files = {}, [], []
+    transcoded = {}
     failed = 0
     stream.write(b'CTSTREAM1\n')
     deleted_settings = prior_configs - configs
@@ -146,20 +166,24 @@ def _write_files(stream, root: Path, inventory: dict, previous, capture: SourceC
                 reused += 1
             else:
                 data, source = _read_input(root, path)
+                frame, codec = _source_frame(path, data)
+                if codec:
+                    # Check the conversion again on subsequent scans, even if the
+                    # system converter has changed or is no longer available.
+                    source = SourceRecord(source.digest, None, source.go_factory)
+                    transcoded[name] = codec
                 read += 1
                 read_bytes += len(data)
         except _ExcludedInput:
             continue
-        except (SourceError, ValueError, OSError):
+        except (SourceError, ValueError, OSError) as error:
             if name in prior_configs:
                 settings_changed = True
                 _delete(stream, name)
                 deleted_settings.add(name)
             failed += 1
             if len(issues) < MAX_ISSUES:
-                issues.append({'path': name, 'code': 'CODE_TREE_INPUT',
-                               'nodeId': 'ct-error:' + hashlib.sha256(key).hexdigest(),
-                               'message': 'Файл недоступен, превышает лимит или имеет неверную кодировку.'})
+                issues.append(input_issue(name, error))
             continue
         sources[name] = source
         if capture is not None:
@@ -172,10 +196,10 @@ def _write_files(stream, root: Path, inventory: dict, previous, capture: SourceC
         if data is None or (not changed and (name in configs or not settings_changed)):
             continue
         sent += 1
-        total += len(data)
-        stream.write(f'PUT {len(key)} {len(data)}\n'.encode('ascii'))
+        total += len(frame)
+        stream.write(f'PUT {len(key)} {len(frame)}\n'.encode('ascii'))
         stream.write(key)
-        stream.write(data)
+        stream.write(frame)
     deleted = previous.keys() - sources.keys()
     for name in sorted(deleted - deleted_settings):
         _delete(stream, name)
@@ -184,6 +208,8 @@ def _write_files(stream, root: Path, inventory: dict, previous, capture: SourceC
     transfer = dict(put=sent, deleted=len(deleted), unchanged=len(sources) - sent, sourceBytes=total,
                     settingsChanged=bool(previous) and settings_changed)
     source_scan = dict(reused=reused, read=read, readBytes=read_bytes)
+    if transcoded:
+        source_scan['transcodedSql'] = transcoded
     return sources, dict(transfer=transfer, sourceScan=source_scan, goFactoryFiles=go_files, version=1,
                         analysisStatus='partial' if partial else 'complete',
                         sourceFileCount=len(sources) + failed, processedFileCount=len(sources),
@@ -200,7 +226,10 @@ def _worker(command, folder, *, stdin=subprocess.DEVNULL, stdout=subprocess.DEVN
         timer.start()
         try:
             yield child
-            if child.wait():
+            status = child.wait()
+            if status == 75 and command[1] == 'update':
+                raise _ReplayRequired('Code Tree requires a fresh source stream')
+            if status:
                 raise CodeTreeError(f'Code Tree {command[1]} failed or timed out')
         except BrokenPipeError as error:
             raise CodeTreeError('Code Tree stopped reading input') from error
@@ -323,7 +352,16 @@ def build_graph(project_path: Path, output_parent: Path, *, inventory=None, prev
                 read_cache: GraphReadCache | None = None, capture: SourceCapture | None = None) -> dict:
     """Build the graph, publishing any requested in-memory capture only on complete success."""
     with capture_session(capture) as active:
-        return _build_graph(project_path, output_parent, inventory, previous_raw, read_cache, active)
+        try:
+            return _build_graph(project_path, output_parent, inventory, previous_raw, read_cache, active)
+        except _ReplayRequired:
+            # The rejected update was in a private directory, now discarded. Never
+            # combine files captured before this point with the new complete scan.
+            if active is not None:
+                active._restart_stream()
+            graph = _build_graph(project_path, output_parent, inventory, None, read_cache, active)
+            graph['metadata']['integration']['replayed'] = True
+            return graph
 
 
 def _build_graph(project_path, output_parent, inventory, previous_raw, read_cache, capture) -> dict:

@@ -101,6 +101,10 @@ def issue_sample(diagnostics):
         if not isinstance(node_id, str) or not re.fullmatch(r'(ct-error|atlas-analysis-error):[0-9a-f]{64}', node_id):
             continue
         item = {**file_coordinate(path), 'code': code, 'nodeId': node_id}
+        if valid_issue_code(row.get('reason')):
+            item['reason'] = row['reason']
+        if type(row.get('byteOffset')) is int and 0 <= row['byteOffset'] <= 2**31 - 1:
+            item['byteOffset'] = row['byteOffset']
         for key in ('line', 'column', 'count'):
             if type(row.get(key)) is int and 0 < row[key] <= 2**31 - 1:
                 item[key] = row[key]

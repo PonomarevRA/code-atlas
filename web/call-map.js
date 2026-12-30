@@ -4,7 +4,7 @@ import {createField} from './vendor/ag-design/index.js';
 import {action, fileCaption, locationOf, pager, renderTree} from './call-map-tree.js';
 
 /** Bind once to the workspace. Search and tree requests have separate cancellation lifetimes. */
-export function createCallMap(panel, request, source) {
+export function createCallMap(panel, request, source, shortcuts = document) {
   const part = name => panel.querySelector('.cm-' + name);
   const rows = part('rows'), scroll = part('scroll'), status = part('status');
   const matches = part('matches'), found = part('found'), suggestions = part('suggestions');
@@ -242,7 +242,7 @@ export function createCallMap(panel, request, source) {
     scope = state = redraw = null;
     cancelTree();
     observer.disconnect();
-    document.removeEventListener('keydown', shortcut);
+    shortcuts.removeEventListener('keydown', shortcut);
     query.value = '';
     clearSearch();
     for (const name of ['recent', 'starts', 'lines', 'note', 'rows']) part(name).replaceChildren();
@@ -262,7 +262,7 @@ export function createCallMap(panel, request, source) {
     wide = getComputedStyle(panel).display === 'grid';
     suggestions.open = wide;
     observer.observe(panel);
-    document.addEventListener('keydown', shortcut);
+    shortcuts.addEventListener('keydown', shortcut);
     observer.observe(rows);
     back.disabled = forward.disabled = query.disabled = true;
     for (const button of filters.values()) button.disabled = true;

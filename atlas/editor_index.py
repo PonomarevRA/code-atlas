@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .code_tree_adapter import _read_input, _worker, executable
+from .code_tree_adapter import _read_input, _source_frame, _worker, executable
 from .code_tree_incremental import verified_sources
 from .code_tree_native import engine_digest, library_path
 from .position_context.native import NativeIndex
@@ -137,7 +137,7 @@ class EditorIndex:
         data, source = _read_input(self.root, Path(body.file))
         if source.digest != body.expectedSourceHash:
             raise StoreError('Файл уже изменился. Повторите обновление.', 409)
-        return data
+        return _source_frame(Path(body.file), data)[0]
 
     @contextmanager
     def prepare(self, body):

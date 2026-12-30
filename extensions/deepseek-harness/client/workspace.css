@@ -1,0 +1,45 @@
+:host {
+  display:block; min-width:0;
+  --ag-font: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ag-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --ag-text: light-dark(#1f2c37,#e3eaf0);
+  --ag-surface-alt: light-dark(#f3f6fa,#27333e);
+  --ag-muted: light-dark(#526371,#a9bac5);
+  --ag-border: light-dark(#ced6de,#435360);
+  --ag-radius-control: .55em;
+}
+#call-map:not([hidden]) {
+  height:auto; max-height:54rem; font-size:1em;
+  --ag-surface:light-dark(#fff,#202830);
+  --cm-lane-0:light-dark(#407fca,#79aaff); --cm-lane-1:light-dark(#9662d4,#c397ff);
+  --cm-lane-2:light-dark(#29887c,#69dfbf); --cm-lane-3:light-dark(#bc751a,#f6bc73);
+  --cm-lane-4:light-dark(#c55089,#f293bc); --cm-lane-5:light-dark(#3687ab,#92d4ed);
+}
+#call-map *, #call-map { box-sizing:border-box }
+#call-map .cm-bar {container-type:normal}
+#call-map button, #call-map summary {cursor:pointer}
+#call-map button:disabled {cursor:default}
+#call-map .cm-note {padding:.6em 1em}
+#call-map .cm-finder {background:var(--ag-surface)}
+#call-map .cm-body {max-height:54rem}
+#call-map .cm-query input {padding:.6em;color:inherit;background:transparent;width:100%;border-radius:.4em}
+#call-map .cm-query label {display:block; margin-bottom:.4em}
+#call-map .cm-history {flex:1 1 auto}
+#call-map .cm-jump {display:block}
+#call-map .cm-jump bdi {display:block}
+#call-map button.cm-jump .cm-file span {display:inline-block}
+#call-map .cm-row .cm-jump {padding-block:.2em}
+#call-map .cm-link {display:flex}
+@container callframe (max-width:50rem) {
+  #call-map .cm-body {max-height:none}
+  #call-map .cm-finder {border-bottom:1px solid var(--ag-border)}
+  #call-map .cm-query {display:flex;align-items:center;gap:.7em;flex-wrap:wrap}
+  #call-map .cm-query .ag-field {display:flex;align-items:center;gap:.7em;flex:1;flex-wrap:wrap}
+  #call-map .cm-query input {flex:1 1 9em}
+  #call-map .cm-finder:has(.cm-found:empty) .cm-suggestions:not([open]) {font-size:.9em}
+}
+@container callframe (max-width:25rem) {
+  #call-map .cm-history {flex-wrap:wrap}
+  #call-map .cm-row {grid-template-columns:minmax(0,1fr) auto}
+  #call-map .cm-row button:not(.cm-jump) {margin:0}
+}

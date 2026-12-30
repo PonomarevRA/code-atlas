@@ -11,6 +11,8 @@ from pathlib import Path
 import re
 import stat
 
+from .sql_encodings import decode_legacy_sql
+
 
 MAX_SOURCE_BYTES = 1024 * 1024
 _capture = ContextVar("snapshot_source_check", default=None)
@@ -158,7 +160,7 @@ def _source_line(node):
 
 
 def read_node_source(project_path: Path, node: dict, snapshot_id: str, *, include_syntax: bool = True) -> dict:
-    """Возвращает текущий UTF-8-файл и позицию из снимка, не обещая совпадение версий.
+    """Возвращает текущий текстовый файл и позицию из снимка, не обещая совпадение версий.
 
     Сборщики фактов могут отключить необязательную подсветку: проверка границ,
     кодировки и хеш исходных байтов остаются такими же, как у просмотрщика.
@@ -176,7 +178,10 @@ def read_node_source(project_path: Path, node: dict, snapshot_id: str, *, includ
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise SourceError("Файл имеет неподдерживаемую кодировку. Ожидается UTF-8.", 415) from exc
+        legacy = decode_legacy_sql(relative, content)
+        if legacy is None:
+            raise SourceError("Файл имеет неподдерживаемую кодировку. Ожидается UTF-8.", 415) from exc
+        text, _ = legacy
     line = _source_line(node)
     # Как в редакторе: пустой файл содержит одну видимую строку, завершающий
     # перевод строки создаёт последнюю пустую строку. Сам текст не меняем.

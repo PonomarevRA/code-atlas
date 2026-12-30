@@ -48,6 +48,13 @@ class SourceCapture:
         self._files.clear()
         self._previous = self._index = None
 
+    def _restart_stream(self) -> None:
+        """Discard the rejected attempt before the adapter replays every source."""
+        self._files.clear()
+        self._size = 0
+        self._previous = self._index = None
+        self.error = None
+
     def _reuse(self, root: Path, name: str, digest: str) -> bytes | None:
         """Check prior bytes against this scan's source record without opening the path."""
         if self._index is None:

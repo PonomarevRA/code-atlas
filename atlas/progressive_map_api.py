@@ -152,11 +152,13 @@ def register_progressive_map_routes(app, store):
         incoming: int = Query(default=0, ge=0, le=2**31-1),
         outgoing: int = Query(default=0, ge=0, le=2**31-1),
         direction: Literal['both', 'incoming', 'outgoing'] = 'both',
+        explain: bool = False,
     ):
         """Read static callers and callees, or search call endpoints by literal name or path.
 
         Omit ordinal for entry points. Offsets count distinct symbols, starting at zero.
+        Set explain to include the plan and elapsed time within the verified call projection.
         Each result is pinned to snapshotId. A changed snapshot returns 409.
         """
         return key_map.read(project_id, snapshotId,
-                            calls=CallMap(ordinal, query, offset, incoming, outgoing, direction))
+                            calls=CallMap(ordinal, query, offset, incoming, outgoing, direction, explain))

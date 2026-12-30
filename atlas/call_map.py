@@ -1,6 +1,7 @@
 """Paged, directed static calls for the As Git view of a verified snapshot."""
 import json
 from dataclasses import dataclass
+from time import perf_counter_ns
 
 from .store import StoreError
 
@@ -41,10 +42,10 @@ def _starts(db):
     return [_node(row) for row in rows]
 
 
-def _search(db, query, offset):
+def _search(db, query, offset, trace=None):
     """Match literal Unicode names and paths. Rank exact names above snippets in stable order."""
     db.create_function('fold', 1, lambda value: str(value or '').casefold(), deterministic=True)
-    rows = db.execute(f"""
+    cursor = db.execute(f"""
         SELECT n.ord,n.id,n.data FROM preview.nodes n
         WHERE (instr(fold(json_extract(n.data,'$.label')), :q)>0
             OR instr(fold(coalesce(nullif(json_extract(n.data,'$.file'),''),
@@ -52,7 +53,11 @@ def _search(db, query, offset):
             AND {_HAS_CALL}
         ORDER BY trim(fold(json_extract(n.data,'$.label')),'.()')=:q DESC,n.ord
         LIMIT :size OFFSET :offset
-    """, {'q': query.casefold(), 'offset': offset, 'size': PAGE + 1}).fetchall()
+    """, {'q': query.casefold(), 'offset': offset, 'size': PAGE + 1})
+    first = cursor.fetchone()
+    if trace is not None and first is not None:
+        trace.first_row()
+    rows = [first, *cursor.fetchall()] if first is not None else []
     return {'matches': [_node(row) for row in rows[:PAGE]], 'more': len(rows) > PAGE}
 
 
@@ -92,6 +97,31 @@ def _branch(db, ordinal, incoming, offset):
                        'expandable': bool(row[7])} for row in rows]}
 
 
+class CallTrace:
+    """Measure one verified call projection without retaining text, paths or ordinals."""
+
+    def __init__(self, operation, strategy, metadata):
+        """Separate the input cardinality from the observed size of the returned page."""
+        self.start = perf_counter_ns()
+        self.plan = dict(operation=operation, strategy=strategy, inputNodes=metadata.get('nodeCount'),
+                         inputEdges=metadata.get('edgeCount'), pageSize=PAGE)
+
+    def first_row(self):
+        """Record only observed rows. Empty searches have no time to first row."""
+        self.plan['firstRowMs'] = (perf_counter_ns() - self.start) / 1e6
+
+    def finish(self, result):
+        """Report peer totals separately from the limited rows delivered to the client."""
+        if 'matches' in result:
+            self.plan.update(returnedRows=len(result['matches']), more=result['more'])
+        else:
+            sides = {name: result[name] for name in ('incoming', 'outgoing') if name in result}
+            self.plan['returnedRows'] = sum(len(side['items']) for side in sides.values())
+            self.plan['distinctPeers'] = {name: side['total'] for name, side in sides.items()}
+        self.plan['elapsedMs'] = (perf_counter_ns() - self.start) / 1e6
+        result['explain'] = self.plan
+
+
 @dataclass(frozen=True)
 class CallMap:
     """One request against the existing key-map and attached preview, both read-only."""
@@ -102,13 +132,32 @@ class CallMap:
     incoming: int = 0
     outgoing: int = 0
     direction: str = 'both'
+    explain: bool = False
 
-    def read(self, db, metadata):
+    def read(self, db, metadata, *, search=None, identity=None):
         """Return either a search page or the requested sides of one call neighborhood."""
+        trace = None
+        if self.explain:
+            if self.query.strip():
+                trace = CallTrace('search', 'direct', metadata)
+            else:
+                strategy = 'entry-points' if self.ordinal is None else 'ordinal'
+                trace = CallTrace('neighborhood', strategy, metadata)
+                trace.plan['direction'] = self.direction
+        result = self._execute(db, metadata, trace, search, identity)
+        if trace is not None:
+            trace.finish(result)
+        return result
+
+    def _execute(self, db, metadata, trace, search, identity):
+        """Read exactly one page. Timing instrumentation never reruns the query."""
         result = {'analysisStatus': metadata.get('analysisStatus'), 'omittedEdges': metadata.get('omittedEdges', 0),
                   'pageSize': PAGE}
-        if self.query.strip():
-            return {**result, **_search(db, self.query.strip(), self.offset)}
+        query = self.query.strip()
+        if query:
+            if search is not None and identity is not None:
+                return {**result, **search.read(db, metadata, identity, query, self.offset, trace)}
+            return {**result, **_search(db, query, self.offset, trace)}
         if self.ordinal is None:
             result['starts'] = _starts(db)
             if not result['starts']:

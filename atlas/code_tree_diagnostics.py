@@ -4,8 +4,31 @@ from collections import Counter
 from hashlib import sha256
 import re
 
+from .analysis_diagnostics import valid_issue_code
+
 
 MAX_ISSUES = 100
+
+
+def input_issue(name, error):
+    """Describe an unreadable frame without copying its bytes or OS error into the map."""
+    issue = dict(path=name, code='CODE_TREE_INPUT',
+                 nodeId='ct-error:' + sha256(name.encode()).hexdigest())
+    if isinstance(error, UnicodeDecodeError):
+        issue.update(reason='INVALID_ENCODING', byteOffset=error.start,
+                     message=f'Ошибка декодирования {error.encoding}, смещение в байтах {error.start}.')
+        # The prefix before a broken sequence can still anchor the editor in UTF-16 units.
+        prefix = error.object[:error.start].decode(error.encoding, errors='replace')
+        prefix = prefix.removeprefix('\ufeff').replace('\r\n', '\n').replace('\r', '\n')
+        line = prefix.rsplit('\n', 1)[-1]
+        issue.update(line=prefix.count('\n') + 1, column=len(line.encode('utf-16-le')) // 2 + 1)
+    elif getattr(error, 'status', None) == 413:
+        issue.update(reason='INPUT_TOO_LARGE', message='Файл превышает лимит размера.')
+    elif isinstance(error, ValueError):
+        issue.update(reason='INVALID_INPUT', message='Недопустимый путь, размер или формат файла.')
+    else:
+        issue.update(reason='READ_FAILED', message='Не удалось безопасно прочитать файл.')
+    return issue
 
 
 def _translate(item, hashes, providers):
@@ -21,6 +44,10 @@ def _translate(item, hashes, providers):
     issue = {'path': path, 'provider': provider, 'count': count, 'code': code,
              'nodeId': 'ct-error:' + sha256(path.encode()).hexdigest(),
              'message': f'Code Tree не завершил анализ файла ({code}).'}
+    if 'reason' in item:
+        if not valid_issue_code(item['reason']):
+            raise ValueError('Invalid native issue reason')
+        issue.update(reason=item['reason'], message=f"Code Tree не завершил анализ файла ({item['reason']}).")
     for key in ('line', 'column'):
         if key in item:
             if type(item[key]) is not int or item[key] <= 0:

@@ -115,27 +115,27 @@ export function renderTree(rows, state, actions) {
   return () => drawLanes(rows, center, edges);
 }
 
-/** Create SVG primitives from measured coordinates and a fixed lane palette only. */
-function shape(tag, attrs) {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, String(value));
-  return node;
-}
-
 /** Remeasure after text wraps or the workspace panels resize. All coordinates are scroll-local. */
-function drawLanes(rows, center, edges) {
+export function drawLanes(rows, center, edges, lanes = 6) {
+  /** Create SVG primitives from measured coordinates and a fixed lane palette only. */
+  function shape(tag, attrs) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, String(value));
+    return node;
+  }
+
   const svg = rows.previousElementSibling;
   const rect = svg.getBoundingClientRect();
   if (!rect.width) return;
-  const step = rect.width / 10;
+  const step = rect.width / (lanes + 4);
   const middle = row => row.getBoundingClientRect().top - rect.top + row.offsetHeight / 2;
   const points = new Map([[center, {x: step * 1.4, y: middle(center), color: 'var(--ag-accent)'}]]);
   const lines = document.createDocumentFragment();
   for (const {anchor, row, lane, child} of edges) {
     const p = points.get(anchor);
-    const x = step * (child ? 8.5 : 2.5 + lane);
+    const x = step * (child ? lanes + 2.5 : 2.5 + lane);
     const y = middle(row);
-    const color = child ? p.color : 'var(--cm-lane-' + lane + ')';
+    const color = child ? p.color : 'var(--cm-lane-' + lane % 6 + ')';
     points.set(row, {x, y, color});
     const bend = Math.sign(y - p.y) * Math.min(Math.abs(y - p.y) * .8, 16 + Math.abs(x - p.x) * .75);
     const d = ['M',p.x,p.y,'C',p.x,p.y + bend * .54,x,p.y + bend * .44,x,p.y + bend,'V',y].join(' ');

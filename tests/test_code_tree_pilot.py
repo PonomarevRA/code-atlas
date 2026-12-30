@@ -81,7 +81,9 @@ def test_coverage_rejects_extra_inputs():
     ('0.1.4', 'CTI020', 1, False), ('0.1.4', 'CTI022', 1, False),
     ('0.1.4', 'CTI021', 2, False), ('0.1.4', 'CTI021', True, False),
     ('0.1.5', 'CTI021', 1, True), ('0.1.5', 'CTI020', 1, False), ('0.1.5', 'CTI022', 1, False),
-    ('0.1.5', 'CTI021', 2, False), ('0.1.5', 'CTI021', True, False), ('0.1.6', 'CTI021', 1, False),
+    ('0.1.5', 'CTI021', 2, False), ('0.1.5', 'CTI021', True, False),
+    ('0.1.6', 'CTI021', 1, True), ('0.1.6', 'CTI020', 1, False), ('0.1.6', 'CTI022', 1, False),
+    ('0.1.6', 'CTI021', 2, False), ('0.1.6', 'CTI021', True, False), ('0.1.7', 'CTI021', 1, False),
 ])
 def test_native_index_contract(tmp_path, monkeypatch, version, index, abi, supported):
     """Keep the existing provider usable and reject unqualified formats before extraction."""
@@ -539,3 +541,32 @@ def test_staged_1c_calls_and_queries(binary, tmp_path):
     assert ('Проверить()', 'Удвоить()') in calls
     assert ('<script>', 'Запуск()') in calls
     assert reads == {'Модуль.bsl', 'list.1cquery', 'list.1cq', 'list.sdbl'}
+
+
+def test_replay_requests_fresh_inputs_and_resets_capture(tmp_path, monkeypatch, binary):
+    """Only status 75 on update triggers one clean stream. Never publish the rejected capture."""
+    from atlas.prepared_sources import SourceCapture
+
+    root = tmp_path / 'source'
+    root.mkdir()
+    (root / 'a.py').write_bytes(b'a = 1')
+    prior = pilot.build_graph(root, tmp_path / 'prior')
+    (root / 'a.py').write_bytes(b'a = 2')
+    real = pilot.subprocess.Popen
+    commands = []
+
+    def replay_update(command, **kwargs):
+        """Simulate an engine without the previous header bytes."""
+        import sys
+        commands.append(command[1])
+        if command[1] == 'update':
+            command = [sys.executable, '-c', 'import sys; sys.stdin.buffer.read(); sys.exit(75)']
+        return real(command, **kwargs)
+
+    monkeypatch.setattr(pilot.subprocess, 'Popen', replay_update)
+    capture = SourceCapture(max_files=1, max_bytes=5)
+    result = pilot.build_graph(root, tmp_path / 'second', previous_raw=prior['metadata']['rawGraphPath'],
+                               capture=capture)
+    assert commands.count('stream') == commands.count('update') == 1
+    assert result['metadata']['integration']['replayed']
+    assert capture.snapshot.files == (('a.py', b'a = 2'),)

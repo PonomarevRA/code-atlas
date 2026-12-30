@@ -8,6 +8,7 @@ import sqlite3
 from threading import Lock
 from uuid import uuid4
 
+from .call_search import CallSearch
 from .key_map_dependencies import DependencyDirection, read_dependencies
 from .key_map_evidence import path_evidence
 from .key_map_layout import CELL, attach_preview, build_layout
@@ -329,6 +330,7 @@ class KeyMapView:
         self.service = service
         self.lock = Lock()
         self.focus_lock = Lock()
+        self.call_search = CallSearch()
 
     def read(self, project, snapshot, *, level=None, window=None, cards=False, ordinal=None,
              root=None, pattern=False, direction: DependencyDirection = 'outgoing',
@@ -391,7 +393,7 @@ class KeyMapView:
                 return {'snapshotId': metadata['snapshotId'], **result}
             attach_preview(db, preview)
             if calls is not None:
-                result = calls.read(db, metadata)
+                result = calls.read(db, metadata, search=self.call_search, identity=(project, identity))
             elif level is None and target is not None:
                 result = _path_nodes(db, focus, include_steps)
                 if include_steps:

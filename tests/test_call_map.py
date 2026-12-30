@@ -73,3 +73,23 @@ def test_empty_projection(project):
     client = publish(project, [(1, 2, 'inherits', None)])
     result = client.get(URL, params={'snapshotId': 'rev1'}).json()
     assert result['node'] is None and not result['starts']
+
+
+def test_explain_is_opt_in_and_has_no_source_or_query(project):
+    """Instrumentation must preserve every field, including partial status and page order."""
+    client = publish(project, [(i, 0, 'calls', 'INFERRED') for i in range(1, 15)])
+    for params in [dict(query='Parse', offset=6), dict(query='NeverLogged'), {}, dict(ordinal=0, direction='incoming')]:
+        args = {'snapshotId': 'rev1', **params}
+        plain = client.get(URL, params=args).json()
+        instrumented = client.get(URL, params={**args, 'explain': True}).json()
+        plan = instrumented.pop('explain')
+        assert plain == instrumented and 'explain' not in plain
+        assert plan['elapsedMs'] >= 0 and plan['inputNodes'] == 64
+        assert 'NeverLogged' not in str(plan) and 'Module_' not in str(plan)
+        if params.get('query') == 'Parse':
+            assert plan['returnedRows'] == 6 and plan['more']
+            assert 0 <= plan['firstRowMs'] <= plan['elapsedMs']
+        elif params.get('query'):
+            assert plan['returnedRows'] == 0 and 'firstRowMs' not in plan
+        elif 'ordinal' in params:
+            assert plan['distinctPeers'] == {'incoming': 14} and plan['returnedRows'] == 6
