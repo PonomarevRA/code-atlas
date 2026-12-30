@@ -291,7 +291,13 @@ class SourceAnalysis:
             result['documentation']['summary'] = captured.get('description', '')
             result['unresolved'].append('Method declaration is captured; detailed control-flow analysis is not supported for this language.')
             return result
-        return self._describe_csharp(node, result)
+        # C# already has an explicit provider. A Code Tree declaration can still
+        # carry snapshot calls when Atlas cannot verify the current method body.
+        if node.get('codeTreeId'):
+            result.update(kind=node.get('kind') or result['kind'], sourceKind='snapshot')
+        result['unresolved'].append('Для этого формата нет подробного разбора тела в Atlas. '
+                                    'Связи снимка не подтверждают текущее содержимое файла.')
+        return result
 
     def _describe_csharp(self, node: dict, result: dict) -> dict:
         """Established C# parser behind the common provider interface; preserve its source semantics."""

@@ -1,6 +1,6 @@
 # Code Atlas
 
-[Atlas 0.1.22](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.22) · [Отчёты анализаторов и история совместных изменений](docs/report-layers.md) · [Маршруты на карте](docs/full-map-journeys.md)
+[Atlas 0.1.23](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.23) · [Отчёты анализаторов и история совместных изменений](docs/report-layers.md) · [Маршруты на карте](docs/full-map-journeys.md)
 
 **Русский** · [English](README.en.md)
 
@@ -18,7 +18,7 @@ Atlas помогает понять незнакомый проект: найт�
 [Устройство](#как-устроен-atlas) · [Библиотеки](#сторонние-библиотеки) ·
 [Документация](#документация) · [Расширение VS Code](extensions/atlas-vscode/README.md)
 
-**VS Code 1.91+** · [Скачать расширение 0.1.2 (.vsix)](https://github.com/PonomarevRA/code-atlas/releases/download/v0.1.22/code-atlas-dependencies-0.1.2.vsix). В палитре команд выберите **Extensions: Install from VSIX…**, укажите файл и откройте проект. Для просмотра вызовов в самом Atlas выберите представление **As Git**.
+**VS Code 1.91+** · [Скачать расширение 0.1.3 (.vsix)](https://github.com/PonomarevRA/code-atlas/releases/download/v0.1.23/code-atlas-dependencies-0.1.3.vsix). В палитре команд выберите **Extensions: Install from VSIX…**, укажите файл и откройте проект. Для просмотра вызовов в самом Atlas выберите представление **As Git**.
 
 Для незнакомого кода доступен [отдельный запуск в песочнице](docs/analysis-sandbox.md).
 На macOS можно обойтись без Docker. Обычная карта приложения работает с правами пользователя.
@@ -27,11 +27,13 @@ Atlas помогает понять незнакомый проект: найт�
 
 | Сборка | Движок по умолчанию |
 | --- | --- |
-| Standalone для macOS и Linux из этой ветки | [Code Tree 0.1.4 / CTI021](https://github.com/PonomarevRA/code-tree/tree/998053b3e9e45d9b9661434a836c6168fb331186). В комплект входят CLI и библиотека с C ABI 1. |
+| Standalone для macOS и Linux из этой ветки | [Code Tree 0.1.5 / CTI021](https://github.com/PonomarevRA/code-tree/tree/4a69f49b33c3fb80a8d3aa70556f2aa326f99dc0). В комплект входят CLI и библиотека с C ABI 1. |
 | Windows | Для индексации используйте Linux в WSL. |
 | Запуск из исходников Python | Локальный Code Tree подключается по [инструкции](docs/engineering/code-tree-pilot.md#запуск). |
 
 Сохранённые карты остаются доступными. При обновлении карты Atlas публикует снимок выбранного движка и добавляет структуру проекта, факты включённых языковых и framework-модов, представления графа и поиск через MCP. Фактический охват указан в обзоре карты.
+
+На macOS и Linux [обновить Code Tree отдельно от Atlas](docs/wiki/Data-and-Updates.md#отдельное-обновление-code-tree) можно командой `--install-code-tree DIR`. При следующем запуске Atlas последовательно перестроит карты с другим отпечатком движка. Для проверки используйте `--code-tree-status`, для возврата к штатной сборке — `--reset-code-tree`.
 
 ## Поддержка языков и примеры
 

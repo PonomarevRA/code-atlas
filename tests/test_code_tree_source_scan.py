@@ -193,3 +193,47 @@ def test_explicit_verification_bypasses_manifest_metadata(tmp_path, monkeypatch,
     assert after[path.name].identity is None
     assert diagnostics['sourceScan'] == {'reused': 0, 'read': 1, 'readBytes': 5}
     assert frames == b'CTSTREAM1\nEND\n'
+
+
+def test_content_probes_protect_the_stream_and_remove_stale_symbols(tmp_path):
+    """A shell template may turn into plain configuration, and a document into a key."""
+    shell = '#!/usr/bin/env bash\necho ok\n'.encode('utf-16')
+    scene = b'BLENDER-v300\0\xff'
+    inputs = {'setup.in': shell, 'scene.blend': scene, 'guide.asc': b'= Introduction',
+              'misc.in': b'#!/usr/bin/python3\n', 'config.in': b'#!\n/bin/sh',
+              'docs.lean': b'def foo := 1', 'sdkconfig.defaults.pem': b'private'}
+    for name, data in inputs.items():
+        (tmp_path / name).write_bytes(data)
+    before, diagnostics, frames = _scan(tmp_path, list(inputs))
+    assert before.keys() == {'setup.in', 'scene.blend', 'guide.asc', 'docs.lean'}
+    assert diagnostics['failedFileCount'] == 0
+    assert shell in frames and scene in frames and b'private' not in frames
+    assert pilot.has_code_inputs({'files': ['setup.in']}, tmp_path)
+
+    (tmp_path / 'setup.in').write_bytes(b'@PLACEHOLDER@')
+    (tmp_path / 'guide.asc').write_bytes(b'-----BEGIN PGP PRIVATE KEY BLOCK-----')
+    after, diagnostics, frames = _scan(tmp_path, list(inputs), before)
+    assert after.keys() == {'scene.blend', 'docs.lean'}
+    assert diagnostics['transfer']['deleted'] == 2
+    assert frames == b'CTSTREAM1\nDEL 9 0\nguide.ascDEL 8 0\nsetup.inEND\n'
+    assert not pilot.has_code_inputs({'files': ['guide.asc', 'setup.in']}, tmp_path)
+
+
+@pytest.mark.parametrize('encoding', ['utf-8', 'utf-8-sig', 'utf-16', 'utf-32'])
+def test_template_probe_checks_interpreter_boundary(tmp_path, encoding):
+    """A truncated non-shell interpreter would abort even unrelated Lean inputs."""
+    from atlas.sandbox_launcher import stage
+    root = tmp_path / 'src'
+    root.mkdir()
+    (root / 'ok.lean').write_bytes(b'def answer := 42')
+    unit = len(' '.encode(encoding)) - len(''.encode(encoding))
+    padding = (256 - len('#!/bin/sh'.encode(encoding))) // unit
+    head = '#!' + ' ' * padding + '/bin/sh'
+    assert len(head.encode(encoding)) == 256
+    (root / 'good.in').write_bytes((head + '\necho ok').encode(encoding))
+    (root / 'bad.in').write_bytes((head + 'x\n').encode(encoding))
+    names = ['ok.lean', 'good.in', 'bad.in']
+    assert stage(root, tmp_path / 'copy') == 2
+    sources, diagnostics, _ = _scan(root, names)
+    assert sources.keys() == {'ok.lean', 'good.in'}
+    assert diagnostics['failedFileCount'] == 0

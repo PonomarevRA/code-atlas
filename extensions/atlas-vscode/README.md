@@ -4,7 +4,7 @@
 
 ## Первый запуск
 
-Если у вас уже есть файл `code-atlas-dependencies-0.1.2.vsix`, для установки достаточно VS Code 1.91 или новее. Для сборки из исходников на macOS или Linux нужны Node.js 20+ и утилита `zip`. Выполните команды из корня репозитория Atlas.
+Если у вас уже есть файл `code-atlas-dependencies-0.1.3.vsix`, для установки достаточно VS Code 1.91 или новее. Для сборки из исходников на macOS или Linux нужны Node.js 20+ и утилита `zip`. Выполните команды из корня репозитория Atlas.
 
 ```sh
 cd extensions/atlas-vscode
@@ -13,7 +13,7 @@ npm run package
 
 Файл появится в папке расширения. Устанавливать зависимости через `npm install` не требуется.
 
-1. В палитре VS Code выполните **Extensions: Install from VSIX…** и выберите `code-atlas-dependencies-0.1.2.vsix`.
+1. В палитре VS Code выполните **Extensions: Install from VSIX…** и выберите `code-atlas-dependencies-0.1.3.vsix`.
 2. Откройте доверенную локальную папку проекта. Для данных Atlas запустите настольный Code Atlas и убедитесь, что в нём есть готовая карта этой папки или её подкаталога.
 3. Поставьте курсор на имя в объявлении метода. В контекстном меню или палитре выберите **Code Atlas → Кто вызывает метод и что он вызывает**. Внутри метода Atlas ищет объявление, охватывающее текущую строку.
 4. Для переменной поставьте курсор на идентификатор и выберите **Code Atlas → Зависимости переменной**. Для выделенного слова берётся его начало.
@@ -38,7 +38,7 @@ function checkout() { return total(5, 1); }
 | --- | --- |
 | Метод в Atlas | Сохранённый файл, точная строка, снимок проекта. Входящие ветви идут от вызывающих методов, исходящие ведут к целям. Статические кандидаты могут отличаться от фактического вызова. |
 | Переменная C# в Atlas | `trace-value` из Code Tree. Возможны присваивания, аргументы, чтения и возвраты. Отмечаются частичный результат и исчерпание бюджета. |
-| Иерархия вызовов VS Code | Если Atlas недоступен, нужен языковой сервис с поддержкой Call Hierarchy. Каждый из двух обходов ограничен 16 запросами и 28 соседями. |
+| Иерархия вызовов VS Code | Если Atlas недоступен, нужен языковой сервис с поддержкой Call Hierarchy. Каждый из двух обходов ограничен 16 запросами и 28 соседями. В C# поля и свойства исключаются до подсчёта лимита. Для выбранного метода длиной до 96 000 символов расширение дополнительно проверяет до 24 мест вызова через переход к определению. В граф попадают только подтверждённые объявления в рабочей папке. |
 | Выражения JS/TS | Используются позиции от провайдера ссылок и, при наличии, компилятор TypeScript из установки VS Code. Один шаг по простым присваиваниям в текущем файле до 512 000 символов и 15 000 строк. Участие в выражении не доказывает влияние при выполнении. |
 | Ссылки VS Code | Запасной режим при наличии провайдера ссылок. Показаны места использования в рабочей папке. Чтение и запись помечаются по подсказкам редактора. Полного потока значений для этого режима нет. |
 
@@ -46,7 +46,11 @@ function checkout() { return total(5, 1); }
 
 ### Что происходит после правки
 
-После правки выбранного файла или одного из файлов графа панель сразу убирает устаревшие связи. Поиск начинается через 140 мс после последней правки. При сохранении расширение сразу проверяет доступную карту Atlas. Если снимок устарел или в файле остались несохранённые правки, расширение обращается к языковым сервисам VS Code. Перестройку карты оно не запускает.
+После правки выбранного файла или одного из файлов графа панель сразу убирает устаревшие связи. Поиск начинается через 140 мс после последней правки. Пока файл не сохранён или Code Tree обрабатывает сохранение, панель может показать сведения языкового сервиса VS Code. Когда Atlas подтвердит обновление, панель повторит запрос к карте по текущей позиции.
+
+После активации расширения сохранения файлов C#, Python, JavaScript и TypeScript в доверенной рабочей папке запускают фоновое обновление редакторского снимка Code Tree. Учитываются и файлы вне открытого графа, где может появиться новый вызывающий метод. Для одной карты записи идут по очереди. Из ожидающих правок одного файла берётся последнее сохранение. Таймаут запроса обновления — 120 секунд. При конфликте версий расширение один раз перечитывает список проектов и повторяет запрос.
+
+Нужна готовая карта с файлом в индексе. Основная карта сохраняется. Если Atlas сообщит о несовместимом индексе, один раз перестройте карту в приложении. С более ранними версиями Atlas по-прежнему доступны чтение снимка и переход к языковому сервису редактора.
 
 При долгом поиске ссылок сначала появятся подтверждённые языковым сервисом чтения и записи из текущего файла. Затем их сменит результат поиска по проекту. Новая правка или выбор другого символа отменяет предыдущий запрос. Ответы старого запроса не меняют панель.
 
@@ -56,9 +60,9 @@ function checkout() { return total(5, 1); }
 
 ### Локальность и настройки
 
-Расширение читает существующие карты и исходники. До обращения к графу читается локальный перечень проектов. В запросах к Atlas используются идентификатор снимка, относительный путь, строка и при необходимости координата UTF-16 или SHA-256. Текст редактора в Atlas не передаётся. В несохранённом файле доступны только языковые сервисы VS Code.
+Расширение запрашивает локальный перечень проектов. Все запросы к Atlas имеют заголовок `X-Atlas-Editor: vscode`. Запрос `POST /api/projects/{projectId}/editor-update` содержит только идентификатор снимка, относительный путь и SHA-256 сохранённых байтов. Для поиска по графу используются также строка и при необходимости координата UTF-16. Текст редактора в Atlas не передаётся.
 
-- `codeAtlas.autoRefresh` — обновлять открытый граф после правок и сохранения (по умолчанию включено). Отключите для ручного обновления. После правки панель скроет устаревшие связи до нажатия «Обновить граф».
+- `codeAtlas.autoRefresh` — обновлять открытый граф после правок и редакторский снимок после сохранения (по умолчанию включено). Отключите для ручного чтения без фоновой записи. После правки панель скроет устаревшие связи до нажатия «Обновить граф».
 - `codeAtlas.useLocalAtlas` — использовать локальное приложение (по умолчанию включено). Для работы только через редактор отключите эту настройку.
 - `codeAtlas.port` — порт HTTP на `127.0.0.1`, по умолчанию 8765. При работе через SSH это адрес машины с процессом расширений.
 - `codeAtlas.depth` — начальная глубина, по умолчанию 1.
@@ -83,7 +87,7 @@ code --user-data-dir="$trial/user" --extensions-dir="$trial/extensions" \
 
 ## English
 
-With VS Code 1.91 or later, run **Extensions: Install from VSIX…** and select `code-atlas-dependencies-0.1.2.vsix`. To create the file from the Atlas repository on macOS or Linux, use Node.js 20+ and the system `zip` tool. From the repository root, run the following commands.
+With VS Code 1.91 or later, run **Extensions: Install from VSIX…** and select `code-atlas-dependencies-0.1.3.vsix`. To create the file from the Atlas repository on macOS or Linux, use Node.js 20+ and the system `zip` tool. From the repository root, run the following commands.
 
 ```sh
 cd extensions/atlas-vscode
@@ -96,4 +100,6 @@ Open a trusted project folder and place the cursor on a method declaration or va
 
 An open graph refreshes 140 ms after the last edit to a displayed file, or immediately on save. Set `codeAtlas.autoRefresh` to `false` for manual updates. The graph follows text positions across edits. Select the symbol again after deleting its name or replacing a large block.
 
-The extension reads existing local Code Atlas snapshots. C# value flow requires a current map with Code Tree support. If unavailable, VS Code language services can provide a call hierarchy or references. For JS/TS, simple same-file assignments use the editor's bundled compiler when available. References alone do not prove data flow. No project is built or uploaded by the extension.
+With `autoRefresh` and `useLocalAtlas` enabled, the active extension requests a background Code Tree editor snapshot update when an indexed C#, Python, JavaScript or TypeScript file is saved. The request carries a snapshot ID, a relative path and the SHA-256 of saved bytes. The local Atlas server reads the file. The main map stays intact. Older servers still support normal reads. Rebuild the main map once if Atlas reports an incompatible index.
+
+C# value flow requires a current map with Code Tree support. VS Code can provide a call hierarchy or references while changes are pending. C# calls exclude fields and properties. The extension checks up to 24 additional invocation sites in the selected method against local definitions. For JS/TS, simple same-file assignments use the editor's bundled compiler when available. References alone do not prove data flow. No project is built or uploaded by the extension.

@@ -1,6 +1,6 @@
 """File/line context over existing permanent or explicitly leased temporary snapshots."""
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .checkout_maps_api import SessionId
@@ -52,7 +52,7 @@ def read_position_context(store, project_id, body, *, session_id=None, paths_onl
     return response
 
 
-def register_position_context_routes(app: FastAPI, store, sessions) -> None:
+def register_position_context_routes(app: FastAPI, store, sessions, editors=None) -> None:
     """Expose the same position contract in two scopes without creating or rebuilding maps."""
     @app.exception_handler(PositionContextError)
     async def position_error(request, error):
@@ -60,9 +60,20 @@ def register_position_context_routes(app: FastAPI, store, sessions) -> None:
         return JSONResponse({'error': str(error), 'code': error.code}, status_code=error.status)
 
     @app.post('/api/projects/{project_id}/position-dependencies')
-    def permanent(project_id: str, body: PositionContextInput):
+    def permanent(project_id: str, body: PositionContextInput, request: Request):
         """Read the explicit permanent project; never change its grouping or source files."""
-        return read_position_context(store, project_id, body)
+        from .editor_graph import editor_request
+        if editors is None or not editor_request(request):
+            return read_position_context(store, project_id, body)
+        if body.snapshotId.startswith('editor-'):
+            return editors.position(project_id, body)
+        with editors.published_read(project_id, body.snapshotId):
+            try:
+                return read_position_context(store, project_id, body)
+            except PositionContextError as error:
+                if body.view != 'compact' or error.code != 'position_graph_budget':
+                    raise
+                return editors.position(project_id, body)
 
     @app.post('/api/checkout-sessions/{session_id}/position-dependencies')
     def temporary(session_id: SessionId, body: PositionContextInput):

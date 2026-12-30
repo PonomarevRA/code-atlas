@@ -25,9 +25,6 @@ const httpErrors = new Map([
  * Ограничивает объём фактически прочитанных байтов и для ответов без Content-Length.
  */
 async function responseJson(res, maxBytes) {
-  if (res.statusCode !== 200) {
-    throw new Error(httpErrors.get(res.statusCode) || `Ошибка Atlas (HTTP ${res.statusCode}).`);
-  }
   const chunks = [];
   let size = 0;
   for await (const chunk of res) {
@@ -35,21 +32,32 @@ async function responseJson(res, maxBytes) {
     if (size > maxBytes) throw new Error('Ответ Atlas слишком велик.');
     chunks.push(chunk);
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  const text = Buffer.concat(chunks).toString('utf8');
+  if (res.statusCode === 200) return JSON.parse(text);
+  const error = new Error(httpErrors.get(res.statusCode) || `Ошибка Atlas (HTTP ${res.statusCode}).`);
+  error.status = res.statusCode;
+  // Старые серверы могут вернуть обычный текст. Не показываем тело ошибки в редакторе.
+  if (error.status === 409) {
+    try {
+      error.rebuild = JSON.parse(text)?.code === 'editor_rebuild_required';
+    } catch {}
+  }
+  throw error;
 }
 
 /**
  * Читает JSON только с локального IPv4-адреса без перенаправлений.
  * Таймер ограничивает весь запрос, включая получение тела по частям.
  */
-function request({port, signal}, route, maxBytes, body) {
+function request({port, signal}, route, maxBytes, body, timeout = body ? 12000 : 4000) {
   return new Promise((resolve, reject) => {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Недопустимый порт Atlas.');
+    const headers = {'X-Atlas-Editor': 'vscode'};
+    if (body) headers['Content-Type'] = 'application/json';
     const req = http.request({
       hostname: '127.0.0.1', port, path: route, signal, agent: false,
-      method: body ? 'POST' : 'GET',
-      headers: body ? {'Content-Type': 'application/json'} : {}
+      method: body ? 'POST' : 'GET', headers
     });
-    const timeout = body ? 12000 : 4000;
     const timer = setTimeout(() => req.destroy(new Error('Истекло время ожидания Atlas.')), timeout);
     req.on('close', () => clearTimeout(timer));
     req.on('error', reject);
@@ -160,17 +168,39 @@ async function readSnapshot(options, selection) {
 }
 
 /**
- * Проверяет физические границы вложенной карты и каждый уникальный путь из ответа.
+ * Проверяет физические границы рабочей папки и вложенной карты до чтения или обновления.
  */
-async function readGraph(options) {
-  const {root, signal} = options;
+async function selectProject(options) {
+  const {root} = options;
   const target = await checkedPath(root, options.file);
   const list = await request(options, '/api/projects', 1024 * 1024);
   const selection = projectFor(list?.projects, root, target);
-  const {project, folder, prefix} = selection;
+  const {folder, prefix} = selection;
   if (prefix && !relativeFile(await realpath(root), await realpath(folder))) {
     throw new Error('Папка карты Atlas находится за пределами проекта.');
   }
+  if (prefix) await checkedPath(folder, selection.file);
+  return selection;
+}
+
+/** Отправляет только адрес и хеш сохранённого файла. Обновление может сменить снимок. */
+async function updateEditor(options, {project, file}) {
+  const body = {snapshotId: project.snapshotId, file, expectedSourceHash: options.hash};
+  const data = await request(options, `/api/projects/${project.id}/editor-update`, MAX_POSITION_BYTES,
+    body, 120000);
+  if (data?.projectId !== project.id || data.previousSnapshotId !== project.snapshotId ||
+      !['updated', 'unchanged'].includes(data.status) || typeof data.snapshotId !== 'string' ||
+      !data.snapshotId || data.snapshotId.length > 128) {
+    throw new Error('Atlas не подтвердил обновление снимка редактора.');
+  }
+  return data;
+}
+
+/** Проверяет каждый уникальный путь из ответа перед переходом по графу. */
+async function readGraph(options) {
+  const {signal} = options;
+  const selection = await selectProject(options);
+  const {project, folder, prefix} = selection;
   const graph = await readSnapshot(options, selection);
   if (project.analysisStatus === 'partial' || project.failedFileCount > 0) {
     graph.warnings.push('Некоторые файлы проекта не проанализированы.');
@@ -221,4 +251,4 @@ async function queryAtlas(options) {
   }
 }
 
-module.exports = {queryAtlas};
+module.exports = {queryAtlas, selectProject, updateEditor};

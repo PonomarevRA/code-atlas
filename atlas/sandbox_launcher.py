@@ -11,6 +11,7 @@ import tempfile
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
+from atlas.code_tree_formats import accepts_content, is_source
 from atlas.project_discovery_io import discovery_directory
 from atlas.source_viewer import SourceError, _read_regular_file
 
@@ -19,10 +20,6 @@ MAX_BYTES = 256 * 1024 * 1024
 MAX_FILE = 4 * 1024 * 1024
 MAX_FILES = 20000
 MAX_ENTRIES = 100000
-EXTENSIONS = frozenset((
-    'py pyi js jsx ts tsx mjs mts cjs cts cs csproj sln java kt kts go rs swift php rb lua '
-    'c h cpp hpp cc cxx m mm sql scala groovy zig sh fs fsproj vb vue svelte'
-).split())
 MANIFESTS = {'package.json', 'pyproject.toml', 'go.mod', 'pom.xml', 'cargo.toml', 'tsconfig.json'}
 SKIP = {'node_modules', 'vendor', 'venv', '__pycache__', 'bin', 'obj', 'dist', 'target'}
 
@@ -45,7 +42,7 @@ def stage(root, directory):
                 if entry.is_dir(follow_symlinks=False):
                     pending.append(path)
                     continue
-                if path.suffix[1:].lower() not in EXTENSIONS and name.lower() not in MANIFESTS:
+                if not is_source(path) and name.lower() not in MANIFESTS:
                     continue
                 info = entry.stat(follow_symlinks=False)
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
@@ -53,13 +50,16 @@ def stage(root, directory):
                 if files >= MAX_FILES or info.st_size > min(MAX_FILE, MAX_BYTES - total):
                     raise ValueError('Source file or checkout exceeds the sandbox budget')
                 data = _read_regular_file(root, path, min(MAX_FILE, MAX_BYTES - total))
+                # Probes count against the read budget even for rejected templates.
+                total += len(data)
+                if not accepts_content(path, data):
+                    continue
                 destination = directory / path
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 with destination.open('xb') as stream:
                     stream.write(data)
                 destination.chmod(0o444)
                 files += 1
-                total += len(data)
     if not files:
         raise ValueError('No eligible source files in this checkout')
     return files

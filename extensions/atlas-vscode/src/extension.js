@@ -5,6 +5,7 @@ const {analyze} = require('./query');
 const {relativeFile, loadDocument} = require('./location');
 const {Session} = require('./session');
 const {MethodCache} = require('./method-cache');
+const {EditorUpdates} = require('./editor-updates');
 const {render} = require('./webview');
 
 const VIEW = 'codeAtlas.dependencies';
@@ -31,11 +32,22 @@ class DependencyView {
   constructor(context) {
     this.extensionUri = context.extensionUri;
     this.cache = new MethodCache();
+    this.updates = new EditorUpdates(vscode.workspace, (root, prefix, warning) => {
+      this.cache = new MethodCache();
+      const point = this.session.point;
+      if (point?.workspace.fsPath !== root || !point.file.startsWith(prefix)) return;
+      if (warning) void vscode.window.showWarningMessage(warning);
+      if (this.session.autoRefresh) void this.session.show(point, false, true);
+      else this.session.markStale();
+    });
     const depth = vscode.workspace.getConfiguration('codeAtlas').get('depth', 1);
     this.session = new Session([1, 2, 3].includes(depth) ? depth : 1, state => {
       void vscode.commands.executeCommand('setContext', 'codeAtlas.canBack', state.canBack);
       this.draw();
-    }, (point, signal, preview) => analyze(vscode, point, signal, this.cache, preview));
+    }, (point, signal, preview) => {
+      const updating = this.updates.pending(point.workspace.fsPath, point.file, this.session.files);
+      return analyze(vscode, point, signal, this.cache, preview, updating);
+    });
     this.syncRefresh();
   }
 
@@ -146,11 +158,16 @@ class DependencyView {
    * @returns {Promise<object|undefined>|undefined} Запрос немедленного обновления при сохранении.
    */
   changed(document, changes) {
+    if (!changes) {
+      this.cache = new MethodCache();
+      void this.updates.save(document);
+    }
     return this.session.changed(document.uri, changes);
   }
 
   /** Освобождает текущий запрос при выгрузке расширения. */
   dispose() {
+    this.updates.reset();
     this.session.cancel();
   }
 }
@@ -169,6 +186,10 @@ function activate(context) {
     register('codeAtlas.refresh', () => view.refresh()),
     register('codeAtlas.back', () => view.session.back()),
     vscode.workspace.onDidChangeConfiguration(event => {
+      if (['autoRefresh', 'useLocalAtlas', 'port'].some(key => event.affectsConfiguration('codeAtlas.' + key))) {
+        view.updates.reset();
+        view.cache = new MethodCache();
+      }
       if (event.affectsConfiguration('codeAtlas.autoRefresh')) view.syncRefresh();
     }),
     vscode.workspace.onDidChangeTextDocument(event => {

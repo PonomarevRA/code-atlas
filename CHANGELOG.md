@@ -4,6 +4,22 @@ For each stable version, record one to five short user-facing changes in Russian
 
 Для каждой стабильной версии добавляйте от одного до пяти коротких пунктов на русском и английском. Опишите, что пользователь сможет сделать или что стало работать лучше. Инструкции по установке и внутренние изменения ведите отдельно.
 
+## [0.1.23]
+
+### Русский
+
+- Atlas обновляет карты по очереди после смены Code Tree. Предыдущий снимок доступен до публикации нового.
+- В macOS и Linux можно проверить и установить отдельный комплект Code Tree. В сборку входит версия 0.1.5.
+- Расширение VS Code 0.1.3 обновляет зависимости после сохранения файла и уточняет вызовы C#.
+- Песочница принимает те же исходники, что и адаптер Code Tree, включая Lean, TeX, BibTeX, модули 1С, OneScript и запросы 1С.
+
+### English
+
+- Atlas rebuilds maps one at a time after a Code Tree change. The previous snapshot remains available until the replacement is published.
+- On macOS and Linux, you can verify and install Code Tree separately. This release bundles 0.1.5.
+- VS Code extension 0.1.3 refreshes dependencies on save and improves C# call resolution.
+- Sandbox input selection now follows the Code Tree adapter, including Lean, TeX, BibTeX, 1C modules, OneScript and 1C queries.
+
 ## [0.1.22]
 
 ### Русский

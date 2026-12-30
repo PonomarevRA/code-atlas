@@ -13,29 +13,19 @@ import threading
 from .analysis_diagnostics import attach_diagnostics
 from .code_tree_diagnostics import MAX_ISSUES, merge_native_errors
 from .code_tree_csharp import enrich_csharp_generics
+from .code_tree_formats import accepts_content, is_source, needs_probe, project_frame, source_encoding
 from .code_tree_go import enrich_go_factories, may_have_go_factories
 from .code_tree_incremental import (
-    SourceRecord, base_snapshot, project_frame, read_fenced_source, save_manifest, source_identity,
+    SourceRecord, base_snapshot, read_fenced_source, save_manifest, source_identity,
 )
 from .code_tree_java import enrich_java_overloads
-from .code_tree_native import check_library, library_path, read_graph
+from .code_tree_native import check_library, engine_digest, library_path, read_graph
+from .code_tree_provider import active_engine
 from .code_tree_reuse import GraphReadCache, projection_key
 from .project_file_inventory import project_file_inventory
 from .semantic_process import analyzer_environment, discover_executable, outside_checkout
 from .source_viewer import SourceError
 
-# Deliberate source selection. Inference must never sweep arbitrary data or credentials.
-_SUFFIXES = frozenset("""
-c h cc cpp cxx hpp hxx hh inc m mm metal cs fs fsx vb java kt kts scala groovy dart
-go rs swift py pyi rb php pl pm lua luau erl hrl ex exs jl r clj cljs scm rkt lisp
-js jsx mjs cjs ts tsx mts cts vue svelte css scss html htm sh bash zsh ps1 sql graphql tf hcl
-gql abap bsl os 1c asm s nasm masm ll llvm il cil ilasm wat wast zig nim v sv svh vhd vhdl ino pio dts dtsi
-lean agda idr rt mlir dasm jit jitasm jitdisasm
-sol vy move cairo tact fc tex latex ltx sty cls bib typ adoc rst org md mdx yaml yml toml xml xslt
-xsl xq xquery g4 y l lex peg lark ebnf liquid jinja jinja2 hbs antt rattle regex
-csproj fsproj vbproj vcxproj props targets proj cmake gradle sln
-""".split())
-_NAMES = {'CMakeLists.txt', 'tsconfig.json', 'compile_commands.json', 'platformio.ini', 'APKBUILD'}
 # Source checkouts can use older providers. Bundles and migrations need the current writer.
 CURRENT_INDEX = 'CTI021'
 _SUPPORTED_INDEXES = ('CTI010', 'CTI011', 'CTI012', 'CTI013', 'CTI014', 'CTI019', 'CTI020', CURRENT_INDEX)
@@ -46,6 +36,7 @@ _CLI_INDEXES = {
     '0.1.2': ('CTI021',),
     '0.1.3': ('CTI021',),
     '0.1.4': ('CTI021',),
+    '0.1.5': ('CTI021',),
 }
 _MAX_FILE = 16 * 1024 * 1024
 _TIMEOUT = 600
@@ -57,7 +48,8 @@ class CodeTreeError(RuntimeError):
 
 def executable(root: Path) -> str:
     """Require a trusted absolute binary outside the analyzed checkout."""
-    value = os.environ.get('ATLAS_CODE_TREE_BIN')
+    managed = active_engine()
+    value = str(managed.binary) if managed else os.environ.get('ATLAS_CODE_TREE_BIN')
     if value is None:
         found = discover_executable('code-tree')
         value = str(found) if found else ''
@@ -69,33 +61,42 @@ def executable(root: Path) -> str:
     return str(path)
 
 
+class _ExcludedInput(ValueError):
+    """A candidate whose contents identify a different, unsupported file format."""
+
+
 def _read_input(root: Path, path: Path) -> tuple[bytes, SourceRecord]:
     """Check the same raw bytes that will be hashed and sent to CTSTREAM1."""
     data, identity = read_fenced_source(root, path, _MAX_FILE)
-    if data.startswith((b'\xff\xfe\0\0', b'\0\0\xfe\xff')):
-        encoding = 'utf-32'
-    elif data.startswith((b'\xff\xfe', b'\xfe\xff')):
-        encoding = 'utf-16'
-    else:
-        encoding = 'utf-8'
-    text = data.decode(encoding)
-    if '\0' in text or (encoding != 'utf-8' and len(text.encode('utf-8')) > _MAX_FILE):
-        raise ValueError('non-text or oversized input')
+    if not accepts_content(path, data):
+        raise _ExcludedInput('Not a Code Tree source')
+    if path.suffix != '.blend':
+        encoding = source_encoding(data)
+        text = data.decode(encoding)
+        if '\0' in text or (encoding != 'utf-8' and len(text.encode('utf-8')) > _MAX_FILE):
+            raise ValueError('non-text or oversized input')
     return data, SourceRecord(hashlib.sha256(data).hexdigest(), identity,
                               path.suffix == '.go' and may_have_go_factories(data))
 
 
-def _is_source(path: Path) -> bool:
-    """Return whether the inventory path names an eligible Code Tree source.
-
-    Only the compound suffix .jit.txt opts a text file into JIT analysis.
-    """
-    return path.name in _NAMES or path.suffix.lower()[1:] in _SUFFIXES or path.name.endswith('.jit.txt')
-
-
-def has_code_inputs(inventory: dict) -> bool:
-    """Use the stream's eligibility rules before deciding a folder contains workbooks alone."""
-    return any(project_frame(name) or _is_source(Path(name)) for name in inventory['files'])
+def has_code_inputs(inventory: dict, root: Path) -> bool:
+    """Keep workbook-only folders offline when their only candidates are non-source data."""
+    probes = []
+    for name in inventory['files']:
+        path = Path(name)
+        if is_source(path):
+            if not needs_probe(path):
+                return True
+            probes.append(path)
+    # Avoid additional reads on mixed projects with unambiguous code.
+    for path in probes:
+        try:
+            data, _ = read_fenced_source(root, path, _MAX_FILE)
+        except (SourceError, ValueError, OSError):
+            return True  # Preserve the normal pipeline's input diagnostics.
+        if accepts_content(path, data):
+            return True
+    return False
 
 
 def _send_files(stream, root: Path, inventory: dict, previous=None) -> tuple[dict, dict]:
@@ -119,7 +120,7 @@ def _send_files(stream, root: Path, inventory: dict, previous=None) -> tuple[dic
         _delete(stream, name)
     for name in sorted(inventory['files'], key=lambda item: item not in configs):
         path = Path(name)
-        if name not in configs and not _is_source(path):
+        if name not in configs and not is_source(path):
             continue
         if path.is_absolute() or '..' in path.parts or path.as_posix() != name:
             raise CodeTreeError('Invalid source inventory')
@@ -136,6 +137,8 @@ def _send_files(stream, root: Path, inventory: dict, previous=None) -> tuple[dic
                 data, source = _read_input(root, path)
                 read += 1
                 read_bytes += len(data)
+        except _ExcludedInput:
+            continue
         except (SourceError, ValueError, OSError):
             if name in prior_configs:
                 settings_changed = True
@@ -252,7 +255,15 @@ def _version(binary: str, folder: Path) -> dict:
     if not isinstance(info, dict) or type(info.get('abi')) is not int:
         raise CodeTreeError('Unsupported Code Tree executable')
     version = info.get('version')
-    if not isinstance(version, str) or info['abi'] != 1 or info.get('index') not in _CLI_INDEXES.get(version, ()):
+    if not isinstance(version, str) or info['abi'] != 1:
+        raise CodeTreeError('Unsupported Code Tree executable')
+    allowed = _CLI_INDEXES.get(version, ())
+    # Only the explicit installer exercises stream, update and C API together.
+    # Shell overrides and frozen builds retain the strict release allowlist.
+    managed = active_engine()
+    if managed and Path(binary) == managed.binary and re.fullmatch(r'0\.1\.(0|[1-9][0-9]*)', version):
+        allowed = (CURRENT_INDEX,)
+    if info.get('index') not in allowed:
         raise CodeTreeError('Unsupported Code Tree executable')
     return {'version': info['version'], 'abi': info['abi'], 'index': info.get('index')}
 
@@ -309,8 +320,8 @@ def build_graph(project_path: Path, output_parent: Path, *, inventory=None, prev
         integration = _version(binary, folder)
         library = library_path(binary, root)
         # A parser upgrade can change facts while preserving the disk and C API versions.
-        with open(binary, 'rb') as cli:
-            engine = hashlib.file_digest(cli, 'sha256').digest()
+        engine = engine_digest(binary, library)
+        integration['engineFingerprint'] = engine.hex()
         base, previous = base_snapshot(previous_raw, output, root, engine=engine)
         sources, diagnostics = _extract(binary, root, folder, inventory, base, previous)
         hashes = {name: source.digest for name, source in sources.items()}

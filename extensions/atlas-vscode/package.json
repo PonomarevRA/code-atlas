@@ -3,7 +3,7 @@
   "displayName": "Code Atlas · Зависимости",
   "description": "Граф вызовов и потока значений для текущего символа с переходами к строкам кода.",
   "publisher": "code-atlas",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -105,7 +105,7 @@
         "codeAtlas.autoRefresh": {
           "type": "boolean",
           "default": true,
-          "description": "Обновлять открытый граф после паузы в наборе или сохранения связанного файла."
+          "description": "Обновлять граф после паузы в наборе и редакторский снимок Code Tree при сохранении исходников."
         },
         "codeAtlas.useLocalAtlas": {
           "type": "boolean",
@@ -138,6 +138,8 @@
     "src/atlas-graph.js",
     "src/atlas.js",
     "src/calls.js",
+    "src/csharp-calls.js",
+    "src/editor-updates.js",
     "src/expressions.js",
     "src/extension.js",
     "src/location.js",

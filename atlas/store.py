@@ -205,13 +205,13 @@ class ProjectStore:
             return {"project": public, "job": job}
 
     @map_operation
-    def rebuild(self, project_id: str) -> dict:
-        """Обновляет карту; предыдущий успешный снимок доступен до публикации нового."""
+    def rebuild(self, project_id: str, *, engine_update: bool = False) -> dict:
+        """Keep the published map available and bypass old facts for an engine upgrade."""
         with self.lock:
             self._project(project_id)
             if self.active_job:
                 raise StoreError("Дождитесь завершения текущей сборки", 409)
-            return {"job": self._submit(project_id)}
+            return {"job": self._submit(project_id, engine_update=engine_update)}
 
     def _persist_update(self, project: dict, **changes) -> None:
         """Under the store lock, persist a candidate revision before exposing it to readers."""
@@ -219,10 +219,12 @@ class ProjectStore:
         write_json(self.registry, {**self.projects, project['id']: candidate})
         project.update(changes)
 
-    def _submit(self, project_id: str, *, include_excel: bool | None = None) -> dict:
-        """Pin the input choice on the job until its snapshot has been published."""
+    def _submit(self, project_id: str, *, include_excel: bool | None = None, engine_update=False) -> dict:
+        """Pin the input choice and reason on the job until its snapshot has been published."""
         job_id = uuid4().hex
         job = {"id": job_id, "projectId": project_id, "status": "queued"}
+        if engine_update:
+            job['engineUpdate'] = True
         project = self.projects[project_id]
         if include_excel is not None or 'includeExcel' in project:
             job['includeExcel'] = project.get('includeExcel', False) if include_excel is None else include_excel
@@ -283,7 +285,7 @@ class ProjectStore:
             with (track_build(self._progress), temporary_extraction_cache(output),
                   preview(project_path, output, inventory, analysis_rules, self.language_cache,
                           progress=self._progress) as local):
-                if job.get('includeExcel') and not has_code_inputs(inventory):
+                if job.get('includeExcel') and not has_code_inputs(inventory, project_path):
                     if output.is_relative_to(project_path):
                         raise StoreError('Каталог снимков должен находиться вне проекта.')
                     output.mkdir(parents=True, exist_ok=True)
@@ -291,7 +293,7 @@ class ProjectStore:
                     graph = workbook_graph(inventory)
                 else:
                     graph = build_graph(project_path, output, inventory=inventory,
-                                        previous_raw=project.get('_rawGraph'))
+                                        previous_raw=None if job.get('engineUpdate') else project.get('_rawGraph'))
             if job.get('includeExcel'):
                 from .excel_map import add_workbooks
                 add_workbooks(graph, project_path, inventory)
@@ -356,6 +358,7 @@ class ProjectStore:
                     snapshotStartedAt=snapshot_started, updatedAt=datetime.now(timezone.utc).isoformat(),
                     _publishedSnapshots=published_snapshots(self.data_dir, project, graph_path),
                     _graph=str(graph_path), _rawGraph=graph["metadata"]["rawGraphPath"],
+                    _codeTreeFingerprint=graph["metadata"].get("integration", {}).get("engineFingerprint"),
                     _mcpGraph=str(mcp_path), _mcpGraphLazy=True,
                 )
                 self._published_graph.pop(project["id"], None)

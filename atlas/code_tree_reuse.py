@@ -11,11 +11,13 @@ import zlib
 
 
 def projection_key(stamp, binary, library, integration, inventory):
-    """Bind the manifest (root, CLI bytes, inputs and four artifacts) to the reader."""
+    """Use the pair fingerprint already computed for the manifest, or hash a standalone reader."""
     if stamp is None:
         return None
-    with library.open('rb') as handle:
-        reader = file_digest(handle, 'sha256').digest()
+    reader = integration.get('engineFingerprint')
+    if not reader:
+        with library.open('rb') as handle:
+            reader = file_digest(handle, 'sha256').digest()
     return (stamp, str(binary), str(library), reader, integration['version'], integration['abi'],
             integration['index'], os.environ.get('ATLAS_CODE_TREE_VERIFY_SOURCES'),
             inventory['truncated'], len(inventory['files']))

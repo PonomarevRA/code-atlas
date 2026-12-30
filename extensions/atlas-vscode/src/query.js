@@ -19,8 +19,8 @@ async function fileHash(doc) {
   return crypto.createHash('sha256').update(bytes).digest('hex');
 }
 
-/** Отделяет подтверждённые рёбра карты от сведений локального языкового сервиса. */
-async function analyze(vscode, point, signal, cache, preview) {
+/** Пока запись Code Tree не подтверждена, выдаёт связи редактора без ожидания блокировки карты. */
+async function analyze(vscode, point, signal, cache, preview, updating = false) {
   const {workspace, file, line, column, mode, depth} = point;
   const {doc, cursor} = await loadDocument(vscode, workspace, point);
   const version = doc.version;
@@ -29,7 +29,9 @@ async function analyze(vscode, point, signal, cache, preview) {
   const useAtlas = config.get('useLocalAtlas', true) && (mode === 'method' || file.endsWith('.cs'));
   let problem;
   let graph;
-  if (useAtlas) {
+  if (useAtlas && updating) {
+    problem = 'Показаны связи редактора для сохранённых изменений.';
+  } else if (useAtlas) {
     try {
       const hash = await fileHash(doc);
       signal.throwIfAborted();

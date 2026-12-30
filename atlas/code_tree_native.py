@@ -3,12 +3,14 @@
 from array import array
 from collections import Counter
 import ctypes as c
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
 import sys
 
 from .code_tree_projection import _assemble_graph, _declaration, _edge
+from .code_tree_provider import active_engine
 from .semantic_process import outside_checkout
 
 _U32 = c.c_uint32
@@ -30,11 +32,23 @@ test_hook uses_fixture
 """.split())
 
 
+def engine_digest(binary: str | Path, library: Path) -> bytes:
+    """Identify the writer and reader by content, independent of install paths and timestamps."""
+    digest = sha256(b'atlas-code-tree-pair-v1\0')
+    for path in (Path(binary), library):
+        with path.open('rb') as stream:
+            digest.update(file_digest(stream, 'sha256').digest())
+    return digest.digest()
+
+
 def library_path(binary: str | Path, root: Path) -> Path:
     """Select the host library next to the trusted executable or at an explicit absolute path."""
     if not outside_checkout(binary, root):
         raise ValueError("Expected a Code Tree executable outside the project")
-    override = os.environ.get("ATLAS_CODE_TREE_LIB")
+    managed = active_engine()
+    if managed and Path(binary) != managed.binary:
+        raise ValueError("Code Tree executable does not match the selected library")
+    override = managed.library if managed else os.environ.get("ATLAS_CODE_TREE_LIB")
     if override is None:
         suffix = "dylib" if sys.platform == "darwin" else "so"
         candidate = Path(binary).resolve().with_name(f"libcodetree.{suffix}")

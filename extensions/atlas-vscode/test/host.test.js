@@ -187,6 +187,8 @@ test('view opens only an active graph address, reroots, goes back and invalidate
   vscode.workspace.onDidChangeTextDocument = listener => { onChange = listener; };
   vscode.workspace.onDidSaveTextDocument = listener => { onSave = listener; };
   vscode.workspace.onDidChangeConfiguration = listener => { onConfigure = listener; };
+  // Этот тест проверяет навигацию, поэтому не обращаемся к Atlas пользователя на стандартном порту.
+  vscode.workspace.getConfiguration = () => ({get: (key, fallback) => key === 'useLocalAtlas' ? false : fallback});
   activate(vscode);
   view.session.lookup = async request => graph(request.file);
   const event = {document: doc, contentChanges: [edit(0, 0, '// 🐈\n')]};

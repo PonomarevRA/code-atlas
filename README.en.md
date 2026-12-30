@@ -1,6 +1,6 @@
 # Code Atlas
 
-[Atlas 0.1.22](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.22) · [Analyzer reports and Git co-changes](docs/report-layers.md) · [Full Map routes](docs/full-map-journeys.md)
+[Atlas 0.1.23](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.23) · [Analyzer reports and Git co-changes](docs/report-layers.md) · [Full Map routes](docs/full-map-journeys.md)
 
 [Русский](README.md) · **English**
 
@@ -14,7 +14,7 @@ Atlas helps you understand an unfamiliar project: locate an operation's entrypoi
 
 The [VS Code extension](extensions/atlas-vscode/README.md#english) shows callers, callees and variable dependencies next to the editor.
 
-**VS Code 1.91+** · [Download extension 0.1.2 (.vsix)](https://github.com/PonomarevRA/code-atlas/releases/download/v0.1.22/code-atlas-dependencies-0.1.2.vsix). Run **Extensions: Install from VSIX…** in the Command Palette, select the file and open your project. To explore calls in Atlas itself, choose **As Git**.
+**VS Code 1.91+** · [Download extension 0.1.3 (.vsix)](https://github.com/PonomarevRA/code-atlas/releases/download/v0.1.23/code-atlas-dependencies-0.1.3.vsix). Run **Extensions: Install from VSIX…** in the Command Palette, select the file and open your project. To explore calls in Atlas itself, choose **As Git**.
 
 For unfamiliar code, use the [isolated launcher](docs/analysis-sandbox.md#english).
 macOS can run it without Docker. Regular application maps run with your user permissions.
@@ -23,11 +23,13 @@ macOS can run it without Docker. Regular application maps run with your user per
 
 | Distribution | Default graph provider |
 | --- | --- |
-| Standalone macOS and Linux builds from this branch | [Code Tree 0.1.4 / CTI021](https://github.com/PonomarevRA/code-tree/tree/998053b3e9e45d9b9661434a836c6168fb331186), with the CLI and C ABI 1 library bundled. |
+| Standalone macOS and Linux builds from this branch | [Code Tree 0.1.5 / CTI021](https://github.com/PonomarevRA/code-tree/tree/4a69f49b33c3fb80a8d3aa70556f2aa326f99dc0), with the CLI and C ABI 1 library bundled. |
 | Windows | Run the Linux version in WSL to index code. |
 | Python source checkout | Use the [Code Tree setup](docs/engineering/code-tree-pilot.md#запуск) to enable a locally built engine. |
 
 Existing maps remain readable. Updating a map publishes a snapshot from the selected provider. Atlas adds project structure, enabled language and framework facts, graph views, and MCP search. Check the coverage summary when interpreting a map.
+
+On macOS and Linux, stop Atlas and run `CodeAtlas --install-code-tree DIR` with a trusted, unpacked Code Tree 0.1.x CLI and matching library (ABI 1, CTI021). Atlas runs both files to verify extraction and incremental updates. Use the same `--data-dir` as your server. Check the active pair with `--code-tree-status` or restore the default with `--reset-code-tree`. From source, use `python -m atlas.cli` in place of `CodeAtlas`. The next startup rebuilds registered code maps one at a time when the engine bytes change or a snapshot has no fingerprint yet. Previous snapshots remain available until publication.
 
 ## Language support and examples
 

@@ -72,6 +72,8 @@ def test_excel_only_snapshot_and_rebuild(tmp_path, monkeypatch):
     root.mkdir()
     path = root / 'report.xlsx'
     make_book(path)
+    (root / 'values.in').write_text('unrelated workbook data')
+    (root / 'key.asc').write_text('-----BEGIN PGP PRIVATE KEY BLOCK-----')
     (root / '~$report.xlsx').write_bytes(b'owner')
     monkeypatch.setenv('ATLAS_CODE_TREE_BIN', str(tmp_path / 'unavailable'))
     state = tmp_path / 'state'

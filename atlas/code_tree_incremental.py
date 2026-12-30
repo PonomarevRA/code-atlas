@@ -7,6 +7,7 @@ import stat
 from struct import Struct
 from time import time_ns
 
+from .code_tree_formats import project_frame as project_frame
 from .map_storage import checked_path
 from .project_discovery_io import discovery_directory
 from .source_viewer import _read_regular_file
@@ -86,14 +87,6 @@ def read_fenced_source(root: Path, path: Path, max_bytes: int) -> tuple[bytes, S
     return data, identity
 
 
-def project_frame(path: str) -> bool:
-    """Match Code Tree 0.1.0 project_provider before sending any affected sources."""
-    name = path.rsplit('/', 1)[-1]
-    return (name == 'CMakeLists.txt' or name.endswith(('.cmake', '.csproj', '.vcxproj', '.props',
-                                                     '.targets', '.gradle', '.gradle.kts'))
-            or (name.startswith('tsconfig') and name.endswith('.json')))
-
-
 def _stamp(snapshot: Path, root: Path, records: bytes, engine: bytes | None = None) -> bytes:
     """Invalidate the cache on profile, project or sidecar replacement."""
     digest = sha256(b'CTI010/semantic/infer/segmented/v1\0')
@@ -163,12 +156,17 @@ def base_snapshot(raw: str | Path | None, output: Path, root: Path, *,
         return None, {}
     try:
         folder = checked_path(output.parent, previous.name, 'code-tree')
-        manifest = checked_path(folder, _MANIFEST, directory=False)
-        with manifest.open('rb') as handle:
-            stamp = handle.read(32)
-            records = handle.read(_MAX_MANIFEST + 1)
-        if len(records) > _MAX_MANIFEST or stamp != _stamp(folder, root, records, engine):
-            return None, {}
-        return folder, _decode_paths(records, records.startswith(_FORMAT))
+        return folder, verified_sources(folder, root, engine)
     except (OSError, ValueError):
         return None, {}
+
+
+def verified_sources(folder: Path, root: Path, engine: bytes | None) -> dict[str, SourceRecord]:
+    """Bind an existing index to its exact executable, project root and native sidecars."""
+    manifest = checked_path(folder, _MANIFEST, directory=False)
+    with manifest.open('rb') as handle:
+        stamp = handle.read(32)
+        records = handle.read(_MAX_MANIFEST + 1)
+    if len(records) > _MAX_MANIFEST or stamp != _stamp(folder, root, records, engine):
+        raise ValueError('Invalid Code Tree source manifest')
+    return _decode_paths(records, records.startswith(_FORMAT))

@@ -139,6 +139,8 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     analysis_contexts = AnalysisContexts()
     from .value_trace import ValueTraces
     traces = ValueTraces(store)
+    from .editor_graph import EditorGraphs
+    editors = EditorGraphs(store, traces)
     from .code_tree_upgrade import CodeTreeUpgrade
     upgrades = CodeTreeUpgrade(store)
     checkout_maps = create_checkout_maps(store.data_dir)
@@ -197,14 +199,15 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
         release_updates.start()
         try:
             await asyncio.to_thread(references.start_initial_indexing)
-            upgrades.start()
+            if not app.state.code_tree_warning:
+                upgrades.start()
             yield
         finally:
             upgrades.close()
             http_state.request_stop()
             release_updates.close()
             failure = None
-            shutdown_services = (("value traces", traces), ("search streams", streams), ("artifact readers", artifacts), ("temporary checkout maps", checkout_maps), ("map cleanup", cleanup), ("temporary analysis contexts", analysis_contexts), ("temporary browser sessions", browser_sessions), ("optional semantic engines", engine_enrichment), ("agent activity", activity), ("health refresh", health_refresh), ("research workflows", research), ("remote repositories", remote_repositories),
+            shutdown_services = (("editor graphs", editors), ("value traces", traces), ("search streams", streams), ("artifact readers", artifacts), ("temporary checkout maps", checkout_maps), ("map cleanup", cleanup), ("temporary analysis contexts", analysis_contexts), ("temporary browser sessions", browser_sessions), ("optional semantic engines", engine_enrichment), ("agent activity", activity), ("health refresh", health_refresh), ("research workflows", research), ("remote repositories", remote_repositories),
                                   ("document search", document_search), ("documents", documents), ("project store", store), ("semantic index", semantic), ("data maps", data_maps),
                                   ("language references", references), ("library documentation", libraries), ("technical logs", technical_logs))
             if module_generations is not None:
@@ -221,7 +224,28 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
             if failure is not None:
                 raise failure
 
-    app = FastAPI(title="Code Atlas", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    @asynccontextmanager
+    async def provider_lifespan(app):
+        """Bind one verified provider before any worker starts and release it after shutdown."""
+        import logging
+        from .code_tree_provider import bind_engine, selected_engine
+        app.state.code_tree_warning = None
+        try:
+            engine = await asyncio.to_thread(selected_engine, storage_root)
+        except (OSError, ValueError):
+            # Keep saved maps readable without automatically rewriting them with the fallback.
+            engine = None
+            app.state.code_tree_warning = (
+                'Установленная сборка Code Tree недоступна. Автопересборка приостановлена. '
+                'Выполните --reset-code-tree или установите исправную сборку.'
+            )
+            logging.getLogger(__name__).exception(app.state.code_tree_warning)
+        app.state.code_tree_source = 'managed' if engine else 'default'
+        with bind_engine(engine):
+            async with lifespan(app):
+                yield
+
+    app = FastAPI(title="Code Atlas", docs_url=None, redoc_url=None, openapi_url=None, lifespan=provider_lifespan)
     app.router.route_class = maintenance_route_class(store.maintenance)
     app.state.request_shutdown = http_state.request_stop
     app.state.store = store
@@ -239,7 +263,7 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
     register_integration_shadow_routes(app, store, checkout_maps)
     register_change_review_routes(app, checkout_maps, store.data_dir)
     from .position_context_api import register_position_context_routes
-    register_position_context_routes(app, store, checkout_maps)
+    register_position_context_routes(app, store, checkout_maps, editors)
     from .report_layers.api import register_report_routes
     register_report_routes(app, store, traces)
     register_browser_routes(app, browser_sessions)
@@ -417,8 +441,10 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
 
     @app.get("/api/health")
     def health():
-        """Показывает установленную версию и режим исполнения."""
-        return {"status": "ok", "graphProvider": "code-tree", "offline": True}
+        """Показывает источник движка и причину приостановки автоматических пересборок."""
+        return {"status": "ok", "graphProvider": "code-tree", "offline": True,
+                "codeTreeSource": getattr(app.state, "code_tree_source", "default"),
+                "codeTreeWarning": getattr(app.state, "code_tree_warning", None)}
 
     @app.get("/api/grouping-algorithms")
     def grouping_algorithms():
@@ -426,9 +452,9 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
         return {"algorithms": [*list_grouping_algorithms(), *mod_grouping_catalog(store.mods)], "default": DEFAULT_ALGORITHM}
 
     @app.get("/api/projects")
-    def projects():
+    def projects(request: Request):
         """Возвращает ранее добавленные проекты."""
-        return {**store.list_projects(), "coverageView": 1}
+        return {**editors.projects(request), "coverageView": 1}
 
     @app.post("/api/remote-repositories", status_code=202)
     def clone_remote_repository(body: RemoteRepositoryInput):
@@ -455,7 +481,8 @@ def create_app(data_dir: Path | None = None, *, module_generations=None, desktop
 
     from .api_models import FragmentInput
     from .code_tree_adapter import CodeTreeError, detect_language
-    app.post("/api/projects/{project_id}/trace-value")(traces.run)
+    app.post("/api/projects/{project_id}/trace-value")(editors.trace)
+    app.post("/api/projects/{project_id}/editor-update")(editors.update)
 
     @app.post("/api/projects/{project_id}/detect-language")
     def recognize_fragment(project_id: str, body: FragmentInput):

@@ -79,7 +79,9 @@ def test_coverage_rejects_extra_inputs():
     ('0.1.3', 'CTI021', 1, True), ('0.1.3', 'CTI020', 1, False), ('0.1.3', 'CTI022', 1, False),
     ('0.1.3', 'CTI021', 2, False), ('0.1.3', 'CTI021', True, False), ('0.1.4', 'CTI021', 1, True),
     ('0.1.4', 'CTI020', 1, False), ('0.1.4', 'CTI022', 1, False),
-    ('0.1.4', 'CTI021', 2, False), ('0.1.4', 'CTI021', True, False), ('0.1.5', 'CTI021', 1, False),
+    ('0.1.4', 'CTI021', 2, False), ('0.1.4', 'CTI021', True, False),
+    ('0.1.5', 'CTI021', 1, True), ('0.1.5', 'CTI020', 1, False), ('0.1.5', 'CTI022', 1, False),
+    ('0.1.5', 'CTI021', 2, False), ('0.1.5', 'CTI021', True, False), ('0.1.6', 'CTI021', 1, False),
 ])
 def test_native_index_contract(tmp_path, monkeypatch, version, index, abi, supported):
     """Keep the existing provider usable and reject unqualified formats before extraction."""
@@ -467,3 +469,73 @@ def test_configured_library_must_be_external(tmp_path, binary, monkeypatch):
     monkeypatch.setenv('ATLAS_CODE_TREE_LIB', str(library))
     with pytest.raises(ValueError, match='outside'):
         pilot.build_graph(root, tmp_path / 'out')
+
+
+def test_staged_native_provider_routes(binary, tmp_path):
+    """Verify named, compound and content-dependent inputs with the actual native parser."""
+    if pilot.check_installation()['index'] != 'CTI021':
+        pytest.skip('Requires CTI021 language providers')
+    from atlas.sandbox_launcher import stage
+    root = tmp_path / 'source'
+    root.mkdir()
+    sources = {
+        'setup.in': '#!/usr/bin/env bash\nfunction prepare() { echo ok; }\n',
+        'sdkconfig.defaults.esp32': 'CONFIG_IDF_TARGET="esp32"\n',
+        'chart/templates/NOTES.txt': '{{ .Values.message }}\n',
+        'demo.abi.json': '[{"type":"function","name":"read","inputs":[],"outputs":[]}]',
+        'demo.evm.hex': '0x6001600055',
+        'lookup.xqm': 'module namespace local = "urn:local"; declare function local:twice($n) { $n * 2 };',
+        'design.scad': 'module block() { cube(10); }\nblock();\n',
+        'chapter.asciidoc': '= Chapter\n\n== Section\n',
+        'view.twig': '{% block content %}{{ user.name }}{% endblock %}',
+        'ui.pegjs': 'start = "a"\n',
+        'build.xml': '<project name="demo"><target name="compile"/></project>',
+        'test.c++': 'int add(int x) { return x + 1; }\n',
+    }
+    for name, content in sources.items():
+        path = root / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text(content)
+    (root / 'not-shell.in').write_text('data')
+    copy = tmp_path / 'staged'
+    assert stage(root, copy) == len(sources)
+    native = pilot.build_graph(copy, tmp_path / 'out')['metadata']
+    assert native['sourceFileHashes'].keys() == sources.keys()
+    providers = ('shell', 'esp-idf', 'helm', 'evm-abi', 'evm-bytecode', 'xquery',
+                 'openscad', 'asciidoc', 'twig', 'peg', 'ant', 'cpp')
+    assert native['codeTree']['providers'] == {
+        'native-' + provider: {'files': 1, 'errors': 0} for provider in providers}
+
+
+def test_staged_1c_calls_and_queries(binary, tmp_path):
+    """Exercise Cyrillic identifiers, a query inside BSL, separate queries and OneScript."""
+    if pilot.check_installation()['index'] != 'CTI021':
+        pytest.skip('Requires CTI021 language providers')
+    from atlas.sandbox_launcher import stage
+    root = tmp_path / 'src'
+    root.mkdir()
+    query = 'ВЫБРАТЬ Ссылка ИЗ Справочник.Клиенты'
+    module = ('Функция Удвоить(Значение) Экспорт\n    Возврат Значение + Значение;\nКонецФункции\n'
+              'Процедура Проверить() Экспорт\n    Сумма = Удвоить(10);\n    Запрос = Новый Запрос;\n'
+              f'    Запрос.Текст = "{query}";\nКонецПроцедуры\n')
+    (root / 'Модуль.bsl').write_text(module, encoding='utf-8-sig')
+    (root / 'run.os').write_text('Процедура Запуск() Экспорт\nКонецПроцедуры\nЗапуск();\n', encoding='utf-8')
+    for suffix in ('1cquery', '1cq', 'sdbl'):
+        (root / f'list.{suffix}').write_text(query, encoding='utf-8')
+    copy = tmp_path / 'staged'
+    assert stage(root, copy) == 5
+    graph = pilot.build_graph(copy, tmp_path / 'out')
+    assert graph['metadata']['codeTree']['providers'] == {
+        'native-bsl': {'files': 1, 'errors': 0}, 'native-oscript': {'files': 1, 'errors': 0},
+        'native-1cquery': {'files': 3, 'errors': 0}}
+    nodes = {node['id']: node for node in graph['nodes']}
+    calls, reads = set(), set()
+    for edge in graph['edges']:
+        source, target = nodes[edge['source']], nodes[edge['target']]
+        if edge['relation'] == 'calls':
+            calls.add((source['label'], target['label']))
+        if edge['relation'] == 'reads' and target['label'] == 'Справочник.Клиенты':
+            reads.add(source['file'])
+    assert ('Проверить()', 'Удвоить()') in calls
+    assert ('<script>', 'Запуск()') in calls
+    assert reads == {'Модуль.bsl', 'list.1cquery', 'list.1cq', 'list.sdbl'}

@@ -9,9 +9,11 @@ import time
 from fastapi.testclient import TestClient
 import pytest
 
-from atlas import code_tree_adapter, store
+from atlas import code_tree_adapter, code_tree_upgrade, store
+from atlas.code_tree_native import engine_digest
 from atlas.code_tree_upgrade import needs_upgrade
 from atlas.server import create_app
+from test_jobs import add_project
 from test_value_trace import EXAMPLE, POINT
 
 
@@ -158,3 +160,67 @@ def test_registry_failure_keeps_published_map(tmp_path, native, monkeypatch):
         reply = client.post(f'/api/projects/{key}/query',
                             json={'snapshotId': 'a' * 32, 'question': 'previous'})
         assert reply.status_code == 200 and 'previous' in reply.json()['text']
+
+
+def test_pair_identity_is_content_based(tmp_path):
+    """Changing either half invalidates the key. Moving the same bytes does not."""
+    cli, reader = tmp_path / 'code-tree', tmp_path / 'reader'
+    cli.write_bytes(b'writer')
+    reader.write_bytes(b'reader')
+    first = engine_digest(cli, reader)
+    cli = cli.rename(tmp_path / 'new-path')
+    assert engine_digest(cli, reader) == first
+    cli.write_bytes(b'WRITER')
+    assert engine_digest(cli, reader) != first
+    cli.write_bytes(b'writer')
+    reader.write_bytes(b'READER')
+    assert engine_digest(cli, reader) != first
+
+
+@pytest.mark.parametrize('previous', [None, 'older-pair'])
+def test_same_format_refreshes_once(tmp_path, native, monkeypatch, previous):
+    """A same-version replacement or pre-marker map rebuilds once, from the sources."""
+    root, data = tmp_path / 'source', tmp_path / 'state'
+    root.mkdir()
+    (root / 'Example.cs').write_text(EXAMPLE)
+    app = create_app(data_dir=data)
+    with TestClient(app, base_url='http://127.0.0.1') as client:
+        key, job = add_project(client, root)
+        assert job['status'] == 'completed'
+    registry = data / 'projects.json'
+    rows = json.loads(registry.read_text())
+    old_graph = Path(rows[key]['_graph'])
+    original = old_graph.read_bytes()
+    initial = rows[key]['_codeTreeFingerprint']
+    if previous is None:
+        del rows[key]['_codeTreeFingerprint']
+        store.write_json(registry, rows)
+        expected = initial
+    else:
+        # Change only the identity seen by both the queue and the real extraction.
+        changed = sha256(b'new provider').digest()
+        for module in (code_tree_adapter, code_tree_upgrade):
+            monkeypatch.setattr(module, 'engine_digest', lambda *_: changed)
+        expected = changed.hex()
+
+    modes = []
+    build = store.build_graph
+
+    def record(*args, **kwargs):
+        """Check the actual provider transfer, including the incremental manifest."""
+        graph = build(*args, **kwargs)
+        modes.append(graph['metadata']['integration']['mode'])
+        return graph
+
+    monkeypatch.setattr(store, 'build_graph', record)
+    for _ in range(2):
+        app = create_app(data_dir=data)
+        with TestClient(app, base_url='http://127.0.0.1'):
+            state = app.state.store
+            state.executor.submit(lambda: None).result(timeout=10)
+            wait_until(lambda: not state.active_job)
+            row = state.projects[key]
+            assert row['status'] == 'completed' and row['_codeTreeFingerprint'] == expected
+            assert Path(row['_graph']) != old_graph
+            assert old_graph.read_bytes() == original
+    assert modes == ['stream']

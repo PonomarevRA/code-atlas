@@ -193,12 +193,17 @@ def resolve(root, graph, body, nodes):
         root, relative = _source_path(root, {'file': body.file})
         filename = relative.as_posix()
         requested = relative_name(root, body.file)
-        if isinstance(graph, PositionGraph) and graph.lookup.root == root and filename == requested:
+        # A native editor graph can seek by the exact names of the enclosing AST
+        # declarations. Defer its lookup until we know those names.
+        seek = getattr(graph, 'seek_declarations', None)
+        if seek is not None:
+            file_nodes = None
+        elif isinstance(graph, PositionGraph) and graph.lookup.root == root and filename == requested:
             file_nodes = graph.lookup.files.get(filename, ())
         else:
             # Resolving a symlink can require merging two spellings in graph order.
             file_nodes = _file_nodes(root, nodes, filename, requested)
-        if not file_nodes:
+        if file_nodes is not None and not file_nodes:
             raise PositionContextError('File is not represented in the selected graph', 404, 'position_file_unknown')
         analysis = SourceAnalysis(root, body.snapshotId, 5, 1024 * 1024, 24)
         analysis.describe({'id': '__position_probe__', 'file': filename, 'line': body.line,
@@ -219,6 +224,8 @@ def resolve(root, graph, body, nodes):
     inner = [item for item in matches if not any(
         item['start'] <= other['start'] and item['end'] >= other['end']
         and (item['start'], item['end']) != (other['start'], other['end']) for other in matches)]
+    if seek is not None:
+        file_nodes = seek(filename, inner)
     if ranges is not None:
         candidates = _ast_candidates(file_nodes, inner)
     else:

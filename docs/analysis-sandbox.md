@@ -19,6 +19,29 @@
 Следуйте `nextCalls` и проверяйте `sandboxBackend`. Путь виртуальный. При смене проекта
 или изменении файлов нужен новый процесс. Обычная карта не перезаписывается.
 
+## Какие файлы попадут в карту
+
+Песочница и обычная карта используют [общие правила Code Tree](../atlas/code_tree_formats.py).
+Вручную перечислять расширения при запуске не нужно. Например, для научной статьи можно
+положить рядом доказательства Lean (`.lean`), текст LaTeX (`.tex`, `.sty`) и библиографию
+BibTeX (`.bib`). Для 1С используйте выгрузку в файлы с модулями `.bsl`. Анализируются также
+OneScript (`.os`) и отдельные запросы (`.1cquery`, `.1cq`, `.sdbl`). Контейнеры `.cf`,
+`.cfe` и `.epf` автоматически не распаковываются.
+
+В JSON без `--mcp` проверьте `codeTreeProviders` (файлы и ошибки по анализаторам),
+`processedFileCount`, `failedFileCount` и `analysisStatus`. При `partial` без ошибок
+посмотрите `inferenceAbstained`. Например, универсальный анализатор может пропустить XML
+конфигурации, хотя все модули 1С разобраны. Поле `languageAnalysis` относится к
+дополнительному анализу Atlas и может быть пустым. В MCP запрашивайте раздел `incoming`
+для входящих вызовов. Поле `sourceLine` указывает строку снимка. Для части языков Atlas
+показывает связи без точного чтения тела метода.
+
+Копируются также служебные манифесты проектов. Произвольные `.txt`, `.json` и `.hex` не
+включаются. Есть специальные имена, например `templates/NOTES.txt`, `.jit.txt`, `.abi.json`
+и `.evm.hex`. Для шаблонов `.in` нужен shebang sh, bash или ash, кроме `.sh.in` и `.bash.in`.
+Для `.blend` проверяется заголовок несжатого файла. Проверки содержимого учитываются
+в бюджете чтения. Эти фильтры не гарантируют отсутствия секретов в исходниках.
+
 ## Если защита недоступна
 
 При ошибке предварительной проверки на Mac появится системное окно с путём проекта.
@@ -121,6 +144,10 @@ user files and the network. Only approve trusted projects. Cancellation and miss
 prompt support stop the launch. Parser failures never trigger a downgrade.
 Use `--mcp` for stdio, call `ensure_checkout_map(checkout="/source", ownerKey="sandbox")`
 and check `sandboxBackend`. Coverage is limited to a filtered disposable copy.
+The sandbox uses the same explicit Code Tree input rules as ordinary maps, including Lean,
+TeX, BibTeX, exported 1C modules (`.bsl`), OneScript (`.os`) and 1C queries
+(`.1cquery`, `.1cq`, `.sdbl`). In a non-MCP run, inspect `codeTreeProviders` and
+`inferenceAbstained` for coverage. `languageAnalysis` covers optional Atlas enrichment only.
 Source files and MCP replies may contain secrets. Restart to pick up changes.
 
 ### Optional Linux declaration preview

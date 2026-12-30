@@ -115,8 +115,13 @@ class ValueTraces:
             raise
         finally:
             self.lock.release()
-        if result is None:
-            raise StoreError('В одной из позиций нет отслеживаемого значения C# в этом снимке.', 422)
-        # Code Tree already wrote a complete JSON object. Only encode the Atlas IDs.
-        ids = json.dumps({'snapshotId': body.snapshotId, 'projectId': project_id}).encode()
-        return Response(b''.join((ids[:-1], b',"trace":', result, b'}')), media_type='application/json')
+        return trace_response(project_id, body.snapshotId, result)
+
+
+def trace_response(project_id, snapshot, result):
+    """Keep the same JSON envelope and cursor-miss status for both snapshot scopes."""
+    if result is None:
+        raise StoreError('В одной из позиций нет отслеживаемого значения C# в этом снимке.', 422)
+    # Code Tree already wrote a complete JSON object. Only encode the Atlas IDs.
+    ids = json.dumps({'snapshotId': snapshot, 'projectId': project_id}).encode()
+    return Response(b''.join((ids[:-1], b',"trace":', result, b'}')), media_type='application/json')

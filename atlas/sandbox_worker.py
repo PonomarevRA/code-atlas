@@ -39,8 +39,15 @@ def report(source, state, backend):
             raise SystemExit('Sandbox analysis failed. No map published.')
         _, graph = store.comparison_snapshot(job['projectId'])
         meta = graph['metadata']
+        diagnostics = meta.get('analysisDiagnostics', {})
+        native = meta.get('codeTree', {})
         result = {'backend': backend, 'isolated': backend != 'unconfined', 'nodes': len(graph['nodes']), 'edges': len(graph['edges']),
-                  'analysisStatus': meta.get('analysisDiagnostics', {}).get('analysisStatus', 'unknown'),
+                  'analysisStatus': diagnostics.get('analysisStatus', 'unknown'),
+                  'sourceFileCount': diagnostics.get('sourceFileCount'),
+                  'processedFileCount': diagnostics.get('processedFileCount'),
+                  'failedFileCount': diagnostics.get('failedFileCount'),
+                  'codeTreeProviders': native.get('providers', {}),
+                  'inferenceAbstained': (native.get('inference') or {}).get('abstained', 0),
                   'languageAnalysis': meta.get('languageAnalysis'), 'scope': 'staged-files-only'}
         print(json.dumps(result, ensure_ascii=True))
     finally:

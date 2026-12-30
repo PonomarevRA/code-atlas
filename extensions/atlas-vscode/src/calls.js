@@ -1,6 +1,7 @@
 'use strict';
 
 const {relativeFile} = require('./location');
+const {callable, supplement} = require('./csharp-calls');
 
 const MAX_NODES = 60;
 const PER_DIRECTION = 28;
@@ -30,20 +31,26 @@ async function enclosing(vscode, doc, cursor) {
     if (methods.includes(symbol.kind) && (!best || best.range.contains(symbol.range))) best = symbol;
     if (symbol.children) stack.push(...symbol.children);
   }
-  return best?.selectionRange.start;
+  return best;
 }
 
-/** Обходит отдельно вызывающих и вызываемых, не добавляя соседей вызывающего. */
+/** Для C# проверяет вид символа до подсчёта лимита соседей. Другие языки сохраняют свои виды. */
+function eligible(vscode, doc, item) {
+  if (doc.languageId === 'csharp') return callable(vscode.SymbolKind, item);
+  return item && item.kind !== vscode.SymbolKind.File;
+}
+
+/** Обходит отдельно вызывающих и вызываемых. Ошибка дополнительной проверки не удаляет иерархию. */
 async function calls(vscode, {doc, root, cursor, depth, signal}) {
   const run = vscode.commands.executeCommand;
   let items = await run('vscode.prepareCallHierarchy', doc.uri, cursor);
-  if (!items?.length || items[0].kind === vscode.SymbolKind.File) {
-    const start = await enclosing(vscode, doc, cursor);
+  if (!eligible(vscode, doc, items?.[0])) {
+    const method = await enclosing(vscode, doc, cursor);
     signal.throwIfAborted();
-    if (start) items = await run('vscode.prepareCallHierarchy', doc.uri, start);
+    if (method) items = await run('vscode.prepareCallHierarchy', doc.uri, method.selectionRange.start);
   }
   const first = anchor(items?.[0], root);
-  if (!first || items[0].kind === vscode.SymbolKind.File) {
+  if (!first || !eligible(vscode, doc, items[0])) {
     throw new Error('Поставьте курсор на имя метода. Для этого языка нужна поддержка иерархии вызовов.');
   }
   const nodes = new Map([[first.id, first]]);
@@ -65,10 +72,20 @@ async function calls(vscode, {doc, root, cursor, depth, signal}) {
         neighbours = await run(command, parent.item);
       } catch {
         warnings.add(incoming ? 'Сервис не вернул вызывающие методы.' : 'Сервис не вернул исходящие вызовы.');
-        continue;
       }
-      for (const call of neighbours || []) {
+      neighbours ??= [];
+      signal.throwIfAborted();
+      if (doc.languageId === 'csharp' && !incoming && !parent.level) {
+        try {
+          neighbours = await supplement(vscode, {doc, root, item: parent.item, signal, warnings, neighbours, enclosing});
+        } catch {
+          signal.throwIfAborted();
+          warnings.add('Доступна только иерархия вызовов C#.');
+        }
+      }
+      for (const call of neighbours) {
         const item = incoming ? call.from : call.to;
+        if (!eligible(vscode, doc, item)) continue;
         const node = anchor(item, root);
         if (!node) {
           warnings.add('Внешние файлы скрыты.');

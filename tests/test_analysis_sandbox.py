@@ -208,12 +208,22 @@ def test_real_sandbox(tmp_path, backend):
     root.mkdir()
     (root / 'main.py').write_text('def double(value): return value * 2')
     (root / 'util.ts').write_text('export const f = (a: number) => a + 1;')
+    (root / 'Proof.lean').write_text('def twiceAgain (n : Nat) : Nat := n + n\n')
+    (root / 'Paper.tex').write_text(r'\section{Convergence}\label{sec:proof}\cite{atlasbook}')
+    (root / 'refs.bib').write_text('@book{atlasbook, title={Example}, author={Alice}, year={2020}}')
+    (root / 'Module.bsl').write_text(
+        'Функция Удвоить(Значение) Экспорт\n    Возврат Значение + Значение;\nКонецФункции\n'
+        'Процедура Проверить()\n    Сумма = Удвоить(10);\nКонецПроцедуры\n')
     (root / '.env').write_text('local-only')
     script = str(launcher.ROOT / 'scripts/atlas_sandbox.py')
     args = ['-I', script, str(root), '--backend', backend, '--require-isolation']
     report = json.loads(subprocess.check_output([sys.executable, *args], timeout=60))
     assert report['isolated'] and report['backend'] == backend
     assert report['nodes'] and report['languageAnalysis']['matchedFiles'] == 2
+    assert report['sourceFileCount'] == report['processedFileCount'] == 6
+    assert report['failedFileCount'] == 0
+    for language in ('lean', 'tex', 'bibtex', 'bsl'):
+        assert report['codeTreeProviders']['native-' + language] == {'files': 1, 'errors': 0}
 
     async def scenario():
         """Use only the public stdio interface for the final search."""
@@ -242,9 +252,21 @@ def test_real_sandbox(tmp_path, backend):
                     break
                 result = await tool('get_checkout_map', {'sessionId': sid, 'waitMs': 3000})
             assert result['mapState'] == 'ready', result
-            data = await tool('search_checkout_nodes', {'sessionId': sid, 'query': 'double',
-                              'snapshotId': result['project']['snapshotId']})
-            assert data['nodes'] and data['sandboxBackend'] == backend
+            for label, file in [('double', 'main.py'), ('twiceAgain', 'Proof.lean'),
+                                ('Convergence', 'Paper.tex'), ('atlasbook', 'refs.bib')]:
+                data = await tool('search_checkout_nodes', {'sessionId': sid, 'query': label,
+                                  'snapshotId': result['project']['snapshotId']})
+                assert data['sandboxBackend'] == backend
+                assert any(node['file'] == file and node['label'].removesuffix('()') == label
+                           for node in data['nodes']), (label, data['nodes'])
+            pin = {'sessionId': sid, 'snapshotId': result['project']['snapshotId']}
+            hits = await tool('search_checkout_nodes', {**pin, 'query': 'Удвоить'})
+            target = next(node for node in hits['nodes'] if node['file'] == 'Module.bsl')
+            facts = await tool('describe_checkout_node', {**pin, 'nodeId': target['id'], 'sections': ['incoming']})
+            assert facts['kind'] == 'function' and facts['sourceKind'] == 'snapshot'
+            assert facts['sourceStatus'] != 'parsed' and 'C#' not in str(facts['unresolved'])
+            assert [(edge['sourceLabel'], edge['sourceLine']) for edge in facts['calls']['incoming']] == [
+                ('Проверить()', 5)]
             await tool('finish_checkout_map', {'sessionId': sid})
 
     asyncio.run(scenario())

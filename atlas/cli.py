@@ -20,6 +20,11 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data-dir", type=Path, default=None)
     parser.add_argument("--version", action="version", version=f"Code Atlas {APP_VERSION}")
+    engine = parser.add_mutually_exclusive_group()
+    engine.add_argument('--install-code-tree', type=Path, metavar='DIR',
+                        help='Проверить и установить CLI и библиотеку Code Tree из доверенной папки')
+    engine.add_argument('--code-tree-status', action='store_true', help='Показать версию и отпечаток Code Tree')
+    engine.add_argument('--reset-code-tree', action='store_true', help='Вернуться к штатному Code Tree')
     parser.add_argument("--migrate-from", type=Path, help="Скопировать старые данные в новый --data-dir и завершить")
     parser.add_argument("--backup-data", action="store_true", help="Создать ZIP резервной копии данных и завершить")
     parser.add_argument('--prepare-update', action='store_true', help='Проверить остановку сервера и совместимость данных без их копирования')
@@ -42,6 +47,14 @@ def main():
         parser.error("--enable-desktop-automation требует --desktop")
     explicit_data_dir = args.data_dir is not None
     args.data_dir = (args.data_dir or default_data_dir()).expanduser().absolute()
+    if args.install_code_tree is not None or args.reset_code_tree or args.code_tree_status:
+        from .code_tree_install import manage
+        try:
+            result = manage(args.data_dir, install=args.install_code_tree, reset=args.reset_code_tree)
+        except (OSError, ValueError, RuntimeError) as error:
+            raise SystemExit(f'Code Tree: {error}') from None
+        print(json.dumps(result, ensure_ascii=False))
+        return
     if args.native_document_check:
         from .code_tree_adapter import check_installation
         from .native_documents_check import check_native_documents
