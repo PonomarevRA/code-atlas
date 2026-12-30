@@ -22,6 +22,7 @@ from .code_tree_java import enrich_java_overloads
 from .code_tree_native import check_library, engine_digest, library_path, read_graph
 from .code_tree_provider import active_engine
 from .code_tree_reuse import GraphReadCache, projection_key
+from .prepared_sources import SourceCapture, capture_session
 from .project_file_inventory import project_file_inventory
 from .semantic_process import analyzer_environment, discover_executable, outside_checkout
 from .source_viewer import SourceError
@@ -99,7 +100,17 @@ def has_code_inputs(inventory: dict, root: Path) -> bool:
     return False
 
 
-def _send_files(stream, root: Path, inventory: dict, previous=None) -> tuple[dict, dict]:
+def _send_files(stream, root: Path, inventory: dict, previous=None, *,
+                capture: SourceCapture | None = None) -> tuple[dict, dict]:
+    """Stream one scan and optionally retain all inputs after its final frame succeeds."""
+    with capture_session(capture) as active:
+        sources, diagnostics = _write_files(stream, root, inventory, previous, active)
+        if active is not None:
+            active._publish(root, diagnostics)
+        return sources, diagnostics
+
+
+def _write_files(stream, root: Path, inventory: dict, previous, capture: SourceCapture | None) -> tuple[dict, dict]:
     """Write inventory changes under root to the CLI stream and return the source manifest and diagnostics.
 
     Send settings first. If they changed since the previous manifest, replay dependent
@@ -151,6 +162,8 @@ def _send_files(stream, root: Path, inventory: dict, previous=None) -> tuple[dic
                                'message': 'Файл недоступен, превышает лимит или имеет неверную кодировку.'})
             continue
         sources[name] = source
+        if capture is not None:
+            capture._add(root, name, data, source.digest)
         if source.go_factory:
             go_files.append(name)
         changed = old is None or source.digest != old.digest
@@ -227,7 +240,8 @@ def _delete(stream, path: str) -> None:
     stream.write(key)
 
 
-def _extract(binary: str, root: Path, folder: Path, inventory: dict, base=None, previous=None) -> tuple[dict, dict]:
+def _extract(binary: str, root: Path, folder: Path, inventory: dict, base=None, previous=None,
+             *, capture: SourceCapture | None = None) -> tuple[dict, dict]:
     """Create a new independent snapshot without mutating the last published one."""
     if base is None:
         command = [binary, 'stream', 'snapshot', '--semantic', '--infer', '--jobs', '4',
@@ -236,7 +250,8 @@ def _extract(binary: str, root: Path, folder: Path, inventory: dict, base=None, 
         command = [binary, 'update', str(base), 'snapshot']
     with _worker(command, folder, stdin=subprocess.PIPE) as child:
         with child.stdin:
-            sources, diagnostics = _send_files(child.stdin, root, inventory, previous)
+            # The graph build owns publication until the native worker and validation finish.
+            sources, diagnostics = _write_files(child.stdin, root, inventory, previous, capture)
         if not sources:
             raise CodeTreeError('Code Tree found no readable supported files')
     return sources, diagnostics
@@ -305,7 +320,13 @@ def _check_coverage(graph: dict, hashes: dict, diagnostics: dict) -> None:
 
 
 def build_graph(project_path: Path, output_parent: Path, *, inventory=None, previous_raw=None,
-                read_cache: GraphReadCache | None = None) -> dict:
+                read_cache: GraphReadCache | None = None, capture: SourceCapture | None = None) -> dict:
+    """Build the graph, publishing any requested in-memory capture only on complete success."""
+    with capture_session(capture) as active:
+        return _build_graph(project_path, output_parent, inventory, previous_raw, read_cache, active)
+
+
+def _build_graph(project_path, output_parent, inventory, previous_raw, read_cache, capture) -> dict:
     """Translate a private native snapshot and publish its compact CTG only after validation."""
     root, output = project_path.resolve(strict=True), output_parent.resolve()
     if not root.is_dir() or output.is_relative_to(root):
@@ -323,7 +344,7 @@ def build_graph(project_path: Path, output_parent: Path, *, inventory=None, prev
         engine = engine_digest(binary, library)
         integration['engineFingerprint'] = engine.hex()
         base, previous = base_snapshot(previous_raw, output, root, engine=engine)
-        sources, diagnostics = _extract(binary, root, folder, inventory, base, previous)
+        sources, diagnostics = _extract(binary, root, folder, inventory, base, previous, capture=capture)
         hashes = {name: source.digest for name, source in sources.items()}
         integration.update(reader='c-api', mode='update' if base else 'stream',
                            transfer=diagnostics.pop('transfer'), sourceScan=diagnostics.pop('sourceScan'))
@@ -359,6 +380,8 @@ def build_graph(project_path: Path, output_parent: Path, *, inventory=None, prev
         snapshot.rename(target.parent)
         if read_cache is not None and restored is None:
             cache_commit()
+    if capture is not None:
+        capture._publish(root, graph['metadata']['analysisDiagnostics'])
     return graph
 
 
