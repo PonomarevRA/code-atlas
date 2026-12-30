@@ -1,6 +1,6 @@
 # Code Atlas
 
-[Atlas 0.1.24](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.24) · [Отчёты анализаторов и история совместных изменений](docs/report-layers.md) · [Маршруты на карте](docs/full-map-journeys.md)
+[Atlas 0.1.25](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.25) · [Отчёты анализаторов и история совместных изменений](docs/report-layers.md) · [Маршруты на карте](docs/full-map-journeys.md)
 
 **Русский** · [English](README.en.md)
 
@@ -20,7 +20,7 @@ Atlas помогает понять незнакомый проект: найт�
 
 [Как проверить скорость и стратегию поиска в As Git](docs/call-search.md)
 
-**VS Code 1.91+** · [Скачать расширение 0.1.3 (.vsix)](https://github.com/PonomarevRA/code-atlas/releases/download/v0.1.24/code-atlas-dependencies-0.1.3.vsix). В палитре команд выберите **Extensions: Install from VSIX…**, укажите файл и откройте проект. Для просмотра вызовов в самом Atlas выберите представление **As Git**.
+**VS Code 1.91+** · [Скачать расширение 0.1.3 (.vsix)](https://github.com/PonomarevRA/code-atlas/releases/download/v0.1.25/code-atlas-dependencies-0.1.3.vsix). В палитре команд выберите **Extensions: Install from VSIX…**, укажите файл и откройте проект. Для просмотра вызовов в самом Atlas выберите представление **As Git**.
 
 **DeepSeek Harness** · [Установка плагина Code Atlas](extensions/deepseek-harness/README.md). В режиме Agent доступны поиск символов, входящие и исходящие вызовы, кратчайшие пути и поток значений C#.
 
@@ -31,7 +31,7 @@ Atlas помогает понять незнакомый проект: найт�
 
 | Сборка | Движок по умолчанию |
 | --- | --- |
-| Standalone для macOS и Linux из этой ветки | [Code Tree 0.1.6 / CTI021](https://github.com/PonomarevRA/code-tree/tree/71388f09843caece26e82ccb91139b6b2a6e6c33). В комплект входят CLI и библиотека с C ABI 1. |
+| Standalone для macOS и Linux из этой ветки | [Code Tree 0.1.7 / CTI021](https://github.com/PonomarevRA/code-tree/tree/b6dd90cb4ad60211c7433ef3dd0772dd8b9de1a1). В комплект входят CLI и библиотека с C ABI 1. |
 | Windows | Для индексации используйте Linux в WSL. |
 | Запуск из исходников Python | Локальный Code Tree подключается по [инструкции](docs/engineering/code-tree-pilot.md#запуск). |
 

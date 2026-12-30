@@ -4,18 +4,20 @@ For each stable version, record one to five short user-facing changes in Russian
 
 Для каждой стабильной версии добавляйте от одного до пяти коротких пунктов на русском и английском. Опишите, что пользователь сможет сделать или что стало работать лучше. Инструкции по установке и внутренние изменения ведите отдельно.
 
-## [0.1.24]
+## [0.1.25]
 
 ### Русский
 
-- Code Tree 0.1.6 разбирает больше файлов PostgreSQL. Улучшены диагностика ошибок, обработка SQL в разных кодировках, psql, Perl и XSLT.
+- Неполный запрос SQL или GraphQL внутри строки больше не прерывает построение карты проекта.
+- Code Tree 0.1.7 разбирает больше файлов PostgreSQL. Улучшены диагностика ошибок, обработка SQL в разных кодировках, psql, Perl и XSLT.
 - В режиме As Git повторный поиск по вызовам использует кэш. Параметр explain показывает стратегию и время поиска.
 - Плагин DeepSeek Harness открывает локальный граф Atlas из режима Agent. Доступны вызовы, поиск путей и отслеживание значений C#.
 - При анализе можно повторно использовать исходники, прочитанные для Code Tree.
 
 ### English
 
-- Code Tree 0.1.6 recognizes more PostgreSQL files and improves diagnostics, SQL encoding support, psql, Perl and XSLT parsing.
+- Incomplete SQL or GraphQL literals no longer interrupt project indexing.
+- Code Tree 0.1.7 recognizes more PostgreSQL files and improves diagnostics, SQL encoding support, psql, Perl and XSLT parsing.
 - As Git caches repeated call searches. The optional explain parameter reports the search strategy and timings.
 - The DeepSeek Harness plugin connects Agent mode to the local Atlas graph for calls, paths and C# value tracing.
 - Analysis can reuse source bytes already read for Code Tree.

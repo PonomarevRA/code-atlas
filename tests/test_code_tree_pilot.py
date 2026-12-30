@@ -82,8 +82,9 @@ def test_coverage_rejects_extra_inputs():
     ('0.1.4', 'CTI021', 2, False), ('0.1.4', 'CTI021', True, False),
     ('0.1.5', 'CTI021', 1, True), ('0.1.5', 'CTI020', 1, False), ('0.1.5', 'CTI022', 1, False),
     ('0.1.5', 'CTI021', 2, False), ('0.1.5', 'CTI021', True, False),
-    ('0.1.6', 'CTI021', 1, True), ('0.1.6', 'CTI020', 1, False), ('0.1.6', 'CTI022', 1, False),
-    ('0.1.6', 'CTI021', 2, False), ('0.1.6', 'CTI021', True, False), ('0.1.7', 'CTI021', 1, False),
+    ('0.1.6', 'CTI021', 1, False),
+    ('0.1.7', 'CTI021', 1, True), ('0.1.7', 'CTI020', 1, False), ('0.1.7', 'CTI022', 1, False),
+    ('0.1.7', 'CTI021', 2, False), ('0.1.7', 'CTI021', True, False), ('0.1.8', 'CTI021', 1, False),
 ])
 def test_native_index_contract(tmp_path, monkeypatch, version, index, abi, supported):
     """Keep the existing provider usable and reject unqualified formats before extraction."""

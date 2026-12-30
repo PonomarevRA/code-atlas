@@ -1,6 +1,6 @@
 # Code Atlas
 
-[Atlas 0.1.24](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.24) · [Analyzer reports and Git co-changes](docs/report-layers.md) · [Full Map routes](docs/full-map-journeys.md)
+[Atlas 0.1.25](https://github.com/PonomarevRA/code-atlas/releases/tag/v0.1.25) · [Analyzer reports and Git co-changes](docs/report-layers.md) · [Full Map routes](docs/full-map-journeys.md)
 
 [Русский](README.md) · **English**
 
@@ -16,7 +16,7 @@ The [VS Code extension](extensions/atlas-vscode/README.md#english) shows callers
 
 [Inspect As Git search strategy and timings](docs/call-search.md#english)
 
-**VS Code 1.91+** · [Download extension 0.1.3 (.vsix)](https://github.com/PonomarevRA/code-atlas/releases/download/v0.1.24/code-atlas-dependencies-0.1.3.vsix). Run **Extensions: Install from VSIX…** in the Command Palette, select the file and open your project. To explore calls in Atlas itself, choose **As Git**.
+**VS Code 1.91+** · [Download extension 0.1.3 (.vsix)](https://github.com/PonomarevRA/code-atlas/releases/download/v0.1.25/code-atlas-dependencies-0.1.3.vsix). Run **Extensions: Install from VSIX…** in the Command Palette, select the file and open your project. To explore calls in Atlas itself, choose **As Git**.
 
 **DeepSeek Harness** · [Install the Code Atlas plugin](extensions/deepseek-harness/README.md#english) to search symbols, inspect callers and callees, find paths and trace C# values in Agent mode.
 
@@ -27,7 +27,7 @@ macOS can run it without Docker. Regular application maps run with your user per
 
 | Distribution | Default graph provider |
 | --- | --- |
-| Standalone macOS and Linux builds from this branch | [Code Tree 0.1.6 / CTI021](https://github.com/PonomarevRA/code-tree/tree/71388f09843caece26e82ccb91139b6b2a6e6c33), with the CLI and C ABI 1 library bundled. |
+| Standalone macOS and Linux builds from this branch | [Code Tree 0.1.7 / CTI021](https://github.com/PonomarevRA/code-tree/tree/b6dd90cb4ad60211c7433ef3dd0772dd8b9de1a1), with the CLI and C ABI 1 library bundled. |
 | Windows | Run the Linux version in WSL to index code. |
 | Python source checkout | Use the [Code Tree setup](docs/engineering/code-tree-pilot.md#запуск) to enable a locally built engine. |
 

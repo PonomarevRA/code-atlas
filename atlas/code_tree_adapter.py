@@ -39,7 +39,8 @@ _CLI_INDEXES = {
     '0.1.3': ('CTI021',),
     '0.1.4': ('CTI021',),
     '0.1.5': ('CTI021',),
-    '0.1.6': ('CTI021',),
+    # 0.1.6 aborts the entire stream on incomplete SQL literals in host code.
+    '0.1.7': ('CTI021',),
 }
 _MAX_FILE = 16 * 1024 * 1024
 _TIMEOUT = 600
